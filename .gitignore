@@ -11,3 +11,9 @@ Thumbs.db
 # asset-board 运行时数据 / 构建产物
 asset-board/server/data/
 asset-board/web/dist/
+
+# 会话临时产物（AGENTS.md 第八节：临时→temp/、日志→log/、备份→backup/）
+temp/
+.temp/
+log/
+backup/
