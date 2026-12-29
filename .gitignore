@@ -1,5 +1,6 @@
 # 本地工具/会话内部数据，不入库
 .box-agent/
+.dev-board/
 
 # 运行时产物（后续 P0 工程化时使用）
 node_modules/
