@@ -375,6 +375,46 @@ async function main() {
     ok('H 动到 drops 的发布范围含 prob_table（会选 town_smoke_chain）', !!probJob && probJob.scope.categories.includes('prob_table'), JSON.stringify(probJob && probJob.scope.categories));
 
 
+    // ───────── I：配置项历史 / 回滚 + 配置项发布回写（balance.json / base_stat.json）─────────
+    const cfgList = (await j('GET', '/api/configs?q=balance.&limit=300')).data.items;
+    const cfgItem = cfgList.find((x) => x.source_path && x.source_path.endsWith('balance.json') && typeof x.value === 'number');
+    ok('I 找到数值型 balance 配置项', !!cfgItem, JSON.stringify(cfgList.slice(0, 3).map((x) => [x.key, x.value])));
+    const cfgOldV = cfgItem.value;
+    const put1 = await j('PUT', `/api/configs/${encodeURIComponent(cfgItem.key)}`, { value: cfgOldV + 1, note: 'test' });
+    ok('I 保存配置项生成新版本', put1.success === true && put1.data.version === cfgItem.version + 1);
+    const hist = (await j('GET', `/api/configs/${encodeURIComponent(cfgItem.key)}/history`)).data;
+    ok('I 历史版本可查（值 / 备注 / 版本号）', hist.length >= 1 && hist[0].version === cfgItem.version + 1 && hist[0].value === cfgOldV + 1 && hist[0].note === 'test', JSON.stringify(hist.slice(0, 2)));
+    const rb1 = await j('POST', `/api/configs/${encodeURIComponent(cfgItem.key)}/rollback`, { version: cfgItem.version });
+    ok('I 回滚到历史版本（生成新版本，历史不丢）', rb1.success === true && rb1.data.value === cfgOldV && rb1.data.version === cfgItem.version + 2, JSON.stringify(rb1).slice(0, 200));
+    // 发布回写
+    const balFile = path.join(PROJECT_PATH, 'resources', 'data', 'balance.json');
+    const balBefore = fs.readFileSync(balFile, 'utf8');
+    await j('PUT', `/api/configs/${encodeURIComponent(cfgItem.key)}`, { value: cfgOldV + 2, note: 'publish test' });
+    const cfgDiff = await j('POST', '/api/publish/diff', {});
+    const balDiff = cfgDiff.data.files.find((f) => f.path.endsWith('balance.json'));
+    ok('I 配置项变更进入发布 diff', !!balDiff && balDiff.changes.some((c) => c.category === 'config' && c.biz_key === cfgItem.key && c.changes[0].new === cfgOldV + 2),
+      JSON.stringify(cfgDiff.data.files.map((f) => f.path)));
+    const cfgPub = await j('POST', '/api/publish', {});
+    const balJson = JSON.parse(fs.readFileSync(balFile, 'utf8'));
+    const segs = cfgItem.key.slice('balance.'.length).split('.');
+    let cur = balJson;
+    for (const sgm of segs) cur = cur[sgm];
+    ok('I 发布写回 balance.json（按 key 路径定位）', cfgPub.success === true && cur === cfgOldV + 2, JSON.stringify({ cur, key: cfgItem.key }));
+    const cfgAfter = (await j('GET', `/api/configs/${encodeURIComponent(cfgItem.key)}`)).data;
+    ok('I 发布后配置项状态为 published', cfgAfter.status === 'published', cfgAfter.status);
+    const rbPub = await j('POST', `/api/publish/${cfgPub.data.job_id}/rollback`, {});
+    const cfgRb = (await j('GET', `/api/configs/${encodeURIComponent(cfgItem.key)}`)).data;
+    ok('I 发布回滚：源文件与配置项值都恢复', rbPub.success === true && fs.readFileSync(balFile, 'utf8') === balBefore && cfgRb.value === cfgOldV,
+      JSON.stringify({ v: cfgRb.value, old: cfgOldV }));
+    // 概率表反查
+    const rev = await j('GET', '/api/prob-tables/by-target?category=item&key=iron_sword');
+    ok('I 概率表反查（物品出现在哪些表）', rev.success === true && rev.data.length > 0 && rev.data.every((x) => x.table_key && x.kind), JSON.stringify(rev.data).slice(0, 140));
+    // NPC 台词字段（字符串数组，前端用逐行编辑器）
+    const npcEd = (await j('GET', '/api/categories/npc/editor')).data;
+    const flatNpc = npcEd.groups.flatMap((g) => g.fields);
+    ok('I NPC 编辑器含 dialog_lines（string[]，逐行编辑）与 services（array）', flatNpc.some((f) => f.key === 'dialog_lines' && f.type === 'string[]') && flatNpc.some((f) => f.key === 'services' && f.type === 'array'));
+
+
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
   } finally {

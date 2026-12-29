@@ -27,7 +27,14 @@
               <el-input-number v-else-if="f.type === 'int' || f.type === 'float'" v-model="form[f.key]" :controls="false" :min="f.min" :max="f.max" style="width: 100%" @change="touch" />
               <el-switch v-else-if="f.type === 'bool'" v-model="form[f.key]" @change="touch" />
               <el-input v-else-if="f.type === 'text'" v-model="form[f.key]" type="textarea" :rows="3" @input="touch" />
-              <el-input v-else-if="['object', 'array', 'json'].includes(f.type)" v-model="jsonText[f.key]" type="textarea" :rows="5" class="mono" />
+              <div v-else-if="isListField(f)" class="list-edit">
+                <div v-for="(_, i) in form[f.key]" :key="i" class="list-row">
+                  <el-input v-model="form[f.key][i]" size="small" @input="touch" />
+                  <el-button link type="danger" size="small" @click="form[f.key].splice(i, 1)">删除</el-button>
+                </div>
+                <el-button link type="primary" size="small" @click="form[f.key].push('')">+ 添加一行</el-button>
+              </div>
+              <el-input v-else-if="['object', 'array', 'json', 'string[]'].includes(f.type)" v-model="jsonText[f.key]" type="textarea" :rows="5" class="mono" />
               <el-input v-else v-model="form[f.key]" :disabled="!!f.required && f.key === editor.key_field" @input="touch" />
               <div class="hint" v-if="f.mir3">{{ f.mir3 }}<span v-if="f.hint"> · {{ f.hint }}</span></div>
             </el-form-item>
@@ -85,12 +92,17 @@ const displayGroups = computed(() => {
   return out;
 });
 
+// 字符串数组（如 NPC 台词 dialog_lines、商店 stock_template）用逐行编辑，而不是整块 JSON
+const isStrList = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+const isListField = (f) => (f.type === 'array' || f.type === 'string[]') && (isStrList(form[f.key]) || form[f.key] === undefined || form[f.key] === null);
+
 function reset() {
   for (const k of Object.keys(form)) delete form[k];
   for (const k of Object.keys(jsonText)) delete jsonText[k];
   Object.assign(form, JSON.parse(JSON.stringify(props.asset.data || {})));
   for (const f of allFields.value) {
-    if (['object', 'array', 'json'].includes(f.type)) jsonText[f.key] = JSON.stringify(form[f.key] ?? (f.type === 'array' ? [] : {}), null, 2);
+    if (['object', 'array', 'json', 'string[]'].includes(f.type) && !isListField(f)) jsonText[f.key] = JSON.stringify(form[f.key] ?? (f.type === 'array' ? [] : {}), null, 2);
+    if (isListField(f) && !Array.isArray(form[f.key])) form[f.key] = [];
   }
   nameConflict.value = false;
   saveError.value = '';
@@ -181,4 +193,6 @@ async function save() {
 .unmapped-title { font-size: 12px; color: #909399; margin-bottom: 4px; }
 .actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
 .mono :deep(textarea) { font-family: Consolas, monospace; font-size: 12px; }
+.list-edit { width: 100%; }
+.list-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 </style>

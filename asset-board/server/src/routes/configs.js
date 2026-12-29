@@ -43,6 +43,29 @@ r.get('/:key', (req, res) => withProject(req, res, (project, db) => {
   return { ...row, value: JSON.parse(row.value) };
 }));
 
+// 历史版本（config_history，按版本号倒序）
+r.get('/:key/history', (req, res) => withProject(req, res, (project, db) => {
+  const rows = db.prepare('SELECT version, value, note, operator, created_at FROM config_history WHERE project_id = ? AND key = ? ORDER BY version DESC LIMIT 50')
+    .all(project.id, req.params.key);
+  return rows.map((x) => ({ ...x, value: JSON.parse(x.value) }));
+}));
+
+// 回滚到某个历史版本（生成新版本，不覆盖历史）
+r.post('/:key/rollback', (req, res) => withProject(req, res, (project, db) => {
+  const row = db.prepare('SELECT * FROM config_item WHERE project_id = ? AND key = ?').get(project.id, req.params.key);
+  if (!row) return undefined;
+  const version = Number(req.body && req.body.version);
+  const h = db.prepare('SELECT * FROM config_history WHERE project_id = ? AND key = ? AND version = ?').get(project.id, req.params.key, version);
+  if (!h) return badRequest(res, [{ field: 'version', message: `版本 v${version} 不存在` }]);
+  const next = (row.version || 1) + 1;
+  db.prepare('UPDATE config_item SET value=?, version=?, status=?, updated_at=?, updated_by=? WHERE id=?')
+    .run(h.value, next, 'draft', nowIso(), 'user', row.id);
+  db.prepare('INSERT INTO config_history (id,project_id,key,version,value,note,operator,created_at) VALUES (?,?,?,?,?,?,?,?)')
+    .run(newId('cfgh_'), project.id, req.params.key, next, h.value, `rollback to v${version}`, 'user', nowIso());
+  logChange(db, project.id, 'config', req.params.key, 'rollback', { to: version, version: next }, 'user');
+  return { key: req.params.key, version: next, value: JSON.parse(h.value), rolled_back_to: version };
+}));
+
 r.put('/:key', (req, res) => withProject(req, res, (project, db) => {
   const row = db.prepare('SELECT * FROM config_item WHERE project_id = ? AND key = ?').get(project.id, req.params.key);
   if (!row) return undefined;
@@ -50,7 +73,13 @@ r.put('/:key', (req, res) => withProject(req, res, (project, db) => {
   const value = req.body && req.body.value;
   const errs = checkValue(def, value);
   if (errs.length) return badRequest(res, errs);
-  const version = (row.version || 1) + 1;
+  const curVersion = row.version || 1;
+  // 首次保存时补记当前版本的基线，保证能回滚到导入时的值
+  if (!db.prepare('SELECT 1 FROM config_history WHERE project_id=? AND key=? AND version=?').get(project.id, req.params.key, curVersion)) {
+    db.prepare('INSERT INTO config_history (id,project_id,key,version,value,note,operator,created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(newId('cfgh_'), project.id, req.params.key, curVersion, row.value, '基线', 'system', nowIso());
+  }
+  const version = curVersion + 1;
   db.prepare('UPDATE config_item SET value=?, version=?, status=?, updated_at=?, updated_by=? WHERE id=?')
     .run(JSON.stringify(value), version, 'draft', nowIso(), 'user', row.id);
   db.prepare('INSERT INTO config_history (id,project_id,key,version,value,note,operator,created_at) VALUES (?,?,?,?,?,?,?,?)')

@@ -25,6 +25,32 @@ export const PROB_WRITABLE = {
   drop: { file: 'resources/data/drops/drops.json', root: 'entries' },
 };
 
+// 配置项也可发布（JSON 类源文件）：config_item.key → 文件里的路径
+// balance.json：key = balance.<a>.<b>…；base_stat.json：key = base_stat.<职业>
+export const CONFIG_WRITABLE = {
+  'resources/data/balance.json': { file: 'resources/data/balance.json', prefix: 'balance.' },
+  'resources/data/base_stat.json': { file: 'resources/data/base_stat.json', prefix: 'base_stat.' },
+};
+
+function configPath(key, w) {
+  return String(key).slice(w.prefix.length).split('.').filter((x) => x !== '');
+}
+function getPath(obj, segs) {
+  let cur = obj;
+  for (const s of segs) { if (cur === null || cur === undefined || typeof cur !== 'object') return undefined; cur = cur[s]; }
+  return cur;
+}
+function setPath(root, segs, value) {
+  let cur = root;
+  for (let i = 0; i < segs.length - 1; i++) {
+    const s = segs[i];
+    if (cur[s] === null || cur[s] === undefined || typeof cur[s] !== 'object') cur[s] = {};
+    cur = cur[s];
+  }
+  cur[segs[segs.length - 1]] = value;
+}
+const configWritableOf = (file) => Object.values(CONFIG_WRITABLE).find((x) => x.file === file) || null;
+
 function loadFile(files, project, file) {
   if (!files.has(file)) {
     const abs = path.join(project.path, file);
@@ -119,6 +145,33 @@ export function computePublishDiff(project, db, opts = {}) {
     }
   }
 
+  // 配置项（balance.json / base_stat.json）diff：DB 值与源文件当前值不同即视为待发布
+  if (opts.include_config !== false) {
+    const only = assetIds && assetIds.length ? new Set(assetIds) : null;
+    if (!category || category === 'config') {
+      const cfgRows = db.prepare(`SELECT i.key, i.value, d.source_path, d.label FROM config_item i LEFT JOIN config_def d ON d.key = i.key
+                                  WHERE i.project_id = ? ORDER BY i.key`).all(project.id);
+      for (const row of cfgRows) {
+        const w = CONFIG_WRITABLE[row.source_path];
+        if (!w) continue;
+        const cid = `cfg:${row.key}`;
+        if (only && !only.has(cid)) continue;
+        let val;
+        try { val = JSON.parse(row.value); } catch { continue; }
+        const f = loadFile(files, project, w.file);
+        const segs = configPath(row.key, w);
+        const fileVal = getPath(f.json, segs);
+        if (same(fileVal, val)) continue;
+        f.changes.push({
+          asset_id: cid, category: 'config', biz_key: row.key, name: row.label || row.key, is_new: fileVal === undefined,
+          changes: [{ field: row.key, label: row.label || row.key, old: fileVal === undefined ? null : fileVal, new: val }],
+          data: JSON.stringify({ key: row.key, path: segs, value: val }),
+        });
+        totalChanges++;
+      }
+    }
+  }
+
   return {
     files: [...files.values()].filter((f) => f.changes.length).map((f) => ({ path: f.path, changes: f.changes })),
     blocked,
@@ -128,8 +181,13 @@ export function computePublishDiff(project, db, opts = {}) {
 }
 
 function applyToJson(json, w, changes) {
-  const entries = json[w.root];
+  const entries = w && w.root ? json[w.root] : undefined;
   for (const c of changes) {
+    if (String(c.asset_id).startsWith('cfg:')) {
+      const d = JSON.parse(c.data);
+      setPath(json, d.path, d.value);
+      continue;
+    }
     if (String(c.asset_id).startsWith('prob:')) {
       const data = JSON.parse(c.data);
       const idx = (entries || []).findIndex((e) => e.table_id === data.table_key);
@@ -162,7 +220,7 @@ export function publish(project, db, opts = {}) {
   const manifest = { job_id: jobId, created_at: nowIso(), files: [] };
 
   for (const f of diff.files) {
-    const w = Object.values(WRITABLE).find((x) => x.file === f.path) || PROB_WRITABLE.drop;
+    const w = Object.values(WRITABLE).find((x) => x.file === f.path) || Object.values(PROB_WRITABLE).find((x) => x.file === f.path) || configWritableOf(f.path);
     const abs = path.join(project.path, f.path);
     const originalText = fs.readFileSync(abs, 'utf8');
     const beforeHash = sha256(originalText);
@@ -179,6 +237,9 @@ export function publish(project, db, opts = {}) {
     for (const c of f.changes) {
       if (String(c.asset_id).startsWith('prob:')) {
         db.prepare('UPDATE prob_table SET source_hash=?, updated_at=? WHERE id=?').run(afterHash, nowIso(), c.asset_id.slice(5));
+      } else if (String(c.asset_id).startsWith('cfg:')) {
+        db.prepare('UPDATE config_item SET status=?, source_hash=?, updated_at=?, updated_by=? WHERE project_id=? AND key=?')
+          .run('published', afterHash, nowIso(), opts.operator || 'user', project.id, c.asset_id.slice(4));
       } else {
         db.prepare('UPDATE asset SET source_hash=?, status=?, updated_at=? WHERE id=?').run(afterHash, 'published', nowIso(), c.asset_id);
       }
@@ -229,9 +290,22 @@ export function rollbackPublish(project, db, jobId) {
     fs.writeFileSync(tmp, text, 'utf8');
     fs.renameSync(tmp, abs);
     const hash = sha256(text);
+    let restoredJson = null;
+    try { restoredJson = JSON.parse(text.replace(/^﻿/, '')); } catch { /* noop */ }
     for (const id of f.assets || []) {
       if (String(id).startsWith('prob:')) db.prepare('UPDATE prob_table SET source_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), String(id).slice(5));
-      else db.prepare('UPDATE asset SET source_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), id);
+      else if (String(id).startsWith('cfg:')) {
+        const key = String(id).slice(4);
+        const cw = configWritableOf(f.path);
+        let val = null;
+        if (restoredJson && cw) val = getPath(restoredJson, configPath(key, cw));
+        if (val !== undefined) {
+          db.prepare('UPDATE config_item SET value=?, status=?, source_hash=?, updated_at=? WHERE project_id=? AND key=?')
+            .run(JSON.stringify(val), 'published', hash, nowIso(), project.id, key);
+        } else {
+          db.prepare('UPDATE config_item SET source_hash=?, updated_at=? WHERE project_id=? AND key=?').run(hash, nowIso(), project.id, key);
+        }
+      } else db.prepare('UPDATE asset SET source_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), id);
     }
     restored.push({ path: f.path, hash });
   }

@@ -27,6 +27,10 @@
 | D 批量与筛选 | `POST /api/assets/batch`（set/mul/add）；`filter` / `range` 语义筛选（StdMode、NeedLevel、Lv/Exp/HP 区间）；名称搜索高亮 |
 | E 引用与影响 | `GET /api/assets/:id/impact`（掉落表/商店/任务/刷怪）；改主键时 409 + 影响清单，`cascade=true` 级联更新引用 |
 | F 预览联动 | 素材卡片「编辑属性」直达对应道具 / 怪物 / 地图详情；列表卡片带图标与关键数值（HP/Exp/DC） |
+| H 配置项历史与回滚 | `GET /api/configs/:key/history`（config_history，导入记 v1 基线，首次保存自动补记基线）；`POST /api/configs/:key/rollback {version}` 生成新版本不丢历史；配置项页按 `value_type` 给数字 / 布尔 / 字符串 / JSON 编辑器，抽屉内看历史版本并一键回滚 |
+| I 配置项发布回写 | `balance.json` / `base_stat.json` 纳入发布 diff（`category=config`，按 key 路径定位嵌套值）；发布写回文件并置 `published`，回滚同时恢复源文件与配置项值 |
+| J 概率表编辑器 | 概率表页直接新增 / 修改 / 删除条目（概率、期望随权重实时重算），按物品 / 卡牌反查出现在哪些表，可跳转到物品详情 |
+| K 通用编辑器增强 | 字符串数组（NPC 台词 `dialog_lines`、商店 `stock_template` 等）改为逐行编辑（增 / 删行），其余数组 / 对象仍为 JSON 文本域 |
 | G 发布后回归钩子（§6.7） | 发布成功后异步跑 `python -B tools/sim/run_sim.py resources/data/sim/<场景>.json`：退出码 `0`→`passed`、`1`→`failed`、`2`（找不到 Godot 等环境错误）→`skipped` 不阻断、`124/125`→`failed`（超时）；场景按发布范围自动选（动到 drops/cards/shops → `town_smoke_chain`，只动 items/balance → `human_smoke`）；结果写 `publish_job.verify_status / verify_report / verify_cmd`；`POST /api/publish/:id/verify` 可重跑；发布页失败时红色横幅 + 一键回滚 |
 
 未做（后续分期）：MCP 工具（P1）、概率表/配置项专用编辑页增强、卡牌与任务专用编辑器（P2）、云同步（P3）、`.tres`（map/monster）写回（P3）。
@@ -92,7 +96,7 @@ node start-all.mjs --dev
 
 ```bash
 cd asset-board
-node tests/run_all.mjs        # 101 项全链路断言（健康/登记/导入/列表/增删改/校验/概率/配置/备份/导出/媒体/语义映射/发布回写/引用/掉落清单/发布后回归）
+node tests/run_all.mjs        # 111 项全链路断言（健康/登记/导入/列表/增删改/校验/概率/配置/备份/导出/媒体/语义映射/发布回写/引用/掉落清单/发布后回归/配置历史与回写/反查）
 ```
 
 ## 目录

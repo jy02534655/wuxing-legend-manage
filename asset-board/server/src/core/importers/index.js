@@ -309,6 +309,8 @@ function upsertConfig(project, db, c) {
   if (!row) {
     db.prepare(`INSERT INTO config_item (id,project_id,key,group_key,value,status,version,source_hash,updated_at,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?)`)
       .run(newId('cfg_'), project.id, c.key, c.group_key || '', valueJson, 'published', 1, c.source_hash || '', nowIso(), 'system');
+    db.prepare(`INSERT INTO config_history (id,project_id,key,version,value,note,operator,created_at) VALUES (?,?,?,?,?,?,?,?)`)
+      .run(newId('cfgh_'), project.id, c.key, 1, valueJson, 'import', 'system', nowIso());
   } else if (row.value !== valueJson) {
     db.prepare(`UPDATE config_item SET value=?, group_key=?, source_hash=?, updated_at=? WHERE id=?`).run(valueJson, c.group_key || '', c.source_hash || '', nowIso(), row.id);
   }

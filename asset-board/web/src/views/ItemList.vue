@@ -91,18 +91,19 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, qs, mediaUrl } from '../api.js';
 
 const router = useRouter();
+const route = useRoute();
 const rows = ref([]);
 const total = ref(0);
 const page = ref(1);
 const limit = ref(50);
 const loading = ref(false);
-const q = ref('');
+const q = ref(String(route.query.q || ''));
 const tab = ref('');
 const stdMode = ref('');
 const lvMin = ref(undefined);
@@ -164,6 +165,8 @@ async function runBatch() {
     await load();
   } catch (e) { ElMessage.error(e.message); } finally { batchBusy.value = false; }
 }
+
+watch(() => route.query.q, (v) => { if (v !== undefined && String(v) !== q.value) { q.value = String(v); reload(); } });
 
 onMounted(async () => {
   try {
