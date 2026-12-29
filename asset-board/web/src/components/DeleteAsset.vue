@@ -7,6 +7,7 @@ import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
+import { formatDeleteResult } from '../lib/deleteResult.js';
 
 const props = defineProps({
   asset: { type: Object, required: true },
@@ -26,14 +27,20 @@ function impactText(impact) {
   return parts.join('、') || '未知';
 }
 
+// 删除结果必须回显清理了多少引用 / 掉落条目：强制删除会连带清理，不回显用户无法核对（AB-023）
+function done(res) {
+  const out = formatDeleteResult(res);
+  ElMessage({ type: 'success', message: out.message, duration: 6000 });
+}
+
 async function onClick() {
   try {
     await ElMessageBox.confirm(`删除「${props.asset.name}（${props.asset.biz_key}）」？只删库内记录，不会改源文件。`, '删除确认', { type: 'warning' });
   } catch { return; }
   busy.value = true;
   try {
-    await api(`/assets/${props.asset.id}`, { method: 'DELETE' });
-    ElMessage.success('已删除');
+    const res = await api(`/assets/${props.asset.id}`, { method: 'DELETE' });
+    done(res);
     router.push(props.listPath);
   } catch (e) {
     if (e.status === 409 && e.payload && e.payload.impact) {
@@ -43,8 +50,8 @@ async function onClick() {
         });
       } catch { return; }
       try {
-        await api(`/assets/${props.asset.id}?force=1`, { method: 'DELETE' });
-        ElMessage.success('已强制删除');
+        const res = await api(`/assets/${props.asset.id}?force=1`, { method: 'DELETE' });
+        done(res);
         router.push(props.listPath);
       } catch (e2) { ElMessage.error(e2.message); }
       return;

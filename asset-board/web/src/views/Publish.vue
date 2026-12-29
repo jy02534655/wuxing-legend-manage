@@ -19,6 +19,29 @@
       </div>
     </el-alert>
 
+    <el-card v-if="removed.count" shadow="never" class="mb">
+      <template #header>
+        <div class="row">
+          <b>源文件中已删除的条目</b>
+          <el-tag size="small" type="warning">{{ removed.count }} 条</el-tag>
+          <div class="row" style="margin-left: auto">
+            <span class="hint">默认不写回</span>
+            <el-switch v-model="allowRestore" active-text="允许写回这些条目" />
+          </div>
+        </div>
+      </template>
+      <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 8px"
+        title="这些条目在源文件里已经不存在（源文件在台账之外被改过）。默认不会写回；打开开关并在发布确认框里再确认一次，才会写回源文件。" />
+      <el-table :data="removed.items" size="small">
+        <el-table-column label="资产" width="200">
+          <template #default="{ row }"><b>{{ row.name }}</b><div class="sub">{{ row.biz_key }}</div></template>
+        </el-table-column>
+        <el-table-column label="分类" prop="category" width="120" />
+        <el-table-column label="源文件" prop="source_path" min-width="200" show-overflow-tooltip />
+        <el-table-column label="原因" prop="reason" min-width="260" show-overflow-tooltip />
+      </el-table>
+    </el-card>
+
     <template v-for="f in (diff ? diff.files : [])" :key="f.path">
     <el-card shadow="never" class="mb">
       <template #header>
@@ -100,9 +123,13 @@
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
+import { summarizeRemoved, removedConfirmText, buildPublishScope } from '../lib/publishScope.js';
 
 const diff = ref(null);
 const jobs = ref([]);
+// 源文件中已删除的条目：默认不写回，用户显式打开开关并二次确认才写回（AB-024）
+const allowRestore = ref(false);
+const removed = computed(() => summarizeRemoved(diff.value ? diff.value.removed_in_source : null));
 const publishing = ref(false);
 const verifying = ref('');
 
@@ -149,12 +176,18 @@ async function load() {
 }
 
 async function doPublish(scope, label) {
+  // 打开「允许写回」开关时额外再确认一次被恢复的条目，避免误点直接改源文件
+  if (removed.value.count && allowRestore.value) {
+    try {
+      await ElMessageBox.confirm(removedConfirmText(removed.value), '恢复源文件中已删除的条目', { type: 'warning', confirmButtonText: '确认写回', cancelButtonText: '取消' });
+    } catch { return; }
+  }
   try {
     await ElMessageBox.confirm(`${label}：共 ${diff.value.total_changes} 处变更将写回源文件（写前自动备份，可回滚）。确认发布？`, '发布确认', { type: 'warning', confirmButtonText: '确认发布', cancelButtonText: '取消' });
   } catch { return; }
   publishing.value = true;
   try {
-    const r = await api('/publish', { method: 'POST', body: scope });
+    const r = await api('/publish', { method: 'POST', body: buildPublishScope({ ...scope, allowRestore: allowRestore.value }) });
     if (!r.job_id) ElMessage.warning(r.message || '没有可发布的变更');
     else ElMessage.success(`发布成功：${r.stats.files} 个文件 / ${r.stats.changes} 处变更，job ${r.job_id}`);
     await load();

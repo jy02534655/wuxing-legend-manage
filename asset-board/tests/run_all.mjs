@@ -1148,6 +1148,94 @@ async function main() {
       ok('P4 显式确认后条目才被写回', !!(afterRestoreP.entries || []).find((e) => e.item_id === victimP), JSON.stringify(pubRestoreP).slice(0, 220));
       fs.writeFileSync(itemsFileP, itemsTextP, 'utf8');
     }
+
+    // ───────── Q：引用图 / 删除清理 / 发布恢复的 UI 闭环（AB-PLAN-09）─────────
+    // 前端逻辑抽到 web/src/lib/*.js（纯 JS，可被 Node 直接 import），这里测的是真实代码路径
+    const webModQ = async (rel) => await import(pathToFileURL(path.join(ROOT, 'web', 'src', rel)).href);
+    const refPanelModQ = await webModQ('lib/refPanel.js');
+    const delResultModQ = await webModQ('lib/deleteResult.js');
+    const pubScopeModQ = await webModQ('lib/publishScope.js');
+
+    // Q1（TC-09-01）引用面板拿到真实出入引用并能整形成可展示的两组
+    let qShopQ = null;
+    let qShopStockQ = [];
+    for (const s of (await j('GET', '/api/assets?category=shop')).data.items) {
+      const det = await j('GET', `/api/assets/${s.id}`);
+      const d = (det.data && det.data.data) || {};
+      const st = Array.isArray(d.stock_template) ? d.stock_template : [];
+      if (st.length) { qShopQ = { id: s.id, biz_key: s.biz_key, data: d }; qShopStockQ = st; break; }
+    }
+    ok('Q1 找到带 stock_template 的商店', !!qShopQ, '');
+    const qItemQ = await j('POST', '/api/assets', { category: 'item', data: { item_id: 'zz_q_ref_item', display_name: 'ZZ引用探针', item_type: 'nothing', price: 1 } });
+    ok('Q1 新建被引用的道具', qItemQ.success === true, JSON.stringify(qItemQ).slice(0, 200));
+    if (qShopQ) {
+      await j('PUT', `/api/assets/${qShopQ.id}`, { data: { ...qShopQ.data, stock_template: qShopStockQ.concat(['zz_q_ref_item']) } });
+      const qItemAssetQ = (await j('GET', '/api/assets?category=item&q=zz_q_ref_item')).data.items.find((i) => i.biz_key === 'zz_q_ref_item');
+      const qItemRefsQ = await j('GET', `/api/assets/${qItemAssetQ.id}/refs`);
+      const qInQ = qItemRefsQ.data.in || [];
+      ok('Q1 道具的入引用非空（被商店引用）', qInQ.length >= 1, JSON.stringify(qInQ).slice(0, 220));
+      ok('Q1 入引用带引用方名称 / 分类 / 主键', qInQ.length >= 1 && qInQ.every((x) => !!x.from_name && !!x.from_category && !!x.from_biz_key), JSON.stringify(qInQ).slice(0, 220));
+      ok('Q1 入引用带引用字段路径', qInQ.length >= 1 && qInQ.every((x) => !!x.relation), JSON.stringify(qInQ).slice(0, 220));
+      const qGroupsQ = refPanelModQ.buildRelationGroups(qItemRefsQ.data);
+      ok('Q1 整形后 inbound 非空且带跳转路径与字段路径', qGroupsQ.inbound.length >= 1 && qGroupsQ.inbound.every((x) => !!x.path && !!x.relation_label), JSON.stringify(qGroupsQ.inbound).slice(0, 220));
+      ok('Q1 inbound 的对方是引用方（那个商店）', qGroupsQ.inbound.some((x) => x.category === 'shop' && x.biz_key === qShopQ.biz_key), JSON.stringify(qGroupsQ.inbound).slice(0, 220));
+      const qShopRefsQ = await j('GET', `/api/assets/${qShopQ.id}/refs`);
+      const qOutQ = qShopRefsQ.data.out || [];
+      ok('Q1 出引用带被引用方名称 / 分类 / 主键', qOutQ.length >= 1 && qOutQ.every((x) => !!x.to_name && !!x.to_category && !!x.to_biz_key), JSON.stringify(qOutQ).slice(0, 220));
+      const qGroupsShopQ = refPanelModQ.buildRelationGroups(qShopRefsQ.data);
+      ok('Q1 整形后 outbound 含该道具', qGroupsShopQ.outbound.some((x) => x.biz_key === 'zz_q_ref_item'), JSON.stringify(qGroupsShopQ.outbound).slice(0, 220));
+      ok('Q1 引用总数 = inbound + outbound', refPanelModQ.relationTotal(qGroupsQ) === qGroupsQ.inbound.length + qGroupsQ.outbound.length, String(refPanelModQ.relationTotal(qGroupsQ)));
+    }
+
+    // Q2（TC-09-02）删除结果回显清理统计（引用数 + 掉落条目数）
+    const qWolfTblQ = (await j('GET', '/api/prob-tables/by-key/wolf')).data;
+    const qEntryQ = await j('POST', `/api/prob-tables/${qWolfTblQ.id}/entries`, { target_key: 'zz_q_ref_item', weight: 1, min_qty: 1, max_qty: 1 });
+    ok('Q2 掉落表引用该道具', qEntryQ.success === true, JSON.stringify(qEntryQ).slice(0, 200));
+    const qItemAssetQ2 = (await j('GET', '/api/assets?category=item&q=zz_q_ref_item')).data.items.find((i) => i.biz_key === 'zz_q_ref_item');
+    const qDelQ = await j('DELETE', `/api/assets/${qItemAssetQ2.id}?force=1`);
+    ok('Q2 force 删除成功', qDelQ.success === true, JSON.stringify(qDelQ).slice(0, 200));
+    ok('Q2 删除响应带清理统计', Number(qDelQ.data.cleaned) >= 1 && Number(qDelQ.data.prob_entries_removed) >= 1, JSON.stringify(qDelQ.data).slice(0, 220));
+    const qDelTextQ = delResultModQ.formatDeleteResult(qDelQ.data);
+    ok('Q2 界面文案回显清理的引用数', qDelTextQ.message.indexOf('清理的引用 ' + qDelQ.data.cleaned + ' 处') >= 0, qDelTextQ.message);
+    ok('Q2 界面文案回显删除的掉落条目数', qDelTextQ.message.indexOf('删除的掉落条目 ' + qDelQ.data.prob_entries_removed + ' 条') >= 0, qDelTextQ.message);
+    ok('Q2 无清理时文案明确说明', /没有引用需要清理/.test(delResultModQ.formatDeleteResult({ forced: false }).message), delResultModQ.formatDeleteResult({ forced: false }).message);
+    if (qShopQ) await j('PUT', `/api/assets/${qShopQ.id}`, { data: { ...qShopQ.data, stock_template: qShopStockQ } });
+
+    // Q3（TC-09-03）发布页列出「源文件中已删除」的条目
+    const qItemsFileQ = path.join(PROJECT_PATH, 'resources/data/items/items.json');
+    const qItemsTextQ = fs.readFileSync(qItemsFileQ, 'utf8');
+    const qItemsEolQ = qItemsTextQ.includes('\r\n') ? '\r\n' : '\n';
+    const qRawQ = JSON.parse(qItemsTextQ);
+    const qVictimQ = 'health_potion_small';
+    const qIdxQ = (qRawQ.entries || []).findIndex((e) => e.item_id === qVictimQ);
+    ok('Q3 找到用于测试的道具', qIdxQ >= 0, qVictimQ);
+    if (qIdxQ >= 0) {
+      qRawQ.entries.splice(qIdxQ, 1);
+      fs.writeFileSync(qItemsFileQ, JSON.stringify(qRawQ, null, 2).replace(/\n/g, qItemsEolQ) + qItemsEolQ, 'utf8');
+      const qVictimAssetQ = (await j('GET', '/api/assets?category=item&q=health_potion_small')).data.items.find((i) => i.biz_key === qVictimQ);
+      const qDiffQ = await j('POST', '/api/publish/diff', { category: 'item', asset_ids: [qVictimAssetQ.id], include_prob: false, include_config: false });
+      const qRemovedQ = pubScopeModQ.summarizeRemoved(qDiffQ.data.removed_in_source);
+      ok('Q3 发布页能整出「源文件中已删除」的条目', qRemovedQ.count >= 1 && qRemovedQ.items.some((x) => x.biz_key === qVictimQ), JSON.stringify(qRemovedQ).slice(0, 240));
+      ok('Q3 每条都带原因说明与源文件', qRemovedQ.items.every((x) => !!x.reason && !!x.source_path), JSON.stringify(qRemovedQ.items).slice(0, 240));
+      ok('Q3 确认文案说明条数', pubScopeModQ.removedConfirmText(qRemovedQ).indexOf(qRemovedQ.count + ' 条源文件中已删除的条目') >= 0, pubScopeModQ.removedConfirmText(qRemovedQ));
+      fs.writeFileSync(qItemsFileQ, qItemsTextQ, 'utf8');
+    }
+
+    // Q4（TC-09-04）allow_restore 开关随发布请求下发
+    const qScopeOffQ = pubScopeModQ.buildPublishScope({ category: 'item', assetIds: ['ast_x'] });
+    ok('Q4 未打开开关时请求体不带 allow_restore', qScopeOffQ.allow_restore === undefined, JSON.stringify(qScopeOffQ));
+    const qScopeOnQ = pubScopeModQ.buildPublishScope({ category: 'item', assetIds: ['ast_x'], allowRestore: true });
+    ok('Q4 打开开关后请求体带 allow_restore=true', qScopeOnQ.allow_restore === true, JSON.stringify(qScopeOnQ));
+    ok('Q4 范围参数一并带上', qScopeOnQ.category === 'item' && Array.isArray(qScopeOnQ.asset_ids) && qScopeOnQ.asset_ids.length === 1, JSON.stringify(qScopeOnQ));
+    ok('Q4 概率 / 配置开关可单独关闭', pubScopeModQ.buildPublishScope({ includeProb: false, includeConfig: false }).include_prob === false && pubScopeModQ.buildPublishScope({ includeProb: false, includeConfig: false }).include_config === false, '');
+
+    // Q5 界面接线：三个组件确实用到了被测的纯逻辑模块（防止逻辑写了但界面没接）
+    const qRefSrcQ = fs.readFileSync(path.join(ROOT, 'web/src/components/RefPanel.vue'), 'utf8');
+    ok('Q5 引用面板接入了 /refs 与整形逻辑', qRefSrcQ.indexOf('/refs') >= 0 && qRefSrcQ.indexOf('buildRelationGroups') >= 0, '');
+    const qDelSrcQ = fs.readFileSync(path.join(ROOT, 'web/src/components/DeleteAsset.vue'), 'utf8');
+    ok('Q5 删除组件接入了清理结果文案', qDelSrcQ.indexOf('formatDeleteResult') >= 0, '');
+    const qPubSrcQ = fs.readFileSync(path.join(ROOT, 'web/src/views/Publish.vue'), 'utf8');
+    ok('Q5 发布页接入了 allow_restore 开关与范围构造', qPubSrcQ.indexOf('allowRestore') >= 0 && qPubSrcQ.indexOf('buildPublishScope') >= 0 && qPubSrcQ.indexOf('removed_in_source') >= 0, '');
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
   } finally {

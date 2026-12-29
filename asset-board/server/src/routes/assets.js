@@ -262,8 +262,20 @@ r.delete('/:id', (req, res) => withProject(req, res, (project, db) => {
 r.get('/:id/refs', (req, res) => withProject(req, res, (project, db) => {
   const a = db.prepare('SELECT * FROM asset WHERE project_id = ? AND id = ?').get(project.id, req.params.id);
   if (!a) return undefined;
-  const out = db.prepare('SELECT * FROM asset_relation WHERE project_id = ? AND from_id = ?').all(project.id, a.id);
-  const inc = db.prepare('SELECT * FROM asset_relation WHERE project_id = ? AND to_id = ?').all(project.id, a.id);
+  // 引用行解析出对方资产的名称 / 分类 / 主键：光有 from_id / to_id 认不出人，
+  // 界面没法显示「谁引用了它」（AB-022）。
+  const nameStmt = db.prepare('SELECT id, category, biz_key, name FROM asset WHERE id = ?');
+  const withPeer = (rows) => rows.map((row) => {
+    const from = nameStmt.get(row.from_id) || {};
+    const to = nameStmt.get(row.to_id) || {};
+    return {
+      ...row,
+      from_name: from.name || '', from_biz_key: from.biz_key || '', from_category: from.category || '',
+      to_name: to.name || '', to_biz_key: to.biz_key || '', to_category: to.category || '',
+    };
+  });
+  const out = withPeer(db.prepare('SELECT * FROM asset_relation WHERE project_id = ? AND from_id = ?').all(project.id, a.id));
+  const inc = withPeer(db.prepare('SELECT * FROM asset_relation WHERE project_id = ? AND to_id = ?').all(project.id, a.id));
   const prob = db.prepare('SELECT e.id, e.table_id, e.weight, e.min_qty, e.max_qty, e.cond, t.table_key, t.kind FROM prob_entry e JOIN prob_table t ON t.id = e.table_id WHERE e.project_id = ? AND e.target_category = ? AND e.target_key = ?')
     .all(project.id, a.category, a.biz_key);
   const like = `%"${a.biz_key}"%`;
