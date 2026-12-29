@@ -10,7 +10,20 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.TEST_PORT || 5299);
 const BASE = `http://127.0.0.1:${PORT}`;
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'assetboard-test-'));
-const PROJECT_PATH = process.env.TEST_PROJECT || 'E:/游戏/我的传奇';
+const SOURCE_PROJECT = process.env.TEST_PROJECT || 'E:/游戏/我的传奇';
+
+// 测试隔离：临时项目目录 + 目录联接（junction）指向真实 resources/data 与 assets，
+// 项目库落在临时目录里，不污染真实项目的 .asset-board。
+const TMP_PROJECT = path.join(DATA_DIR, 'proj');
+fs.mkdirSync(path.join(TMP_PROJECT, 'resources'), { recursive: true });
+function linkDir(target, linkPath) {
+  try { fs.symlinkSync(target, linkPath, process.platform === 'win32' ? 'junction' : 'dir'); return true; } catch { return false; }
+}
+const LINK_DATA = path.join(TMP_PROJECT, 'resources', 'data');
+const LINK_ASSETS = path.join(TMP_PROJECT, 'assets');
+linkDir(path.join(SOURCE_PROJECT, 'resources', 'data'), LINK_DATA);
+linkDir(path.join(SOURCE_PROJECT, 'assets'), LINK_ASSETS);
+const PROJECT_PATH = TMP_PROJECT;
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => {
@@ -164,6 +177,8 @@ async function main() {
   } finally {
     srv.kill('SIGTERM');
     await sleep(300);
+    // 先摘掉 junction，再删临时目录，避免误删真实素材
+    for (const l of [LINK_DATA, LINK_ASSETS]) { try { fs.unlinkSync(l); } catch { try { fs.rmdirSync(l); } catch { /* noop */ } } }
     if (!process.argv.includes('--keep')) { try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* noop */ } }
   }
 }
