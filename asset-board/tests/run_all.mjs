@@ -926,6 +926,88 @@ async function main() {
       try { fs.rmSync(DATA_DIR_T, { recursive: true, force: true }); } catch { /* noop */ }
     }
 
+    // ───────── N：引用图 / 删除清理 / 级联改名正确性（AB-PLAN-06）─────────
+    // N1（TC-06-01）导入后 asset_relation 有数据，/refs 返回真实出入引用
+    const shopsN = (await j('GET', '/api/assets?category=shop')).data.items;
+    let shopN = null;
+    let stockN = [];
+    for (const s of shopsN) {
+      const det = await j('GET', `/api/assets/${s.id}`);
+      const d = (det.data && det.data.data) || {};
+      const st = Array.isArray(d.stock_template) ? d.stock_template : [];
+      if (st.length) { shopN = { id: s.id, biz_key: s.biz_key, data: d }; stockN = st; break; }
+    }
+    ok('N1 真实数据里有带 stock_template 的商店', !!shopN, JSON.stringify(shopsN.map((s) => s.biz_key)));
+    if (shopN) {
+      const shopRefsN = await j('GET', `/api/assets/${shopN.id}/refs`);
+      const outN = shopRefsN.data.out || [];
+      ok('N1 商店出引用非空（asset_relation 随导入写入）', outN.length >= 1, JSON.stringify(outN).slice(0, 220));
+      ok('N1 出引用带 relation（引用字段路径）', outN.length >= 1 && outN.every((x) => !!x.relation), JSON.stringify(outN).slice(0, 220));
+      const plainStock = stockN.find((k) => k && !String(k).startsWith('original_') && String(k) !== 'gold');
+      const itemRowN = plainStock
+        ? (await j('GET', `/api/assets?category=item&q=${encodeURIComponent(plainStock)}`)).data.items.find((i) => i.biz_key === plainStock)
+        : null;
+      const itemRefsN = itemRowN ? await j('GET', `/api/assets/${itemRowN.id}/refs`) : { data: {} };
+      const inN = itemRefsN.data.in || [];
+      ok('N1 道具入引用非空（被商店引用）', inN.length >= 1, JSON.stringify(inN).slice(0, 220));
+      ok('N1 入引用指向该商店', inN.some((x) => x.from_id === shopN.id), JSON.stringify(inN).slice(0, 220));
+    }
+
+    // N2（TC-06-02）强制删除不留悬空引用
+    const delItemN = await j('POST', '/api/assets', { category: 'item', data: { item_id: 'zz_n_del_item', display_name: 'ZZ待删物品', item_type: 'nothing', price: 1 } });
+    ok('N2 新建待删物品', delItemN.success === true, JSON.stringify(delItemN).slice(0, 200));
+    const delItemIdN = delItemN.data && delItemN.data.id;
+    const shopHostN = shopN;
+    const shopBeforeN = shopHostN.data;
+    const stockBeforeN = stockN.slice();
+    const shopUpdN = await j('PUT', `/api/assets/${shopHostN.id}`, { data: { ...shopBeforeN, stock_template: stockBeforeN.concat(['zz_n_del_item']) } });
+    ok('N2 商店改为引用待删物品', shopUpdN.success === true, JSON.stringify(shopUpdN).slice(0, 200));
+    const wolfTblN = (await j('GET', '/api/prob-tables/by-key/wolf')).data;
+    const entryN = await j('POST', `/api/prob-tables/${wolfTblN.id}/entries`, { target_key: 'zz_n_del_item', weight: 1, min_qty: 1, max_qty: 1 });
+    ok('N2 掉落表引用待删物品', entryN.success === true, JSON.stringify(entryN).slice(0, 200));
+    const delBlockedN = await j('DELETE', `/api/assets/${delItemIdN}`);
+    ok('N2 被引用时删除被拦截（409 + 影响清单）', delBlockedN.status === 409 && delBlockedN.impact && delBlockedN.impact.total > 0, JSON.stringify(delBlockedN).slice(0, 200));
+    const delForceN = await j('DELETE', `/api/assets/${delItemIdN}?force=1`);
+    ok('N2 force 删除成功', delForceN.success === true && delForceN.data.forced === true, JSON.stringify(delForceN).slice(0, 200));
+    ok('N2 force 删除同步清理了引用方', (delForceN.data.cleaned || 0) >= 1, JSON.stringify(delForceN.data).slice(0, 200));
+    ok('N2 force 删除清掉了掉落表条目', (delForceN.data.prob_entries_removed || 0) >= 1, JSON.stringify(delForceN.data).slice(0, 200));
+    const shopAfterN = (await j('GET', `/api/assets/${shopHostN.id}`)).data.data;
+    const stockAfterN = (shopAfterN && shopAfterN.stock_template) || [];
+    ok('N2 商店里的悬空引用已被清理', stockAfterN.indexOf('zz_n_del_item') < 0, JSON.stringify(stockAfterN).slice(0, 200));
+    const refsAfterN = await j('GET', `/api/assets/${shopHostN.id}/refs`);
+    ok('N2 引用图不再指向已删物品', !(refsAfterN.data.out || []).some((x) => x.to_id === delItemIdN), JSON.stringify(refsAfterN.data.out).slice(0, 200));
+    const valN = await j('GET', '/api/validate?code=dangling_ref');
+    const dangN = (valN.data.issues || []).filter((i) => /zz_n_del_item/.test(i.message || ''));
+    ok('N2 校验中心不报悬空引用', dangN.length === 0, JSON.stringify(dangN.slice(0, 3)));
+    await j('PUT', `/api/assets/${shopHostN.id}`, { data: { ...shopAfterN, stock_template: stockBeforeN } });
+
+    // N3（TC-06-03）非道具分类改主键不再静默断链
+    const qaN = await j('POST', '/api/assets', { category: 'quest', data: { quest_id: 'zz_n_quest_a', title_key: 'ZZN-A', quest_type: 1, chapter: 98, min_level: 1, max_level: 10, prerequisites: [], objectives: [], rewards: { gold: 0, xp: 0 } } });
+    const qbN = await j('POST', '/api/assets', { category: 'quest', data: { quest_id: 'zz_n_quest_b', title_key: 'ZZN-B', quest_type: 1, chapter: 98, min_level: 1, max_level: 10, prerequisites: ['zz_n_quest_a'], objectives: [], rewards: { gold: 0, xp: 0 } } });
+    ok('N3 新建互相引用的任务（B 前置引用 A）', qaN.success === true && qbN.success === true, JSON.stringify([qaN, qbN]).slice(0, 240));
+    const qaDataN = JSON.parse(qaN.data.data);
+    const impN = await j('GET', `/api/assets/${qaN.data.id}/impact`);
+    ok('N3 非道具分类的影响分析能算出引用（不再恒为 0）', impN.success === true && impN.data.total > 0, JSON.stringify(impN.data).slice(0, 240));
+    const noCascadeN = await j('PUT', `/api/assets/${qaN.data.id}`, { biz_key: 'zz_n_quest_a_v2', data: { ...qaDataN, quest_id: 'zz_n_quest_a_v2' } });
+    ok('N3 改主键未确认时被拦截（409 + 影响清单）', noCascadeN.status === 409 && noCascadeN.impact && noCascadeN.impact.total > 0, JSON.stringify(noCascadeN).slice(0, 240));
+    const cascadeN = await j('PUT', `/api/assets/${qaN.data.id}`, { biz_key: 'zz_n_quest_a_v2', data: { ...qaDataN, quest_id: 'zz_n_quest_a_v2' }, cascade: true });
+    ok('N3 确认后级联改名成功', cascadeN.success === true && cascadeN.data.biz_key === 'zz_n_quest_a_v2', JSON.stringify(cascadeN).slice(0, 240));
+    const holderAfterN = (await j('GET', `/api/assets/${qbN.data.id}`)).data.data;
+    const holderPreN = (holderAfterN && holderAfterN.prerequisites) || [];
+    ok('N3 引用方的前置已同步更新', holderPreN.indexOf('zz_n_quest_a_v2') >= 0 && holderPreN.indexOf('zz_n_quest_a') < 0, JSON.stringify(holderPreN));
+    const valQN = await j('GET', '/api/validate?category=quest&code=dangling_ref');
+    const dangQN = (valQN.data.issues || []).filter((i) => /zz_n_quest/.test(i.biz_key || ''));
+    ok('N3 改名后不产生悬挂引用', dangQN.length === 0, JSON.stringify(dangQN.slice(0, 3)));
+
+    // N3b 怪物改主键会改变 kind → 明确拒绝并说明原因（不静默断链）
+    const monstersN = (await j('GET', '/api/assets?category=monster&limit=3')).data.items;
+    const monN = monstersN[0];
+    const monDetailN = (await j('GET', `/api/assets/${monN.id}`)).data.data;
+    const monRenameN = await j('PUT', `/api/assets/${monN.id}`, { biz_key: 'zz_n_kind_shift_01', data: monDetailN });
+    ok('N3b 怪物改主键导致 kind 变化 → 明确拒绝并说明', monRenameN.status === 409 && monRenameN.errors && /kind/.test(monRenameN.errors[0].message || ''), JSON.stringify(monRenameN).slice(0, 260));
+    ok('N3b 被拒绝后怪物主键未变', (await j('GET', `/api/assets/${monN.id}`)).data.biz_key === monN.biz_key, '');
+    await j('DELETE', `/api/assets/${qaN.data.id}?force=1`);
+    await j('DELETE', `/api/assets/${qbN.data.id}?force=1`);
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
   } finally {

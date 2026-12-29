@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { projectDbPath, projectDir, closeDb, getDb, nowIso, newId, logChange } from './db.js';
+import { rebuildRelations } from './relations.js';
 
 const DEFAULT_KEEP = Number(process.env.ASSETBOARD_BACKUP_KEEP || 20);
 
@@ -86,6 +87,8 @@ export function importProjectData(project, db, payload, opts = {}) {
     db.exec('ROLLBACK');
     throw e;
   }
+  // 导入后按当前资产重建引用图（导入的 asset_relation 可能是旧结构）
+  stats.relations = rebuildRelations(project, db).count;
   logChange(db, project.id, 'import_json', 'all', 'import', stats, 'system');
   return stats;
 }

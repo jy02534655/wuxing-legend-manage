@@ -5,6 +5,7 @@ import { withProject, badRequest } from './_ctx.js';
 import { validateAssetData, compileSchema } from '../core/fieldValidator.js';
 import { resolvePreview, statsOf, getEditorModel } from '../core/mir3.js';
 import { getImpact, cascadeRename } from '../core/publisher.js';
+import { rebuildRelations, rewriteReferences, monsterKind } from '../core/relations.js';
 
 const r = express.Router();
 const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -129,6 +130,7 @@ r.post('/batch', (req, res) => withProject(req, res, (project, db) => {
     updated.push({ id: a.id, biz_key: a.biz_key, name: a.name, old: before ?? null, new: next });
   }
   logChange(db, project.id, 'asset', 'batch', 'batch_update', { op, field, value, updated: updated.length, skipped: skipped.length }, 'user');
+  rebuildRelations(project, db);
   return { updated: updated.length, skipped, preview: updated };
 }));
 
@@ -171,6 +173,7 @@ r.post('/', (req, res) => withProject(req, res, (project, db) => {
               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(id, project.id, category, bizKey, name, subtype, body.status || 'draft', JSON.stringify(data), searchText(name, bizKey, data), '', '', 'live', nowIso(), body.client_request_id || null);
   logChange(db, project.id, 'asset', id, 'create', { category, biz_key: bizKey }, 'user');
+  rebuildRelations(project, db); // 引用图随资产增删改同步（AB-010）
   return db.prepare('SELECT * FROM asset WHERE id = ?').get(id);
 }));
 
@@ -188,13 +191,29 @@ r.put('/:id', (req, res) => withProject(req, res, (project, db) => {
   if (body.biz_key !== undefined && String(body.biz_key) !== a.biz_key) {
     newKey = String(body.biz_key);
     if (!newKey) return badRequest(res, [{ field: 'biz_key', message: '业务主键不能为空' }]);
+    // 怪物按 kind 聚合引用：改名会改变 kind 时无法自动同步 → 明确拒绝并说明（AB-018）
+    if (a.category === 'monster' && monsterKind(a.biz_key) !== monsterKind(newKey)) {
+      return res.status(409).json({
+        success: false,
+        errors: [{ field: 'biz_key', message: `改主键会改变刷怪 kind（${monsterKind(a.biz_key)} → ${monsterKind(newKey)}）：地图刷怪区 pool[].kind 与任务击杀目标按 kind 聚合引用，无法自动同步；请保持 kind 不变，或先手动调整引用` }],
+        impact: getImpact(project, db, a),
+      });
+    }
     const impact = getImpact(project, db, a);
     if (impact.total > 0 && !body.cascade) {
       return res.status(409).json({ success: false, errors: [{ field: 'biz_key', message: `改主键会影响 ${impact.total} 处引用，需确认同步更新（cascade=true）` }], impact });
     }
     if (impact.total > 0) {
-      const cascaded = cascadeRename(project, db, a, newKey);
-      logChange(db, project.id, 'asset', a.id, 'rename_cascade', { from: a.biz_key, to: newKey, cascaded }, 'user');
+      try {
+        const cascaded = cascadeRename(project, db, a, newKey);
+        logChange(db, project.id, 'asset', a.id, 'rename_cascade', { from: a.biz_key, to: newKey, cascaded }, 'user');
+      } catch (e) {
+        // 该分类不支持自动级联 → 明确拒绝并说明原因，不静默断链（AB-018）
+        if (e && e.code === 'cascade_unsupported') {
+          return res.status(409).json({ success: false, errors: [{ field: 'biz_key', message: e.message }], impact });
+        }
+        throw e;
+      }
     }
   }
 
@@ -205,6 +224,7 @@ r.put('/:id', (req, res) => withProject(req, res, (project, db) => {
   db.prepare(`UPDATE asset SET name=?, subtype=?, biz_key=?, data=?, search_text=?, status=?, updated_at=? WHERE id=?`)
     .run(name, subtype, newKey, JSON.stringify(data), searchText(name, newKey, data), body.status || 'draft', nowIso(), a.id);
   logChange(db, project.id, 'asset', a.id, 'update', { category: a.category, biz_key: newKey }, 'user');
+  rebuildRelations(project, db);
   return db.prepare('SELECT * FROM asset WHERE id = ?').get(a.id);
 }));
 
@@ -223,9 +243,20 @@ r.delete('/:id', (req, res) => withProject(req, res, (project, db) => {
       impact: { ...impact, relations: rels },
     });
   }
+  // 强制删除必须同步清理引用，不能留下悬挂外键与悬空引用（AB-009）
+  let cleaned = 0;
+  let probRemoved = 0;
+  if (force) {
+    const changed = rewriteReferences(project, db, { category: a.category, oldKey: a.biz_key, newKey: null });
+    cleaned = changed.length;
+    probRemoved = db.prepare('DELETE FROM prob_entry WHERE project_id = ? AND target_category = ? AND target_key = ?')
+      .run(project.id, a.category, a.biz_key).changes;
+    db.prepare('DELETE FROM asset_relation WHERE project_id = ? AND (from_id = ? OR to_id = ?)').run(project.id, a.id, a.id);
+  }
   db.prepare('DELETE FROM asset WHERE id = ?').run(a.id);
-  logChange(db, project.id, 'asset', a.id, 'delete', { category: a.category, biz_key: a.biz_key, relations: rels, refs, force: !!force }, 'user');
-  return { deleted: a.id, relations: rels, refs, forced: !!force };
+  rebuildRelations(project, db);
+  logChange(db, project.id, 'asset', a.id, 'delete', { category: a.category, biz_key: a.biz_key, relations: rels, refs, force: !!force, cleaned, prob_removed: probRemoved }, 'user');
+  return { deleted: a.id, relations: rels, refs, forced: !!force, cleaned, prob_entries_removed: probRemoved };
 }));
 
 r.get('/:id/refs', (req, res) => withProject(req, res, (project, db) => {

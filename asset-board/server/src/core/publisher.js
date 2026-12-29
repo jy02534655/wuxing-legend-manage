@@ -6,6 +6,7 @@ import { sha256, nowIso, newId, logChange, projectDir } from './db.js';
 import { labelOf } from './mir3.js';
 import { detectFingerprint, serializeWithFingerprint, describeFingerprint } from './formatFingerprint.js';
 import { JSON_SOURCE_MAP, locateEntry, entryHash, rootEntries } from './sourceIndex.js';
+import { collectEdges, rewriteReferences, monsterKind } from './relations.js';
 
 // JSON 可写回的分类：文件、根节点、主键
 // 与 sourceIndex.JSON_SOURCE_MAP 同一份定义：漂移判定与发布写回必须用同一套定位规则
@@ -468,13 +469,23 @@ export function getImpact(project, db, asset) {
       } catch { /* noop */ }
     }
   }
+  // 影响面按「引用方资产」去重统计，并覆盖非道具分类（AB-018）
+  const edges = collectEdges(project, db);
+  const relIn = edges.filter((e) => e.to_id === asset.id);
+  const refIds = new Set();
+  for (const s of shops) refIds.add(s.id);
+  for (const q of quests) refIds.add(q.id);
+  for (const s of spawns) if (s.map_asset_id) refIds.add(s.map_asset_id);
+  for (const m of monsters) refIds.add(m.id);
+  for (const e of relIn) refIds.add(e.from_id);
   return {
     drops: drops.map((d) => ({ table_key: d.table_key, weight: d.weight, min_qty: d.min_qty, max_qty: d.max_qty })),
     shops: shops.map((s) => ({ id: s.id, biz_key: s.biz_key, name: s.name })),
     quests: quests.map((q) => ({ id: q.id, biz_key: q.biz_key, name: q.name })),
     spawns,
     monsters,
-    total: drops.length + shops.length + quests.length + spawns.length + monsters.length,
+    relations: relIn.map((e) => ({ from_id: e.from_id, relation: e.relation, value: (e.meta && e.meta.value) || '' })),
+    total: refIds.size + drops.length,
   };
 }
 
@@ -484,24 +495,21 @@ export function getImpact(project, db, asset) {
  */
 export function cascadeRename(project, db, asset, newKey) {
   const oldKey = asset.biz_key;
-  let n = 0;
+  // 怪物按 kind 聚合引用：改名会改变 kind 时无法自动同步 → 明确拒绝并说明原因（AB-018）
+  if (asset.category === 'monster') {
+    const ko = monsterKind(oldKey);
+    const kn = monsterKind(newKey);
+    if (ko !== kn) {
+      const err = new Error(`改主键会改变刷怪 kind（${ko} → ${kn}）：地图刷怪区 pool[].kind 与任务击杀目标按 kind 聚合引用，无法自动同步；请保持 kind 不变，或先手动调整引用`);
+      err.code = 'cascade_unsupported';
+      throw err;
+    }
+  }
+  // 引用改写覆盖所有分类（商店 / 任务 / NPC / 地图 / 刷怪区 / 技能 …），口径见 core/relations.js
+  const changed = rewriteReferences(project, db, { category: asset.category, oldKey, newKey });
+  let n = changed.length;
   if (asset.category === 'item') {
     n += db.prepare(`UPDATE prob_entry SET target_key = ? WHERE project_id = ? AND target_category = 'item' AND target_key = ?`).run(newKey, project.id, oldKey).changes;
-    for (const row of db.prepare(`SELECT id, data FROM asset WHERE project_id = ? AND category = 'shop'`).all(project.id)) {
-      const d = JSON.parse(row.data);
-      if (Array.isArray(d.stock_template) && d.stock_template.includes(oldKey)) {
-        d.stock_template = d.stock_template.map((x) => (x === oldKey ? newKey : x));
-        db.prepare('UPDATE asset SET data = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(d), nowIso(), row.id);
-        n++;
-      }
-    }
-    for (const row of db.prepare(`SELECT id, data FROM asset WHERE project_id = ? AND category = 'quest'`).all(project.id)) {
-      const d = JSON.parse(row.data);
-      let hit = false;
-      for (const o of d.objectives || []) { if ((o.kind === 'collect') && o.target_id === oldKey) { o.target_id = newKey; hit = true; } }
-      for (const it of (d.rewards && d.rewards.items) || []) { if (it.item_id === oldKey) { it.item_id = newKey; hit = true; } }
-      if (hit) { db.prepare('UPDATE asset SET data = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(d), nowIso(), row.id); n++; }
-    }
   }
   return n;
 }

@@ -8,6 +8,7 @@ import { nowIso, newId, sha256, logChange } from '../db.js';
 import { JSON_SOURCE_MAP, entryHash } from '../sourceIndex.js';
 import { computeDerivedEntries } from '../derivedSources.js';
 import { ensureRegressionConfig } from '../regression.js';
+import { rebuildRelations } from '../relations.js';
 
 const R = 'resources/data';
 
@@ -382,6 +383,9 @@ export function importSources(project, db, opts = {}) {
   db.prepare(`INSERT INTO publish_job (id,project_id,type,scope,status,stats,created_at,finished_at)
               VALUES (?,?,?,?,?,?,?,?)`)
     .run(newId('job_'), project.id, 'import', JSON.stringify(opts.categories || 'all'), stats.errors.length ? 'failed' : 'done', JSON.stringify(stats), nowIso(), nowIso());
+  // 导入后重建引用图：asset_relation 必须随导入写入（AB-010）
+  const relStats = rebuildRelations(project, db);
+  stats.relations = relStats.count;
   logChange(db, project.id, 'import', 'all', 'import', { stats }, 'system');
   return stats;
 }
