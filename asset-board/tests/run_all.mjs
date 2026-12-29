@@ -1008,6 +1008,146 @@ async function main() {
     ok('N3b 被拒绝后怪物主键未变', (await j('GET', `/api/assets/${monN.id}`)).data.biz_key === monN.biz_key, '');
     await j('DELETE', `/api/assets/${qaN.data.id}?force=1`);
     await j('DELETE', `/api/assets/${qbN.data.id}?force=1`);
+    // ───────── O：素材域台账可用 + 卡池可发布（AB-PLAN-07）─────────
+    // O1（TC-07-01）素材索引字段真实
+    const reindexO = await j('POST', '/api/media/index');
+    ok('O1 素材索引重建成功', reindexO.success === true, JSON.stringify(reindexO).slice(0, 200));
+    const mediaO = (await j('GET', '/api/media?limit=500')).data;
+    const mediaItemsO = mediaO.items || mediaO;
+    const sizedO = mediaItemsO.filter((m) => Number(m.size) > 0);
+    const hashedO = mediaItemsO.filter((m) => m.sha256 && String(m.sha256).length === 64);
+    const linkedO = mediaItemsO.filter((m) => !!m.asset_id);
+    ok('O1 素材 size 不再恒为 0', mediaItemsO.length > 0 && sizedO.length === mediaItemsO.length, JSON.stringify({ total: mediaItemsO.length, sized: sizedO.length }));
+    ok('O1 素材 sha256 不再为空串', hashedO.length === mediaItemsO.length, JSON.stringify({ total: mediaItemsO.length, hashed: hashedO.length }));
+    ok('O1 素材能关联到资产（asset_id 非空）', linkedO.length >= 1, JSON.stringify(linkedO.slice(0, 2)));
+
+    // O2（TC-07-02）素材消失后索引被清理（独立临时项目，不动真实素材）
+    const fakeProjDir = path.join(DATA_DIR, 'mediaproj');
+    fs.mkdirSync(path.join(fakeProjDir, 'assets', 'ui', 'icons', 'item'), { recursive: true });
+    const probeFileO = path.join(fakeProjDir, 'assets', 'ui', 'icons', 'item', 'zz_media_probe.png');
+    fs.writeFileSync(probeFileO, Buffer.from('89504e470d0a1a0a', 'hex'));
+    const fakeRegO = await j('POST', '/api/projects', { name: 'ZZ素材探针项目', path: fakeProjDir });
+    const fakePidO = fakeRegO.data && fakeRegO.data.id;
+    ok('O2 登记素材探针项目', fakeRegO.success === true && !!fakePidO, JSON.stringify(fakeRegO).slice(0, 200));
+    await j('POST', `/api/media/index?project=${fakePidO}`);
+    const probeListO = (await j('GET', `/api/media?project=${fakePidO}`)).data;
+    const probeRowO = (probeListO.items || probeListO).find((m) => String(m.path).includes('zz_media_probe'));
+    ok('O2 探针素材进入索引且字段真实', !!probeRowO && Number(probeRowO.size) > 0 && String(probeRowO.sha256 || '').length === 64, JSON.stringify(probeRowO));
+    fs.unlinkSync(probeFileO);
+    await j('POST', `/api/media/index?project=${fakePidO}`);
+    const probeListO2 = (await j('GET', `/api/media?project=${fakePidO}`)).data;
+    const probeGoneO = !(probeListO2.items || probeListO2).find((m) => String(m.path).includes('zz_media_probe'));
+    ok('O2 素材消失后索引行被清理', probeGoneO, JSON.stringify((probeListO2.items || probeListO2).slice(0, 3)));
+    await j('DELETE', `/api/projects/${fakePidO}`);
+
+    // O3（TC-07-03）卡池可发布回 cards/card_pools.json
+    const tablesO = (await j('GET', '/api/prob-tables')).data;
+    const tableListO = tablesO.items || tablesO;
+    const poolO = tableListO.find((t) => t.kind === 'card_pool');
+    ok('O3 台账里有卡池', !!poolO, JSON.stringify(tableListO.map((t) => t.table_key + ':' + t.kind).slice(0, 6)));
+    if (poolO) {
+      const detailO = (await j('GET', `/api/prob-tables/${poolO.id}`)).data;
+      const poolEntriesO = detailO.entries || [];
+      const firstO = poolEntriesO[0];
+      const oldWeightO = Number(firstO.weight);
+      const newWeightO = oldWeightO + 7;
+      const updO = await j('PUT', `/api/prob-entries/${firstO.id}`, { weight: newWeightO });
+      ok('O3 改卡池条目权重', updO.success === true && Number(updO.data.weight) === newWeightO, JSON.stringify(updO).slice(0, 200));
+      const diffO = await j('POST', '/api/publish/diff', { include_config: false });
+      const poolFileO = (diffO.data.files || []).find((f) => String(f.path).includes('card_pools.json'));
+      ok('O3 卡池出现在发布 diff 里', !!poolFileO, JSON.stringify((diffO.data.files || []).map((f) => f.path)));
+      const poolChangeO = poolFileO && (poolFileO.changes || []).find((c) => c.biz_key === poolO.table_key);
+      ok('O3 diff 里有该卡池的条目变更', !!poolChangeO, JSON.stringify(poolChangeO || {}).slice(0, 220));
+      const poolFilePath = path.join(PROJECT_PATH, 'resources/data/cards/card_pools.json');
+      const pubO = await j('POST', '/api/publish', { include_config: false });
+      ok('O3 卡池发布成功', pubO.success === true && !!pubO.data.job_id, JSON.stringify(pubO).slice(0, 220));
+      const poolJsonO = JSON.parse(fs.readFileSync(poolFilePath, 'utf8'));
+      const writtenO = ((poolJsonO.pools || {})[poolO.table_key] || {}).entries || [];
+      const rowO = writtenO.find((e) => String(e.card_id) === String(firstO.target_key));
+      ok('O3 源文件里的权重已更新', !!rowO && Number(rowO.weight) === newWeightO, JSON.stringify(rowO));
+      ok('O3 卡池其它字段未被破坏', (poolJsonO.pools || {})[poolO.table_key] && (poolJsonO.pools || {})[poolO.table_key].chance !== undefined, JSON.stringify((poolJsonO.pools || {})[poolO.table_key] || {}).slice(0, 180));
+      const rbO = await j('POST', `/api/publish/${pubO.data.job_id}/rollback`, {});
+      ok('O3 卡池发布可回滚', rbO.success === true, JSON.stringify(rbO).slice(0, 200));
+      const poolJsonO2 = JSON.parse(fs.readFileSync(poolFilePath, 'utf8'));
+      const rowO2 = (((poolJsonO2.pools || {})[poolO.table_key] || {}).entries || []).find((e) => String(e.card_id) === String(firstO.target_key));
+      ok('O3 回滚后权重还原', !!rowO2 && Number(rowO2.weight) === oldWeightO, JSON.stringify(rowO2));
+    }
+
+    // ───────── P：导入安全性（AB-PLAN-08）─────────
+    // P1（TC-08-01）跨项目导入不摧毁目标项目的分类 / 配置定义
+    const projBDir = path.join(DATA_DIR, 'projb');
+    fs.mkdirSync(path.join(projBDir, 'resources'), { recursive: true });
+    copyTree(path.join(SOURCE_PROJECT, 'resources', 'data'), path.join(projBDir, 'resources', 'data'));
+    const regBP = await j('POST', '/api/projects', { name: 'ZZ导入目标项目', path: projBDir });
+    const pidBP = regBP.data && regBP.data.id;
+    ok('P1 登记导入目标项目', regBP.success === true && !!pidBP, JSON.stringify(regBP).slice(0, 200));
+    await j('POST', `/api/projects/${pidBP}/import`);
+    const catsB1 = (await j('GET', `/api/categories?project=${pidBP}`)).data;
+    const cfgB1 = (await j('GET', `/api/configs?project=${pidBP}&limit=1`)).data.total;
+    ok('P1 目标项目已导入（分类与配置定义有数据）', catsB1.length > 0 && cfgB1 > 0, JSON.stringify({ cats: catsB1.length, cfgs: cfgB1 }));
+    const exportAP = await j('GET', `/api/backups/export?project=${pid}`);
+    const impBP = await j('POST', `/api/backups/import-json?project=${pidBP}`, { payload: exportAP.data, confirm: true });
+    ok('P1 跨项目 JSON 导入执行成功', impBP.success === true, JSON.stringify(impBP).slice(0, 240));
+    const catsB2 = (await j('GET', `/api/categories?project=${pidBP}`)).data;
+    const cfgB2 = (await j('GET', `/api/configs?project=${pidBP}&limit=1`)).data.total;
+    ok('P1 目标项目的分类定义未被摧毁', catsB2.length === catsB1.length, JSON.stringify({ before: catsB1.length, after: catsB2.length }));
+    ok('P1 目标项目的配置定义未被摧毁', cfgB2 === cfgB1, JSON.stringify({ before: cfgB1, after: cfgB2 }));
+    ok('P1 导入前自动做了库备份', !!(impBP.data && impBP.data.backup), JSON.stringify(impBP.data));
+    await j('DELETE', `/api/projects/${pidBP}`);
+
+    // P2（TC-08-02）导入保留手工新增的掉落条目
+    const wolfTblP = (await j('GET', '/api/prob-tables/by-key/wolf')).data;
+    const manualItemP = await j('POST', '/api/assets', { category: 'item', data: { item_id: 'zz_manual_item', display_name: 'ZZ手工条目', item_type: 'nothing', price: 1 } });
+    ok('P2 新建被掉落表引用的道具', manualItemP.success === true, JSON.stringify(manualItemP).slice(0, 200));
+    const tmpEntryP = await j('POST', `/api/prob-tables/${wolfTblP.id}/entries`, { target_key: 'zz_manual_item', weight: 3, min_qty: 1, max_qty: 2 });
+    ok('P2 手工新增掉落条目', tmpEntryP.success === true, JSON.stringify(tmpEntryP).slice(0, 200));
+    const impP = await j('POST', `/api/projects/${pid}/import`);
+    ok('P2 重新导入执行成功', impP.success === true, JSON.stringify(impP).slice(0, 240));
+    const wolfDetailP = (await j('GET', `/api/prob-tables/${wolfTblP.id}`)).data;
+    const keptP = (wolfDetailP.entries || []).find((e) => e.target_key === 'zz_manual_item');
+    ok('P2 重新导入后手工条目仍在', !!keptP, JSON.stringify((wolfDetailP.entries || []).slice(0, 3)));
+    ok('P2 导入统计报告了保留的手工条目', Number((impP.data && impP.data.probPreserved) || 0) >= 1, JSON.stringify(impP.data && impP.data.probPreserved));
+    if (tmpEntryP.data && tmpEntryP.data.id) await j('DELETE', `/api/prob-entries/${tmpEntryP.data.id}`);
+
+    // P3（TC-08-03）配置项：手工改动的值不被导入覆盖，且版本与历史留痕
+    const cfgKeyP = (await j('GET', '/api/configs?limit=1')).data.items[0];
+    const cfgBeforeP = await j('GET', `/api/configs/${cfgKeyP.key}`);
+    const cfgValP = cfgBeforeP.data.value;
+    const editedValP = Array.isArray(cfgValP) ? [...cfgValP, 'ZZ_导入安全探针'] : (cfgValP && typeof cfgValP === 'object' ? { ...cfgValP, zz_probe: 'ZZ_导入安全探针' } : 'ZZ_导入安全探针');
+    const cfgEditP = await j('PUT', `/api/configs/${cfgKeyP.key}`, { value: editedValP });
+    ok('P3 手工改配置项后版本递增', cfgEditP.success === true && Number(cfgEditP.data.version) > Number(cfgBeforeP.data.version || 1), JSON.stringify(cfgEditP).slice(0, 200));
+    await j('POST', `/api/projects/${pid}/import`);
+    const cfgAfterP = await j('GET', `/api/configs/${cfgKeyP.key}`);
+    ok('P3 重新导入后手工改的值未被覆盖', JSON.stringify(cfgAfterP.data.value) === JSON.stringify(editedValP), JSON.stringify(cfgAfterP.data.value).slice(0, 200));
+    ok('P3 重新导入后版本没有被重置', Number(cfgAfterP.data.version) >= Number(cfgEditP.data.version), JSON.stringify({ after: cfgAfterP.data.version, edited: cfgEditP.data.version }));
+    const histP = (await j('GET', `/api/configs/${cfgKeyP.key}/history`)).data;
+    ok('P3 配置历史里有对应记录', Array.isArray(histP) && histP.length >= 1, JSON.stringify(histP).slice(0, 220));
+
+    // P4（TC-08-04）发布不复活源文件里已删除的条目
+    const itemsFileP = path.join(PROJECT_PATH, 'resources/data/items/items.json');
+    const itemsTextP = fs.readFileSync(itemsFileP, 'utf8');
+    const itemsEolP = itemsTextP.includes('\r\n') ? '\r\n' : '\n';
+    const rawItemsP = JSON.parse(itemsTextP);
+    const victimP = 'health_potion_small';
+    const victimIdxP = (rawItemsP.entries || []).findIndex((e) => e.item_id === victimP);
+    ok('P4 找到用于测试的道具', victimIdxP >= 0, victimP);
+    if (victimIdxP >= 0) {
+      rawItemsP.entries.splice(victimIdxP, 1);
+      fs.writeFileSync(itemsFileP, JSON.stringify(rawItemsP, null, 2).replace(/\n/g, itemsEolP) + itemsEolP, 'utf8');
+      const victimAssetP = (await j('GET', '/api/assets?category=item&q=health_potion_small')).data.items.find((i) => i.biz_key === victimP);
+      const diffP = await j('POST', '/api/publish/diff', { category: 'item', asset_ids: [victimAssetP.id], include_prob: false, include_config: false });
+      const removedP = diffP.data.removed_in_source || [];
+      ok('P4 diff 报出「源文件已删除」的条目', removedP.some((x) => x.biz_key === victimP), JSON.stringify(removedP).slice(0, 240));
+      const inChangesP = (diffP.data.files || []).flatMap((f) => f.changes || []).some((c) => c.biz_key === victimP);
+      ok('P4 该条目不进入写回清单', !inChangesP, JSON.stringify((diffP.data.files || []).map((f) => f.path)));
+      await j('POST', '/api/publish', { category: 'item', asset_ids: [victimAssetP.id], include_prob: false, include_config: false });
+      const afterP = JSON.parse(fs.readFileSync(itemsFileP, 'utf8'));
+      ok('P4 发布后该条目没有被复活', !(afterP.entries || []).find((e) => e.item_id === victimP), String((afterP.entries || []).length));
+      const pubRestoreP = await j('POST', '/api/publish', { category: 'item', asset_ids: [victimAssetP.id], allow_restore: true, include_prob: false, include_config: false });
+      const afterRestoreP = JSON.parse(fs.readFileSync(itemsFileP, 'utf8'));
+      ok('P4 显式确认后条目才被写回', !!(afterRestoreP.entries || []).find((e) => e.item_id === victimP), JSON.stringify(pubRestoreP).slice(0, 220));
+      fs.writeFileSync(itemsFileP, itemsTextP, 'utf8');
+    }
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
   } finally {

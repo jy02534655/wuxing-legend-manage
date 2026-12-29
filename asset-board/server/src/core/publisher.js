@@ -23,6 +23,8 @@ export const READONLY_BROWSE = {
 // 掉落表（drops.json）也可发布：table_key → 文件里的 table_id
 export const PROB_WRITABLE = {
   drop: { file: 'resources/data/drops/drops.json', root: 'entries' },
+  // 卡池：cards/card_pools.json 的 pools 是「对象根」（key → 卡池），条目字段是 card_id
+  card_pool: { file: 'resources/data/cards/card_pools.json', root: 'pools', shape: 'object' },
 };
 
 // 配置项也可发布（JSON 类源文件）：config_item.key → 文件里的路径
@@ -69,6 +71,18 @@ function dropEntriesOf(entries) {
   });
 }
 
+// 卡池条目：与 card_pools.json 的字段一一对应（card_id 为数字）
+function cardEntriesOf(entries) {
+  return entries.map((e) => {
+    const cond = JSON.parse(e.cond || '{}');
+    const num = Number(e.target_key);
+    const o = { card_id: Number.isFinite(num) ? num : e.target_key, weight: e.weight };
+    if (cond.min_level !== undefined && cond.min_level !== null && cond.min_level !== '') o.min_level = cond.min_level;
+    if (cond.max_level !== undefined && cond.max_level !== null && cond.max_level !== '') o.max_level = cond.max_level;
+    return o;
+  });
+}
+
 function same(a, b) {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
@@ -92,12 +106,13 @@ function diffFields(oldObj, newObj, category) {
  */
 export function computePublishDiff(project, db, opts = {}) {
   const { asset_ids: assetIds, category } = opts;
-  let rows = db.prepare('SELECT id, category, biz_key, name, data, status FROM asset WHERE project_id = ?').all(project.id);
+  let rows = db.prepare('SELECT id, category, biz_key, name, data, status, source_path, source_hash FROM asset WHERE project_id = ?').all(project.id);
   if (assetIds && assetIds.length) { const set = new Set(assetIds); rows = rows.filter((r) => set.has(r.id)); }
   if (category) rows = rows.filter((r) => r.category === category);
 
   const files = new Map();
   const blocked = [];
+  const removedInSource = [];
   let totalChanges = 0;
 
   for (const a of rows) {
@@ -115,6 +130,14 @@ export function computePublishDiff(project, db, opts = {}) {
     const f = files.get(w.file);
     const data = JSON.parse(a.data);
     const cur = locateEntry(f.json, w, a.biz_key);
+    // 源文件里这条已被删掉（文件在台账之外被改过、条目不见了）→ 不自动写回，需显式确认（AB-008）
+    if (cur === undefined && a.source_path && a.source_hash && a.source_hash !== f.sha && !opts.allow_restore) {
+      removedInSource.push({
+        asset_id: a.id, category: a.category, biz_key: a.biz_key, name: a.name,
+        source_path: a.source_path, reason: '源文件里已没有该条目（文件在台账之外被改过），需要显式确认才会写回',
+      });
+      continue;
+    }
     const changes = diffFields(cur || {}, data, a.category);
     if (changes.length) {
       f.changes.push({ asset_id: a.id, category: a.category, biz_key: a.biz_key, name: a.name, is_new: cur === undefined, changes, data: a.data });
@@ -122,22 +145,26 @@ export function computePublishDiff(project, db, opts = {}) {
     }
   }
 
-  // 掉落表（drops.json）diff
+  // 概率表 diff：掉落表（drops.json）与卡池（cards/card_pools.json）
   if (opts.include_prob !== false) {
-    const w = PROB_WRITABLE.drop;
-    for (const t of db.prepare(`SELECT * FROM prob_table WHERE project_id = ? AND kind = 'drop'`).all(project.id)) {
-      const entries = db.prepare('SELECT * FROM prob_entry WHERE table_id = ? ORDER BY sort, id').all(t.id);
-      const f = loadFile(files, project, w.file);
-      const cur = (f.json.entries || []).find((e) => e.table_id === t.table_key);
-      const oldEntries = cur ? (cur.entries || []) : [];
-      const newEntries = dropEntriesOf(entries);
-      if (JSON.stringify(oldEntries) !== JSON.stringify(newEntries)) {
-        f.changes.push({
-          asset_id: `prob:${t.id}`, category: 'prob_table', biz_key: t.table_key, name: `掉落表 ${t.table_key}`, is_new: false,
-          changes: [{ field: 'entries', label: '掉落条目', old: oldEntries, new: newEntries }],
-          data: JSON.stringify({ table_key: t.table_key, entries: newEntries }),
-        });
-        totalChanges++;
+    for (const kind of Object.keys(PROB_WRITABLE)) {
+      const w = PROB_WRITABLE[kind];
+      for (const t of db.prepare('SELECT * FROM prob_table WHERE project_id = ? AND kind = ?').all(project.id, kind)) {
+        const entries = db.prepare('SELECT * FROM prob_entry WHERE table_id = ? ORDER BY sort, id').all(t.id);
+        const f = loadFile(files, project, w.file);
+        const cur = w.shape === 'object'
+          ? ((f.json[w.root] || {})[t.table_key])
+          : (f.json.entries || []).find((e) => e.table_id === t.table_key);
+        const oldEntries = cur ? (cur.entries || []) : [];
+        const newEntries = kind === 'drop' ? dropEntriesOf(entries) : cardEntriesOf(entries);
+        if (JSON.stringify(oldEntries) !== JSON.stringify(newEntries)) {
+          f.changes.push({
+            asset_id: `prob:${t.id}`, category: 'prob_table', biz_key: t.table_key, name: `${kind === 'drop' ? '掉落表' : '卡池'} ${t.table_key}`, is_new: !cur,
+            changes: [{ field: 'entries', label: kind === 'drop' ? '掉落条目' : '卡池条目', old: oldEntries, new: newEntries }],
+            data: JSON.stringify({ table_key: t.table_key, entries: newEntries, kind }),
+          });
+          totalChanges++;
+        }
       }
     }
   }
@@ -172,6 +199,7 @@ export function computePublishDiff(project, db, opts = {}) {
   return {
     files: [...files.values()].filter((f) => f.changes.length).map((f) => ({ path: f.path, changes: f.changes })),
     blocked,
+    removed_in_source: removedInSource,
     total_changes: totalChanges,
     total_assets: [...files.values()].reduce((n, f) => n + f.changes.length, 0),
   };
@@ -188,6 +216,14 @@ function applyToJson(json, w, changes) {
     }
     if (String(c.asset_id).startsWith('prob:')) {
       const data = JSON.parse(c.data);
+      // 卡池：pools 是对象根，按卡池 key 定位
+      if (data.kind === 'card_pool') {
+        const root = (w && w.root) || 'pools';
+        const pools = json[root] || (json[root] = {});
+        const pool = pools[data.table_key] || (pools[data.table_key] = { entries: [] });
+        pool.entries = data.entries;
+        continue;
+      }
       const idx = (entries || []).findIndex((e) => e.table_id === data.table_key);
       if (idx >= 0) entries[idx].entries = data.entries;
       continue;
@@ -240,11 +276,20 @@ function restoreProbTable(db, projectId, tableId, restoredJson, fileHash) {
   const t = db.prepare('SELECT * FROM prob_table WHERE id=?').get(tableId);
   if (!t) return;
   db.prepare('UPDATE prob_table SET source_hash=?, updated_at=? WHERE id=?').run(fileHash, nowIso(), tableId);
-  const src = restoredJson && Array.isArray(restoredJson.entries)
-    ? restoredJson.entries.find((e) => e && e.table_id === t.table_key) : null;
+  // 卡池：pools 是对象根（key → 卡池）；掉落表：entries 数组
+  const src = t.kind === 'card_pool'
+    ? ((restoredJson && restoredJson.pools && restoredJson.pools[t.table_key]) || null)
+    : (restoredJson && Array.isArray(restoredJson.entries)
+      ? restoredJson.entries.find((e) => e && e.table_id === t.table_key) : null);
   if (!src || !Array.isArray(src.entries)) return;
   db.prepare('DELETE FROM prob_entry WHERE table_id=?').run(tableId);
   src.entries.forEach((e, i) => {
+    if (t.kind === 'card_pool') {
+      db.prepare('INSERT INTO prob_entry (id,project_id,table_id,target_category,target_key,weight,min_qty,max_qty,cond,sort,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+        .run(newId('pe_'), projectId, tableId, 'card', String(e.card_id), Number(e.weight ?? 1), 1, 1,
+          JSON.stringify({ min_level: e.min_level ?? null, max_level: e.max_level ?? null }), i, nowIso());
+      return;
+    }
     db.prepare('INSERT INTO prob_entry (id,project_id,table_id,target_category,target_key,weight,min_qty,max_qty,cond,sort,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
       .run(newId('pe_'), projectId, tableId, 'item', String(e.item_id), Number(e.weight ?? 1), Number(e.min_qty ?? 1), Number(e.max_qty ?? 1),
         JSON.stringify(e.class_filter ? { class_filter: e.class_filter } : {}), i, nowIso());

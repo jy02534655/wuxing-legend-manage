@@ -339,28 +339,57 @@ export function importSources(project, db, opts = {}) {
       const dropRes = loadDrops(ctx);
       const poolRes = loadCardPools(ctx);
       for (const t of [...dropRes.tables, ...poolRes.tables]) {
-        let row = db.prepare('SELECT id FROM prob_table WHERE project_id=? AND table_key=?').get(project.id, t.table_key);
+        let row = db.prepare('SELECT id, source_hash FROM prob_table WHERE project_id=? AND table_key=?').get(project.id, t.table_key);
+        // 源文件是否在台账之外被改过：决定冲突时以谁为准（AB-007）
+        const fileChanged = !!(row && row.source_hash && t.source_hash && row.source_hash !== t.source_hash);
         if (!row) {
           const id = newId('pt_');
           db.prepare(`INSERT INTO prob_table (id,project_id,table_key,kind,name,roll_count,chance,defaults,meta,source_path,source_hash,created_at)
                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
             .run(id, project.id, t.table_key, t.kind, t.name, t.roll_count, t.chance, t.defaults, t.meta, t.source_path, t.source_hash, nowIso());
-          row = { id };
+          row = { id, source_hash: t.source_hash };
         } else {
           db.prepare(`UPDATE prob_table SET kind=?, name=?, roll_count=?, chance=?, defaults=?, meta=?, source_path=?, source_hash=?, updated_at=? WHERE id=?`)
             .run(t.kind, t.name, t.roll_count, t.chance, t.defaults, t.meta, t.source_path, t.source_hash, nowIso(), row.id);
-          db.prepare('DELETE FROM prob_entry WHERE table_id=?').run(row.id);
         }
         stats.probTables++;
+        // 条目合并：不再「先删后建」——手工新增 / 手工改过的条目不丢（AB-007）
+        const existing = db.prepare('SELECT * FROM prob_entry WHERE table_id=? ORDER BY sort, id').all(row.id);
+        const byKey = new Map(existing.map((e) => [e.target_category + '|' + e.target_key, e]));
+        const fileKeys = new Set();
         for (const e of t.entries) {
-          db.prepare(`INSERT INTO prob_entry (id,project_id,table_id,target_category,target_key,weight,min_qty,max_qty,cond,sort,created_at)
-                      VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
-            .run(newId('pe_'), project.id, row.id, e.target_category, e.target_key, e.weight, e.min_qty, e.max_qty, e.cond, e.sort, nowIso());
+          const k = e.target_category + '|' + e.target_key;
+          fileKeys.add(k);
+          const cur = byKey.get(k);
+          if (!cur) {
+            db.prepare(`INSERT INTO prob_entry (id,project_id,table_id,target_category,target_key,weight,min_qty,max_qty,cond,sort,created_at)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+              .run(newId('pe_'), project.id, row.id, e.target_category, e.target_key, e.weight, e.min_qty, e.max_qty, e.cond, e.sort, nowIso());
+            stats.probEntries++;
+            continue;
+          }
+          const unchanged = Number(cur.weight) === Number(e.weight) && Number(cur.min_qty) === Number(e.min_qty)
+            && Number(cur.max_qty) === Number(e.max_qty) && String(cur.cond || '{}') === String(e.cond || '{}');
+          if (unchanged) { stats.probEntries++; continue; }
+          if (!fileChanged) {
+            // 文件没动过 → 差异来自台账里的手工编辑，保留手工值
+            stats.probPreserved = (stats.probPreserved || 0) + 1;
+            stats.probEntries++;
+            continue;
+          }
+          db.prepare('UPDATE prob_entry SET weight=?, min_qty=?, max_qty=?, cond=?, sort=? WHERE id=?')
+            .run(e.weight, e.min_qty, e.max_qty, e.cond, e.sort, cur.id);
           stats.probEntries++;
+          stats.probSynced = (stats.probSynced || 0) + 1;
+        }
+        for (const cur of existing) {
+          if (fileKeys.has(cur.target_category + '|' + cur.target_key)) continue;
+          // 源文件里没有、库里独有 → 手工新增的条目，保留
+          stats.probPreserved = (stats.probPreserved || 0) + 1;
         }
       }
       const cfgList = [...dropRes.configs, ...poolRes.configs];
-      for (const c of cfgList) upsertConfig(project, db, c);
+      for (const c of cfgList) countConfigStat(stats, upsertConfig(project, db, c));
       stats.configs += cfgList.length;
     } catch (err) {
       stats.errors.push({ category: 'prob', error: String(err && err.message || err) });
@@ -371,7 +400,7 @@ export function importSources(project, db, opts = {}) {
   if (!only || only.has('config')) {
     try {
       const list = loadConfigs(ctx);
-      for (const c of list) upsertConfig(project, db, c);
+      for (const c of list) countConfigStat(stats, upsertConfig(project, db, c));
       stats.configs += list.length;
     } catch (err) {
       stats.errors.push({ category: 'config', error: String(err && err.message || err) });
@@ -400,15 +429,34 @@ function upsertConfig(project, db, c) {
     db.prepare(`UPDATE config_def SET group_key=?, value_type=?, source_path=? WHERE key=?`).run(c.group_key || '', c.value_type || 'json', c.source_path || '', c.key);
   }
   const valueJson = JSON.stringify(c.value);
-  const row = db.prepare('SELECT id, value, source_hash FROM config_item WHERE project_id=? AND key=?').get(project.id, c.key);
+  const row = db.prepare('SELECT id, value, source_hash, version FROM config_item WHERE project_id=? AND key=?').get(project.id, c.key);
   if (!row) {
     db.prepare(`INSERT INTO config_item (id,project_id,key,group_key,value,status,version,source_hash,updated_at,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?)`)
       .run(newId('cfg_'), project.id, c.key, c.group_key || '', valueJson, 'published', 1, c.source_hash || '', nowIso(), 'system');
     db.prepare(`INSERT INTO config_history (id,project_id,key,version,value,note,operator,created_at) VALUES (?,?,?,?,?,?,?,?)`)
       .run(newId('cfgh_'), project.id, c.key, 1, valueJson, 'import', 'system', nowIso());
-  } else if (row.value !== valueJson) {
-    db.prepare(`UPDATE config_item SET value=?, group_key=?, source_hash=?, updated_at=? WHERE id=?`).run(valueJson, c.group_key || '', c.source_hash || '', nowIso(), row.id);
+    return 'created';
   }
+  if (row.value === valueJson) return 'unchanged';
+  // 源文件是否在台账之外被改过：决定以文件还是以台账为准（AB-007）
+  const fileChanged = !!(row.source_hash && c.source_hash && row.source_hash !== c.source_hash);
+  if (!fileChanged) {
+    // 文件没动过 → 台账里的值是手工改的，导入不得静默覆盖
+    return 'preserved';
+  }
+  // 文件被外部改过 → 以文件为准，并记版本与历史
+  const version = Number(row.version || 1) + 1;
+  db.prepare(`UPDATE config_item SET value=?, group_key=?, version=?, source_hash=?, status=?, updated_at=?, updated_by=? WHERE id=?`)
+    .run(valueJson, c.group_key || '', version, c.source_hash || '', 'draft', nowIso(), 'import', row.id);
+  db.prepare(`INSERT INTO config_history (id,project_id,key,version,value,note,operator,created_at) VALUES (?,?,?,?,?,?,?,?)`)
+    .run(newId('cfgh_'), project.id, c.key, version, valueJson, 'import', 'system', nowIso());
+  return 'updated';
+}
+
+// 统计导入时配置项的处理结果：保留手工值 / 以文件为准覆盖
+function countConfigStat(stats, outcome) {
+  if (outcome === 'preserved') stats.configPreserved = (stats.configPreserved || 0) + 1;
+  if (outcome === 'updated') stats.configUpdated = (stats.configUpdated || 0) + 1;
 }
 
 export function listSources(projectPath) {

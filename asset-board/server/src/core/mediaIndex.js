@@ -1,8 +1,13 @@
 // mediaIndex.js — 素材索引（§6.8）：扫描 assets/ 下的序列帧 / 瓦片包 / 头像，写入 media 表
 // 只存索引与路径，不存二进制；预览时按 path 直接读项目文件。
+//
+// 索引字段必须真实可用（AB-012）：size / sha256 来自文件本身，asset_id 指向引用该素材的资产；
+// 重新索引时清理已经消失的素材，避免索引只增不减。
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { nowIso, newId } from './db.js';
+import { monsterKind } from './relations.js';
 
 function firstPng(dir) {
   try {
@@ -15,9 +20,58 @@ function rel(projectPath, abs) {
   return path.relative(projectPath, abs).replace(/\\/g, '/');
 }
 
+// 二进制素材按原始字节算哈希（不能按 utf8 读，否则会因非法字节被替换成同一串）
+function sha256File(abs) {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+  } catch { return ''; }
+}
+
+// 收集资产数据里所有 res:// 引用（相对项目根）
+function collectResPaths(value, out) {
+  if (typeof value === 'string') {
+    if (value.startsWith('res://')) out.push(value.slice('res://'.length));
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const v of value) collectResPaths(v, out);
+    return out;
+  }
+  if (value && typeof value === 'object') {
+    for (const v of Object.values(value)) collectResPaths(v, out);
+  }
+  return out;
+}
+
+// 素材 → 资产的绑定索引：res:// 引用优先，其次按命名规则推断（图标名=道具号、头像名=NPC/怪物 kind）
+function buildAssetIndex(db, projectId) {
+  const rows = db.prepare('SELECT id, category, biz_key, data FROM asset WHERE project_id = ?').all(projectId);
+  const byBiz = new Map();
+  const byKind = new Map();
+  const byPath = new Map();
+  for (const r of rows) {
+    byBiz.set(r.category + '|' + r.biz_key, r.id);
+    if (r.category === 'monster' && !byKind.has(monsterKind(r.biz_key))) byKind.set(monsterKind(r.biz_key), r.id);
+    let d = {};
+    try { d = JSON.parse(r.data || '{}'); } catch { d = {}; }
+    for (const p of collectResPaths(d, [])) if (!byPath.has(p)) byPath.set(p, r.id);
+  }
+  return { byBiz, byKind, byPath };
+}
+
+function resolveAssetId(row, meta, idx) {
+  if (idx.byPath.has(row.path)) return idx.byPath.get(row.path);
+  if (row.kind === 'icon') return idx.byBiz.get('item|' + meta.name) || null;
+  if (row.kind === 'portrait' && meta.group === 'npc_face') return idx.byBiz.get('npc|' + meta.name) || null;
+  if (row.kind === 'portrait' && meta.group === 'monster_face') return idx.byKind.get(meta.name) || idx.byBiz.get('monster|' + meta.name) || null;
+  if (row.kind === 'sprite_strip' && meta.group === 'npc') return idx.byBiz.get('npc|' + meta.name) || null;
+  if (row.kind === 'sprite_strip' && meta.group === 'enemy') return idx.byKind.get(meta.name) || idx.byBiz.get('monster|' + meta.name) || null;
+  return null;
+}
+
 export function indexMedia(project, db) {
   const root = path.join(project.path, 'assets');
-  const stats = { inserted: 0, updated: 0, total: 0 };
+  const stats = { inserted: 0, updated: 0, removed: 0, total: 0, linked: 0 };
   if (!fs.existsSync(root)) return stats;
   const rows = [];
 
@@ -95,17 +149,34 @@ export function indexMedia(project, db) {
     }
   }
 
+  const idx = buildAssetIndex(db, project.id);
   const existing = new Map(db.prepare('SELECT id, path FROM media WHERE project_id = ?').all(project.id).map((r) => [r.path, r.id]));
   for (const r of rows) {
+    const abs = path.join(project.path, r.path);
+    let size = 0;
+    let sha = '';
+    try { size = fs.statSync(abs).size; } catch { /* noop */ }
+    sha = sha256File(abs);
+    const assetId = resolveAssetId(r, r.meta || {}, idx);
+    if (assetId) stats.linked++;
     const id = existing.get(r.path);
     if (!id) {
       db.prepare(`INSERT INTO media (id,project_id,asset_id,kind,path,size,sha256,meta,created_at) VALUES (?,?,?,?,?,?,?,?,?)`)
-        .run(newId('med_'), project.id, null, r.kind, r.path, 0, '', JSON.stringify(r.meta), nowIso());
+        .run(newId('med_'), project.id, assetId, r.kind, r.path, size, sha, JSON.stringify(r.meta), nowIso());
       stats.inserted++;
     } else {
-      db.prepare(`UPDATE media SET kind=?, meta=? WHERE id=?`).run(r.kind, JSON.stringify(r.meta), id);
+      db.prepare(`UPDATE media SET asset_id=?, kind=?, size=?, sha256=?, meta=? WHERE id=?`)
+        .run(assetId, r.kind, size, sha, JSON.stringify(r.meta), id);
       stats.updated++;
     }
+  }
+
+  // 重新索引时清理已经消失的素材（文件不在了或不再被索引扫描到）
+  const keep = new Set(rows.map((r) => r.path));
+  for (const old of db.prepare('SELECT id, path FROM media WHERE project_id = ?').all(project.id)) {
+    if (keep.has(old.path)) continue;
+    db.prepare('DELETE FROM media WHERE id = ?').run(old.id);
+    stats.removed++;
   }
   stats.total = rows.length;
   return stats;

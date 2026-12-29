@@ -13,7 +13,15 @@ function parseScope(req) {
   if (typeof assetIds === 'string') {
     try { assetIds = JSON.parse(assetIds); } catch { assetIds = assetIds.split(',').filter(Boolean); }
   }
-  return { asset_ids: Array.isArray(assetIds) ? assetIds : undefined, category: src.category || undefined };
+  return {
+    asset_ids: Array.isArray(assetIds) ? assetIds : undefined,
+    category: src.category || undefined,
+    // 源文件里已被删掉的条目：默认不写回，显式确认才写回（AB-008）
+    allow_restore: src.allow_restore === true || src.allow_restore === 'true' || src.allow_restore === '1',
+    // 发布范围开关：界面与脚本都可以只发布某一类内容
+    include_prob: src.include_prob === false || src.include_prob === 'false' || src.include_prob === '0' ? false : undefined,
+    include_config: src.include_config === false || src.include_config === 'false' || src.include_config === '0' ? false : undefined,
+  };
 }
 
 // diff 展示不返回整份 data（内部发布才用）

@@ -48,6 +48,8 @@ export function restoreBackup(project, name) {
 }
 
 const EXPORT_TABLES = ['category_def', 'asset', 'asset_relation', 'prob_table', 'prob_entry', 'config_def', 'config_item', 'config_history', 'media', 'change_log'];
+// 带 project_id 的表：跨项目导入时必须改写成目标项目的 id
+const PROJECT_SCOPED_TABLES = new Set(['asset', 'asset_relation', 'prob_table', 'prob_entry', 'config_item', 'config_history', 'media', 'change_log']);
 
 export function exportProjectData(project, db) {
   const tables = {};
@@ -64,12 +66,21 @@ export function importProjectData(project, db, payload, opts = {}) {
   if (!payload || payload.schema_version !== 1) throw new Error('不支持的导出格式（schema_version 必须为 1）');
   const tables = payload.tables || {};
   const stats = {};
+  // 导入前先做一次库快照：整表覆盖不可逆，没有备份就没有回滚路径（AB-006）
+  try {
+    const bak = snapshot(project, db, 'import-json');
+    stats.backup = bak.name;
+  } catch (e) {
+    stats.backup = 'failed: ' + String((e && e.message) || e);
+  }
   db.exec('BEGIN');
   try {
     // 先清后插（全量覆盖）
     for (const t of [...EXPORT_TABLES].reverse()) {
-      if (t === 'category_def' || t === 'config_def') db.prepare(`DELETE FROM ${t}`).run();
-      else db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).run(project.id);
+      // 分类定义 / 配置定义是项目本地定义（表里没有 project_id）：
+      // 跨项目导入不得清空目标项目的定义（AB-006）
+      if (t === 'category_def' || t === 'config_def') continue;
+      db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).run(project.id);
     }
     for (const t of EXPORT_TABLES) {
       const rows = tables[t] || [];
@@ -77,8 +88,15 @@ export function importProjectData(project, db, payload, opts = {}) {
       for (const row of rows) {
         const cols = Object.keys(row);
         if (!cols.length) continue;
+        if (t === 'category_def' || t === 'config_def') {
+          // 定义表：只补目标项目没有的 key，不覆盖已有定义
+          if (!row.key) continue;
+          if (db.prepare(`SELECT 1 FROM ${t} WHERE key = ?`).get(row.key)) { n++; continue; }
+        }
+        // 项目内表的 project_id 必须改写成目标项目的：照抄源项目的 id 会让数据落到别的项目（AB-006）
+        const vals = cols.map((c) => (c === 'project_id' && PROJECT_SCOPED_TABLES.has(t) ? project.id : row[c]));
         const sql = `INSERT INTO ${t} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`;
-        try { db.prepare(sql).run(...cols.map((c) => row[c])); n++; } catch (e) { /* 跳过坏行 */ }
+        try { db.prepare(sql).run(...vals); n++; } catch (e) { /* 跳过坏行 */ }
       }
       stats[t] = n;
     }
