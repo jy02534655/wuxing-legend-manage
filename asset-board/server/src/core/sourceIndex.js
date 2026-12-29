@@ -23,6 +23,15 @@ export const JSON_SOURCE_MAP = {
   treasure: { file: 'resources/data/treasure/treasure_spots.json', root: 'entries', key: 'spot_id' },
   divination: { file: 'resources/data/divination/fortune_pool.json', root: 'fortunes', key: 'fortune_id' },
   spawn: { file: 'resources/data/spawn/town_density.json', root: 'regions', key: 'region', map: true },
+  // 成就 8 张辅助表（ls_achievement_config.gd 读取的同一批文件）
+  achievement_category: { file: 'resources/data/achievements/categories.json', arrayRoot: true, key: 'id' },
+  achievement_series: { file: 'resources/data/achievements/series.json', arrayRoot: true, key: 'id' },
+  achievement_map_set: { file: 'resources/data/achievements/map_sets.json', arrayRoot: true, key: 'id' },
+  achievement_title: { file: 'resources/data/achievements/titles.json', arrayRoot: true, key: 'id' },
+  achievement_cosmetic: { file: 'resources/data/achievements/cosmetics.json', arrayRoot: true, key: 'id' },
+  achievement_reward_pack: { file: 'resources/data/achievements/reward_packs.json', root: 'packs', key: 'id' },
+  achievement_milestone: { file: 'resources/data/achievements/milestones.json', root: 'milestones', key: 'id' },
+  achievement_shop: { file: 'resources/data/achievements/shop.json', root: 'shop', key: 'id' },
 };
 
 /** 条目内容哈希（键序敏感） */
@@ -31,10 +40,18 @@ export function entryHash(entry) {
   return sha256(JSON.stringify(entry));
 }
 
+/**
+ * 根节点取值：arrayRoot=true 时整个文件根就是条目数组（如 achievements/categories.json）。
+ */
+export function rootEntries(json, w) {
+  if (!json || !w) return undefined;
+  if (w.arrayRoot) return Array.isArray(json) ? json : undefined;
+  return w.root ? json[w.root] : undefined;
+}
+
 /** 在已解析的 JSON 中定位条目；找不到返回 undefined */
 export function locateEntry(json, w, bizKey) {
-  if (!json || !w || !w.root) return undefined;
-  const root = json[w.root];
+  const root = rootEntries(json, w);
   if (root === undefined || root === null) return undefined;
   if (w.map) {
     const k = String(bizKey);

@@ -87,7 +87,23 @@ async function main() {
     const imp = await j('POST', `/api/projects/${pid}/import`, {});
     ok('导入成功', imp.success === true && imp.data.errors.length === 0, JSON.stringify(imp).slice(0, 300));
     const stats = imp.data;
-    const expected = { item: 297, card: 49, quest: 78, npc: 47, shop: 8, skill: 109, achievement: 287, map: 234, monster: 1, treasure: 17, divination: 2, spawn: 4 };
+    // AB-PLAN-04 补齐的覆盖缺口：成就 8 张辅助表 + 图鉴（条目 / 分组）+ 副本 + 传送档案
+    const achHelperExpected = { achievement_category: 3, achievement_series: 64, achievement_map_set: 53, achievement_title: 14, achievement_reward_pack: 2, achievement_milestone: 5, achievement_cosmetic: 3, achievement_shop: 5 };
+    const codexDirK = path.join(PROJECT_PATH, 'resources', 'data', 'codex');
+    const codexSourceCount = (() => {
+      let n = 0;
+      for (const f of ['codex_monster.json', 'codex_npc.json', 'codex_area.json']) {
+        const raw = JSON.parse(fs.readFileSync(path.join(codexDirK, f), 'utf8'));
+        n += (raw.entries || []).length;
+      }
+      n += fs.readdirSync(codexDirK).filter((f) => f.endsWith('.tres')).length;
+      return n;
+    })();
+    const mapSetsRawK = JSON.parse(fs.readFileSync(path.join(PROJECT_PATH, 'resources', 'data', 'achievements', 'map_sets.json'), 'utf8'));
+    const expected = { item: 297, card: 49, quest: 78, npc: 47, shop: 8, skill: 109, achievement: 287, map: 234, monster: 1, treasure: 17, divination: 2, spawn: 4,
+      ...achHelperExpected, codex: codexSourceCount, codex_group: mapSetsRawK.length + 1,
+      dungeon: fs.readdirSync(path.join(PROJECT_PATH, 'resources', 'data', 'dungeons')).filter((f) => f.endsWith('.tres')).length,
+      teleport_profile: fs.readdirSync(path.join(PROJECT_PATH, 'resources', 'data', 'npcs', 'teleport_profiles')).filter((f) => f.endsWith('.tres')).length };
     const totalAssets = Object.values(expected).reduce((a, b) => a + b, 0);
     const gotTotal = await (async () => (await j('GET', '/api/assets')).data.total)();
     ok(`资产总数 ${totalAssets}`, gotTotal === totalAssets, `实际 ${gotTotal}`);
@@ -674,6 +690,107 @@ async function main() {
     if (wolfItem.success) await j('DELETE', '/api/assets/' + wolfItem.data.id + '?force=1');
     if (questFake && questFake.id) await j('DELETE', '/api/assets/' + questFake.id + '?force=1');
     if (questReal && questReal.id) await j('DELETE', '/api/assets/' + questReal.id + '?force=1');
+
+    // ───────── L：数据覆盖补齐（AB-PLAN-04 成就 8 张辅助表 / 副本 / 传送档案 / 图鉴只读）─────────
+    // L1（TC-04-01）成就 9 个文件全部纳管
+    const achSourceFiles = new Set();
+    for (const cat of ['achievement'].concat(Object.keys(achHelperExpected))) {
+      const rows = (await j('GET', '/api/assets?category=' + cat)).data.items;
+      for (const a of rows) achSourceFiles.add(a.source_path);
+    }
+    ok('L1 成就 9 个文件全部有台账条目', achSourceFiles.size === 9, '实际文件数=' + achSourceFiles.size + ' ' + Array.from(achSourceFiles).join(','));
+    for (const k of Object.keys(achHelperExpected)) {
+      const c = (await j('GET', '/api/categories/' + k)).data;
+      ok('L1 成就辅助表 ' + k + ' = ' + achHelperExpected[k] + ' 条', c && c.asset_count === achHelperExpected[k], '实际 ' + (c && c.asset_count));
+    }
+    // L2（TC-04-02）副本与传送档案纳入
+    const dunL = (await j('GET', '/api/assets?category=dungeon')).data.items;
+    ok('L2 副本 dungeon_cave_1 已纳管', dunL.some((a) => a.biz_key === 'dungeon_cave_1'), JSON.stringify(dunL.map((a) => a.biz_key)));
+    const tppL = (await j('GET', '/api/assets?category=teleport_profile')).data.items;
+    ok('L2 传送档案 region 已纳管', tppL.some((a) => a.biz_key === 'region'), JSON.stringify(tppL.map((a) => a.biz_key)));
+
+    // L3（TC-04-03）groups.json 的 exclude 过滤：被 exclude 的分组及其 area 条目不纳管
+    const groupsFile = path.join(PROJECT_PATH, 'resources', 'data', 'codex', 'groups.json');
+    const groupsTextL = fs.readFileSync(groupsFile, 'utf8');
+    const groupsRawL = JSON.parse(groupsTextL);
+    groupsRawL.exclude = ['map_set_special'];
+    fs.writeFileSync(groupsFile, JSON.stringify(groupsRawL, null, 2) + '\n', 'utf8');
+    const impL3 = await j('POST', '/api/projects/' + pid + '/import', {});
+    const cgL3 = (await j('GET', '/api/assets?category=codex_group')).data.items;
+    const cxL3 = (await j('GET', '/api/assets?category=codex')).data.items;
+    ok('L3 被 exclude 的分组从 codex_group 消失', !cgL3.some((a) => a.biz_key === 'map_set_special'), JSON.stringify(cgL3.filter((a) => a.biz_key.indexOf('map_set_') === 0).map((a) => a.biz_key).slice(0, 6)));
+    ok('L3 被 exclude 分组的 area 条目从 codex 列表消失',
+      !cxL3.some((a) => ['codex_area_boss_lair_01', 'codex_area_ruins_01', 'codex_area_volcano_01'].includes(a.biz_key)),
+      JSON.stringify(cxL3.filter((a) => a.biz_key.indexOf('codex_area_') === 0).map((a) => a.biz_key)));
+    ok('L3 未被 exclude 的分组与条目不受影响',
+      cgL3.some((a) => a.biz_key === 'map_set_towns') && cxL3.some((a) => a.biz_key === 'codex_area_town_01'),
+      JSON.stringify(cxL3.filter((a) => a.biz_key.indexOf('codex_area_') === 0).map((a) => a.biz_key)));
+    ok('L3 派生域清理计数生效（3 条 area + 1 条分组被移除）', impL3.data.assets.removed === 4, String(impL3.data.assets.removed));
+
+    // L4（TC-04-04）成就 map_sets 是 codex 分组的前置：改 map_sets → codex 分组随之变化
+    const mapSetsFile = path.join(PROJECT_PATH, 'resources', 'data', 'achievements', 'map_sets.json');
+    const mapSetsTextL = fs.readFileSync(mapSetsFile, 'utf8');
+    const mapSetsL = JSON.parse(mapSetsTextL);
+    const antSetL = mapSetsL.find((r) => r.id === 'map_set_ant');
+    antSetL.name = '蚂蚁洞穴L4';
+    antSetL.map_ids.push('cave_ant_9');
+    fs.writeFileSync(mapSetsFile, JSON.stringify(mapSetsL, null, 2) + '\n', 'utf8');
+    await j('POST', '/api/projects/' + pid + '/import', {});
+    const cgL4 = (await j('GET', '/api/assets?category=codex_group')).data.items;
+    const antGroupL = cgL4.find((a) => a.biz_key === 'map_set_ant');
+    const antDetailL = antGroupL ? (await j('GET', '/api/assets/' + antGroupL.id)).data : null;
+    ok('L4 改 map_sets 后 codex 分组 label 随之变化', !!antGroupL && antGroupL.name === '蚂蚁洞穴L4', JSON.stringify(antGroupL && antGroupL.name));
+    ok('L4 改 map_sets 后 codex 分组 map_ids 随之变化', !!antDetailL && !!antDetailL.data && antDetailL.data.map_ids.indexOf('cave_ant_9') >= 0, JSON.stringify(antDetailL && antDetailL.data));
+    const amsL4 = (await j('GET', '/api/assets?category=achievement_map_set')).data.items.filter((a) => a.biz_key === 'map_set_ant');
+    ok('L4 map_sets 自身的台账条目同步更新', amsL4.length === 1 && amsL4[0].name === '蚂蚁洞穴L4', JSON.stringify(amsL4.map((a) => [a.biz_key, a.name])));
+
+    // L5 还原：撤销 exclude 与 map_sets 改动后条目回到台账（派生清理可逆，不是永久删除）
+    fs.writeFileSync(groupsFile, groupsTextL, 'utf8');
+    fs.writeFileSync(mapSetsFile, mapSetsTextL, 'utf8');
+    await j('POST', '/api/projects/' + pid + '/import', {});
+    const cgL5 = (await j('GET', '/api/assets?category=codex_group')).data.items;
+    const cxL5 = (await j('GET', '/api/assets?category=codex')).data.items;
+    ok('L5 撤销 exclude 后分组回到台账', cgL5.some((a) => a.biz_key === 'map_set_special'), '');
+    ok('L5 撤销 exclude 后 area 条目回到台账', cxL5.some((a) => a.biz_key === 'codex_area_ruins_01'), '');
+    ok('L5 撤销后 codex 条目数回到基线', cxL5.length === codexSourceCount, String(cxL5.length) + ' vs ' + codexSourceCount);
+    ok('L5 撤销后 codex 分组数回到基线', cgL5.length === mapSetsRawK.length + 1, String(cgL5.length));
+
+    // L6 只读浏览域不可发布（提示语指向真正的修改入口）
+    const cxL6 = (await j('GET', '/api/assets?category=codex')).data.items;
+    const pubCodexL = await j('POST', '/api/publish', { asset_ids: [cxL6[0].id] });
+    ok('L6 codex 发布被拒并提示派生来源', pubCodexL.success === true && !pubCodexL.data.job_id && pubCodexL.data.blocked.length === 1 && /派生/.test(pubCodexL.data.blocked[0].reason), JSON.stringify(pubCodexL.data.blocked));
+    const dunL6 = (await j('GET', '/api/assets?category=dungeon')).data.items;
+    const pubDunL = await j('POST', '/api/publish', { asset_ids: [dunL6[0].id] });
+    ok('L6 副本（.tres）发布被拒并提示 .tres', pubDunL.success === true && !pubDunL.data.job_id && pubDunL.data.blocked.length === 1 && /\.tres/.test(pubDunL.data.blocked[0].reason), JSON.stringify(pubDunL.data.blocked));
+    const tppL6 = (await j('GET', '/api/assets?category=teleport_profile')).data.items;
+    const pubTppL = await j('POST', '/api/publish', { asset_ids: [tppL6[0].id] });
+    ok('L6 传送档案（.tres）发布被拒并提示 .tres', pubTppL.success === true && !pubTppL.data.job_id && pubTppL.data.blocked.length === 1 && /\.tres/.test(pubTppL.data.blocked[0].reason), JSON.stringify(pubTppL.data.blocked));
+
+    // L7 成就辅助表可发布（根就是数组的 JSON 表）：改 → 发布 → 源文件变 → 回滚逐字节还原
+    const catFile = path.join(PROJECT_PATH, 'resources', 'data', 'achievements', 'categories.json');
+    const catTextL = fs.readFileSync(catFile, 'utf8');
+    const catRowL = (await j('GET', '/api/assets?category=achievement_category')).data.items[0];
+    const catDataL = JSON.parse(JSON.stringify((await j('GET', '/api/assets/' + catRowL.id)).data.data));
+    const catSchemaL = (await j('GET', '/api/categories/achievement_category')).data.schema;
+    const catNameField = catSchemaL.find((f) => f.key === 'name');
+    ok('L7 成就分类的 name 字段不是枚举（小表名称可编辑）', !!catNameField && catNameField.type === 'string', JSON.stringify(catNameField));
+    const newCatName = String(catDataL.name || '') + '_L7';
+    const putL7 = await j('PUT', '/api/assets/' + catRowL.id, { data: Object.assign({}, catDataL, { name: newCatName }) });
+    const pubL7 = await j('POST', '/api/publish', { asset_ids: [catRowL.id] });
+    const catAfterL = JSON.parse(fs.readFileSync(catFile, 'utf8'));
+    const fpL7Before = fpOf(catTextL);
+    const fpL7After = fpOf(fs.readFileSync(catFile, 'utf8'));
+    ok('L7 成就分类（根为数组）可发布写回源文件', putL7.success === true && pubL7.success === true && !!pubL7.data.job_id && catAfterL.some((e) => e.id === catRowL.biz_key && e.name === newCatName), JSON.stringify({ put: putL7.errors || [], pub: pubL7.data }).slice(0, 300));
+    ok('L7 数组根文件的格式指纹不变', fpL7After.eol === fpL7Before.eol && fpL7After.indent === fpL7Before.indent && fpL7After.endNL === fpL7Before.endNL, JSON.stringify({ before: fpL7Before, after: fpL7After }));
+    const rbL7 = pubL7.data.job_id ? await j('POST', '/api/publish/' + pubL7.data.job_id + '/rollback', {}) : { success: false };
+    ok('L7 回滚后数组根文件逐字节还原', rbL7.success === true && fs.readFileSync(catFile, 'utf8') === catTextL, '');
+
+    // L8 新增分类不产生 drift 误报
+    const valL = await j('GET', '/api/validate');
+    const driftL = (valL.data.issues || []).filter((i) => i.code === 'drift');
+    const newCatsL = Object.keys(achHelperExpected).concat(['codex', 'codex_group', 'dungeon', 'teleport_profile']);
+    const driftNewL = driftL.filter((i) => newCatsL.indexOf(i.category) >= 0);
+    ok('L8 新增分类无 drift 误报', driftNewL.length === 0, JSON.stringify(driftNewL.slice(0, 3)));
 
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;

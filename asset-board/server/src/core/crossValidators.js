@@ -5,6 +5,7 @@ import path from 'node:path';
 import { validateAssetData, compileSchema } from './fieldValidator.js';
 import { sha256 } from './db.js';
 import { JSON_SOURCE_MAP, entryHashFromJson } from './sourceIndex.js';
+import { DERIVED_CATEGORIES, computeDerivedEntries } from './derivedSources.js';
 
 const RES_PREFIX = 'res://';
 
@@ -65,6 +66,20 @@ export function validateProject(project, db, opts = {}) {
     }
     return jsonCache.get(rel);
   };
+  // 派生域条目快照：每次校验按当前源文件重新派生一次（codex / codex_group）
+  let derivedSnapshot = null;
+  const derivedMap = () => {
+    if (!derivedSnapshot) {
+      derivedSnapshot = new Map();
+      const rows = computeDerivedEntries(project.path);
+      for (const cat of DERIVED_CATEGORIES) {
+        const m = new Map();
+        for (const e of rows[cat] || []) m.set(String(e.biz_key), e);
+        derivedSnapshot.set(cat, m);
+      }
+    }
+    return derivedSnapshot;
+  };
 
   for (const a of assets) {
     if (opts.category && a.category !== opts.category) continue;
@@ -82,7 +97,13 @@ export function validateProject(project, db, opts = {}) {
     // 2) 漂移 / 源文件缺失
     //    JSON 源文件按「条目」判定：同文件其它条目不跟着报 drift（R1）；
     //    .tres 源文件无法按条目定位，保持整文件哈希判定。
-    if (a.source_path) {
+    if (a.source_path && DERIVED_CATEGORIES.includes(a.category)) {
+      // 派生域：按「重新派生出的条目」比对 —— 只有源文件被外部改动才报 drift，
+      // 同文件其它条目不跟着误报（沿用 R1 的条目级语义）。
+      const cur = derivedMap().get(a.category).get(a.biz_key);
+      if (!cur) add('warn', 'source_missing', a.category, a.id, a.biz_key, '', '源文件里已没有该条目：' + a.source_path + '（' + a.biz_key + '）');
+      else if (a.entry_hash && cur.entry_hash !== a.entry_hash) add('warn', 'drift', a.category, a.id, a.biz_key, '', '源文件条目内容已变（被外部修改）：' + a.source_path + '（' + a.biz_key + '）');
+    } else if (a.source_path) {
       const w = JSON_SOURCE_MAP[a.category];
       if (w) {
         const json = loadSourceJson(w.file);

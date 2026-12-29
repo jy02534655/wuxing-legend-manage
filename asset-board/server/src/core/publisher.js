@@ -5,12 +5,19 @@ import path from 'node:path';
 import { sha256, nowIso, newId, logChange, projectDir } from './db.js';
 import { labelOf } from './mir3.js';
 import { detectFingerprint, serializeWithFingerprint, describeFingerprint } from './formatFingerprint.js';
-import { JSON_SOURCE_MAP, locateEntry, entryHash } from './sourceIndex.js';
+import { JSON_SOURCE_MAP, locateEntry, entryHash, rootEntries } from './sourceIndex.js';
 
 // JSON 可写回的分类：文件、根节点、主键
 // 与 sourceIndex.JSON_SOURCE_MAP 同一份定义：漂移判定与发布写回必须用同一套定位规则
 export const WRITABLE = { ...JSON_SOURCE_MAP };
 export const READONLY_CATEGORIES = ['map', 'monster']; // .tres 源文件，P1 禁止写回
+// 只读浏览域：台账可查、不可写回（提示语要指向真正的修改入口，避免用户改错地方）
+export const READONLY_BROWSE = {
+  dungeon: '副本源文件是 .tres，发布链路只支持 JSON 源文件写回；副本请在 Godot 侧维护（只读浏览）',
+  teleport_profile: '传送档案源文件是 .tres，发布链路只支持 JSON 源文件写回；传送档案请在 Godot 侧维护（只读浏览）',
+  codex: '图鉴条目由 achievements/map_sets.json 与 codex/groups.json 派生，不能单独回写；请改前置文件后重新导入（只读浏览）',
+  codex_group: '图鉴分组由 achievements/map_sets.json 与 codex/groups.json 派生，不能单独回写；请改前置文件后重新导入（只读浏览）',
+};
 
 // 掉落表（drops.json）也可发布：table_key → 文件里的 table_id
 export const PROB_WRITABLE = {
@@ -77,10 +84,6 @@ function diffFields(oldObj, newObj, category) {
   return out;
 }
 
-function findEntry(entries, w, bizKey) {
-  if (w.map) return entries[bizKey];
-  return (entries || []).find((e) => String(e[w.key]) === String(bizKey));
-}
 
 /**
  * 计算发布 diff（不写文件）。
@@ -99,7 +102,8 @@ export function computePublishDiff(project, db, opts = {}) {
   for (const a of rows) {
     const w = WRITABLE[a.category];
     if (!w) {
-      blocked.push({ asset_id: a.id, category: a.category, biz_key: a.biz_key, reason: `${a.category} 的源文件是 .tres，P1 阶段禁止写回（需 Godot 侧模板 + 回归测试，留待 P3）` });
+      const why = READONLY_BROWSE[a.category] || (a.category + ' 的源文件是 .tres，P1 阶段禁止写回（需 Godot 侧模板 + 回归测试，留待 P3）');
+      blocked.push({ asset_id: a.id, category: a.category, biz_key: a.biz_key, reason: why });
       continue;
     }
     if (!files.has(w.file)) {
@@ -109,7 +113,7 @@ export function computePublishDiff(project, db, opts = {}) {
     }
     const f = files.get(w.file);
     const data = JSON.parse(a.data);
-    const cur = findEntry(f.json[w.root], w, a.biz_key);
+    const cur = locateEntry(f.json, w, a.biz_key);
     const changes = diffFields(cur || {}, data, a.category);
     if (changes.length) {
       f.changes.push({ asset_id: a.id, category: a.category, biz_key: a.biz_key, name: a.name, is_new: cur === undefined, changes, data: a.data });
@@ -173,7 +177,8 @@ export function computePublishDiff(project, db, opts = {}) {
 }
 
 function applyToJson(json, w, changes) {
-  const entries = w && w.root ? json[w.root] : undefined;
+  // 根节点定位统一走 sourceIndex.rootEntries：兼容 { root: 'x' } 与「根就是数组」两种形态
+  const entries = w ? rootEntries(json, w) : undefined;
   for (const c of changes) {
     if (String(c.asset_id).startsWith('cfg:')) {
       const d = JSON.parse(c.data);
@@ -218,7 +223,7 @@ function restoreFile(p) {
 // 同文件所有条目按新文件重算「条目哈希 + 文件哈希」
 // 关键：只有内容真的变了的条目哈希才会变 → 同文件其它条目不再跟着报 drift（R1）
 function refreshFileHashes(db, projectId, relPath, w, newText, fileHash) {
-  if (!w || !w.root) return;
+  if (!w || (!w.root && !w.arrayRoot)) return;
   let json;
   try { json = JSON.parse(newText.replace(/^\uFEFF/, '')); } catch { return; }
   const rows = db.prepare('SELECT id, biz_key FROM asset WHERE project_id=? AND source_path=?').all(projectId, relPath);
@@ -405,7 +410,7 @@ export function rollbackPublish(project, db, jobId) {
       } else {
         // 资产：库里的 data 一起还原成文件里的内容，否则「文件已回滚、库还是新值」的不一致会被掩盖（R2）
         const asset = db.prepare('SELECT id, category, biz_key, data FROM asset WHERE id=?').get(id);
-        const entry = asset && w && w.root ? locateEntry(restoredJson, w, asset.biz_key) : undefined;
+        const entry = asset && w && (w.root || w.arrayRoot) ? locateEntry(restoredJson, w, asset.biz_key) : undefined;
         if (entry !== undefined) {
           reverted.push({ id, category: asset.category, biz_key: asset.biz_key, data: asset.data });
           db.prepare('UPDATE asset SET data=?, status=?, source_hash=?, entry_hash=?, updated_at=? WHERE id=?')
@@ -416,7 +421,7 @@ export function rollbackPublish(project, db, jobId) {
       }
     }
     // 同文件其它条目：哈希同步回回滚后的文件
-    if (w && w.root && restoredJson) {
+    if (w && (w.root || w.arrayRoot) && restoredJson) {
       const rows = db.prepare('SELECT id, biz_key FROM asset WHERE project_id=? AND source_path=?').all(project.id, f.path);
       for (const row of rows) {
         const entry = locateEntry(restoredJson, w, row.biz_key);

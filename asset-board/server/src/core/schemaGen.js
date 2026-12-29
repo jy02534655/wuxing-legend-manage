@@ -103,7 +103,10 @@ export function inferSchema(entries, opts = {}) {
       else if (!((a === 'float' && b === 'int'))) type = 'json';
     }
     const distinct = s.values.size;
-    if (type === 'string' && distinct >= 2 && distinct <= 24 && s.values.size > 0) type = 'enum';
+    // 主键字段与名称字段是标识/标题，不是封闭词表：不做枚举推断。
+    // 小表取值天然少，误判成 enum 会让名称字段不可编辑、也就发不出去（AB-021）。
+    const isIdentifier = k === keyField || k === nameField;
+    if (!isIdentifier && type === 'string' && distinct >= 2 && distinct <= 24 && s.values.size > 0) type = 'enum';
 
     const field = {
       key: k,

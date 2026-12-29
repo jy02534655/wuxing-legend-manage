@@ -6,6 +6,7 @@ import { parseTres } from '../tres.js';
 import { inferSchema, defaultListColumns } from '../schemaGen.js';
 import { nowIso, newId, sha256, logChange } from '../db.js';
 import { JSON_SOURCE_MAP, entryHash } from '../sourceIndex.js';
+import { computeDerivedEntries } from '../derivedSources.js';
 import { ensureRegressionConfig } from '../regression.js';
 
 const R = 'resources/data';
@@ -24,6 +25,18 @@ export const CATEGORIES = [
   { key: 'treasure', name: '挖宝点', group_name: '玩法', id_prefix: 'TREASURE', key_field: 'spot_id', editor: 'generic', source_glob: `${R}/treasure/treasure_spots.json`, sort: 100, name_field: 'spot_id', subtype_field: 'tier' },
   { key: 'divination', name: '卜卦运势', group_name: '玩法', id_prefix: 'FORTUNE', key_field: 'fortune_id', editor: 'generic', source_glob: `${R}/divination/fortune_pool.json`, sort: 110, name_field: 'name', subtype_field: 'quality' },
   { key: 'spawn', name: '刷怪密度', group_name: '数值', id_prefix: 'SPAWN', key_field: 'region', editor: 'generic', source_glob: `${R}/spawn/town_density.json`, sort: 120, name_field: 'region', subtype_field: '' },
+  { key: 'achievement_category', name: '成就分类', group_name: '玩法', id_prefix: 'ACHCAT', key_field: 'id', editor: 'generic', source_glob: `${R}/achievements/categories.json`, sort: 130, name_field: 'name', subtype_field: '' },
+  { key: 'achievement_series', name: '成就系列', group_name: '玩法', id_prefix: 'ACHSER', key_field: 'id', editor: 'generic', source_glob: `${R}/achievements/series.json`, sort: 131, name_field: 'name', subtype_field: 'category' },
+  { key: 'achievement_map_set', name: '地图集合', group_name: '玩法', id_prefix: 'ACHSET', key_field: 'id', editor: 'generic', source_glob: `${R}/achievements/map_sets.json`, sort: 132, name_field: 'name', subtype_field: '' },
+  { key: 'achievement_title', name: '成就称号', group_name: '玩法', id_prefix: 'ACHTIT', key_field: 'id', editor: 'generic', source_glob: `${R}/achievements/titles.json`, sort: 133, name_field: 'name', subtype_field: 'source' },
+  { key: 'achievement_reward_pack', name: '成就奖励包', group_name: '玩法', id_prefix: 'ACHRP', key_field: 'id', editor: 'generic', source_glob: `${R}/achievements/reward_packs.json`, sort: 134, name_field: 'name', subtype_field: '' },
+  { key: 'achievement_milestone', name: '成就里程碑', group_name: '玩法', id_prefix: 'ACHMS', key_field: 'id', editor: 'generic', source_glob: `${R}/achievements/milestones.json`, sort: 135, name_field: 'name', subtype_field: '' },
+  { key: 'achievement_cosmetic', name: '成就外观', group_name: '玩法', id_prefix: 'ACHCO', key_field: 'id', editor: 'generic', source_glob: `${R}/achievements/cosmetics.json`, sort: 136, name_field: 'name', subtype_field: 'kind' },
+  { key: 'achievement_shop', name: '成就商店', group_name: '玩法', id_prefix: 'ACHSHOP', key_field: 'id', editor: 'generic', source_glob: `${R}/achievements/shop.json`, sort: 137, name_field: 'name', subtype_field: '' },
+  { key: 'codex_group', name: '图鉴分组', group_name: '玩法', id_prefix: 'CODEXG', key_field: 'id', editor: 'generic', source_glob: `${R}/codex/groups.json`, sort: 138, name_field: 'label', subtype_field: 'volume', derived: true },
+  { key: 'codex', name: '图鉴条目', group_name: '玩法', id_prefix: 'CODEX', key_field: 'id', editor: 'generic', source_glob: `${R}/codex`, sort: 139, name_field: 'title_key', subtype_field: 'volume', derived: true },
+  { key: 'dungeon', name: '副本', group_name: '玩法', id_prefix: 'DUN', key_field: 'dungeon_id', editor: 'generic', source_glob: `${R}/dungeons/*.tres`, sort: 140, name_field: 'dungeon_id', subtype_field: 'map_id' },
+  { key: 'teleport_profile', name: '传送档案', group_name: '玩法', id_prefix: 'TPP', key_field: 'profile_id', editor: 'generic', source_glob: `${R}/npcs/teleport_profiles/*.tres`, sort: 141, name_field: 'profile_id', subtype_field: '' },
 ];
 
 function readText(projectPath, rel) {
@@ -35,10 +48,57 @@ function readJson(projectPath, rel) {
 function fileHash(projectPath, rel) {
   try { return sha256(readText(projectPath, rel)); } catch { return ''; }
 }
-function makeAsset(cat, bizKey, name, subtype, data, sourcePath, sourceHash) {
-  // 条目级哈希：只有 JSON 源文件能按条目定位；.tres 源保持文件级哈希
-  const eHash = JSON_SOURCE_MAP[cat] ? entryHash(data) : '';
+function makeAsset(cat, bizKey, name, subtype, data, sourcePath, sourceHash, derived = false) {
+  // 条目级哈希：JSON 源文件按条目定位；派生域按「重新派生后的条目」定位；.tres 源保持文件级哈希
+  const eHash = (JSON_SOURCE_MAP[cat] || derived) ? entryHash(data) : '';
   return { category: cat, biz_key: String(bizKey), name: String(name ?? ''), subtype: String(subtype ?? ''), data, source_path: sourcePath, source_hash: sourceHash, entry_hash: eHash };
+}
+
+// 成就辅助表：根为数组的表（categories/series/map_sets/titles/cosmetics），
+// 或包一层 {version, xxx: []} 的表（milestones/reward_packs/shop）
+function loadJsonTable(ctx, cat, rel, root, nameField, subtypeField) {
+  const abs = path.join(ctx.projectPath, rel);
+  if (!fs.existsSync(abs)) return { entries: [] };
+  const raw = readJson(ctx.projectPath, rel);
+  const h = fileHash(ctx.projectPath, rel);
+  const rows = root ? (raw && Array.isArray(raw[root]) ? raw[root] : []) : (Array.isArray(raw) ? raw : []);
+  const entries = rows
+    .filter((e) => e && typeof e === 'object' && e.id !== undefined)
+    .map((e) => makeAsset(cat, e.id, e[nameField], e[subtypeField] ?? '', e, rel, h));
+  return { entries };
+}
+
+// .tres 目录（副本 / 传送档案）：游戏侧 g_data_manager._load_dir 按资源里的 key 字段索引
+function loadTresDir(ctx, cat, rel, keyField, subtypeField) {
+  const dir = path.join(ctx.projectPath, rel);
+  if (!fs.existsSync(dir)) return { entries: [] };
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.tres')).sort();
+  const entries = [];
+  for (const f of files) {
+    const fileRel = rel + '/' + f;
+    const text = fs.readFileSync(path.join(dir, f), 'utf8');
+    const { resource } = parseTres(text);
+    delete resource.script;
+    const key = resource[keyField] || f.replace(/\.tres$/, '');
+    entries.push(makeAsset(cat, key, resource[keyField] || key, resource[subtypeField] ?? '', resource, fileRel, sha256(text)));
+  }
+  return { entries };
+}
+
+// 图鉴条目 + 图鉴分组：派生域。
+// 条目分散在 codex_monster/npc/area.json 与 codex_card_*.tres，且 area 条目的 group 由
+// map_sets + groups.json 派生；分组整体由 map_sets.json + groups.json 派生。
+// 计算统一放在 derivedSources.js，导入器与漂移校验器共用同一份，避免两边口径漂移。
+function derivedOf(ctx) {
+  if (!ctx.derived) ctx.derived = computeDerivedEntries(ctx.projectPath);
+  return ctx.derived;
+}
+function loadCodex(ctx) {
+  return { entries: derivedOf(ctx).codex.map((e) => makeAsset('codex', e.biz_key, e.name, e.subtype, e.data, e.source_path, e.source_hash, true)) };
+}
+// 图鉴分组：由 map_sets + groups.json 派生（只读浏览，不做回写）
+function loadCodexGroupTable(ctx) {
+  return { entries: derivedOf(ctx).codex_group.map((e) => makeAsset('codex_group', e.biz_key, e.name, e.subtype, e.data, e.source_path, e.source_hash, true)) };
 }
 
 // ─── 各分类适配器 ───
@@ -113,6 +173,23 @@ const LOADERS = {
     }
     return { entries };
   },
+  // ─── 成就 8 张辅助表 ───
+  achievement_category(ctx) { return loadJsonTable(ctx, 'achievement_category', R + '/achievements/categories.json', null, 'name', ''); },
+  achievement_series(ctx) { return loadJsonTable(ctx, 'achievement_series', R + '/achievements/series.json', null, 'name', 'category'); },
+  achievement_map_set(ctx) { return loadJsonTable(ctx, 'achievement_map_set', R + '/achievements/map_sets.json', null, 'name', ''); },
+  achievement_title(ctx) { return loadJsonTable(ctx, 'achievement_title', R + '/achievements/titles.json', null, 'name', 'source'); },
+  achievement_reward_pack(ctx) { return loadJsonTable(ctx, 'achievement_reward_pack', R + '/achievements/reward_packs.json', 'packs', 'name', ''); },
+  achievement_milestone(ctx) { return loadJsonTable(ctx, 'achievement_milestone', R + '/achievements/milestones.json', 'milestones', 'name', ''); },
+  achievement_cosmetic(ctx) { return loadJsonTable(ctx, 'achievement_cosmetic', R + '/achievements/cosmetics.json', null, 'name', 'kind'); },
+  achievement_shop(ctx) { return loadJsonTable(ctx, 'achievement_shop', R + '/achievements/shop.json', 'shop', 'name', ''); },
+
+  // ─── 副本 / 传送档案（.tres）───
+  dungeon(ctx) { return loadTresDir(ctx, 'dungeon', R + '/dungeons', 'dungeon_id', 'map_id'); },
+  teleport_profile(ctx) { return loadTresDir(ctx, 'teleport_profile', R + '/npcs/teleport_profiles', 'profile_id', ''); },
+
+  // ─── 图鉴（按 manifest 派生，只读浏览）───
+  codex(ctx) { return loadCodex(ctx); },
+  codex_group(ctx) { return loadCodexGroupTable(ctx); },
 };
 
 // ─── 概率表适配器 ───
@@ -195,8 +272,8 @@ function loadConfigs(ctx) {
 // ─── 执行器 ───
 export function importSources(project, db, opts = {}) {
   const only = opts.categories ? new Set(opts.categories) : null;
-  const ctx = { projectPath: project.path };
-  const stats = { categories: {}, assets: { inserted: 0, updated: 0, unchanged: 0 }, probTables: 0, probEntries: 0, configs: 0, errors: [] };
+  const ctx = { projectPath: project.path, derived: null };
+  const stats = { categories: {}, assets: { inserted: 0, updated: 0, unchanged: 0, removed: 0 }, probTables: 0, probEntries: 0, configs: 0, errors: [] };
 
   const upsertCategory = (meta, entries) => {
     const schema = inferSchema(entries.map((e) => e.data), { category: meta.key, keyField: meta.key_field, nameField: meta.name_field, subtypeField: meta.subtype_field });
@@ -237,8 +314,19 @@ export function importSources(project, db, opts = {}) {
           upd++;
         }
       }
-      stats.categories[meta.key] = { loaded: entries.length, inserted: ins, updated: upd, unchanged: same };
-      stats.assets.inserted += ins; stats.assets.updated += upd; stats.assets.unchanged += same;
+      // 派生域（codex / codex_group）：源文件里已不存在的条目必须从台账移除，
+      // 否则被 exclude 的分组 / 改掉的 map_sets 会留下「幽灵条目」。
+      let rem = 0;
+      if (meta.derived) {
+        const keep = new Set(entries.map((e) => e.biz_key));
+        for (const s of db.prepare('SELECT id, biz_key FROM asset WHERE project_id=? AND category=?').all(project.id, meta.key)) {
+          if (keep.has(s.biz_key)) continue;
+          db.prepare('DELETE FROM asset WHERE id=?').run(s.id);
+          rem++;
+        }
+      }
+      stats.categories[meta.key] = { loaded: entries.length, inserted: ins, updated: upd, unchanged: same, removed: rem };
+      stats.assets.inserted += ins; stats.assets.updated += upd; stats.assets.unchanged += same; stats.assets.removed += rem;
     } catch (err) {
       stats.errors.push({ category: meta.key, error: String(err && err.message || err) });
     }
