@@ -83,6 +83,10 @@
         </el-col>
         <el-col :span="10">
           <el-card shadow="never" style="margin-bottom: 12px">
+            <SpawnRegionsEditor :asset="asset" :kinds="spawnKinds" @changed="onSaved" />
+          </el-card>
+
+          <el-card shadow="never" style="margin-bottom: 12px">
             <template #header>
               <div class="hd">
                 <span>刷怪概览 <span class="sub">{{ spawnRows.length }} 条</span></span>
@@ -137,6 +141,7 @@ import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, mediaUrl } from '../api.js';
 import ObjectEditor from '../components/ObjectEditor.vue';
+import SpawnRegionsEditor from '../components/SpawnRegionsEditor.vue';
 
 const route = useRoute();
 const asset = ref(null);
@@ -144,6 +149,7 @@ const loading = ref(false);
 const spawnQ = ref('');
 const monByKind = ref({});
 const mapByKey = ref({});
+const spawnKinds = ref([]);
 
 async function load() {
   loading.value = true;
@@ -214,14 +220,17 @@ function onSaved() { load(); }
 
 watch(() => route.params.id, load, { immediate: true });
 
-// 怪种 → 怪物资产（mob_<kind>_01），用于从刷怪概览跳怪物详情
+// 怪种 → 怪物资产（mob_<kind>_01），用于从刷怪概览跳怪物详情 + 编辑器下拉
 api('/assets?category=monster&limit=500').then((d) => {
   const m = {};
+  const kinds = new Set();
   for (const a of d.items) {
     const kind = a.biz_key.replace(/^mob_/, '').replace(/_\d+$/, '');
+    kinds.add(kind);
     if (!m[kind]) m[kind] = { id: a.id, name: a.name, biz_key: a.biz_key };
   }
   monByKind.value = m;
+  spawnKinds.value = [...kinds].sort();
 }).catch(() => {});
 
 api('/assets?category=map&limit=500&columns=map_pack_id').then((d) => {

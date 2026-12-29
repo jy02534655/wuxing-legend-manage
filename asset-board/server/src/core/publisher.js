@@ -15,7 +15,7 @@ import { parseTres, writeTresFields, TRES_CONFIG_FILES, tresConfigRel, deepEqual
 export const WRITABLE = { ...JSON_SOURCE_MAP };
 // A2：原版掉落组 —— 同一个文件（monsters.json）的 drops 数组，按 (original_monster_id, drop_set) 定位
 export const DROP_GROUP_WRITABLE = { file: 'resources/data/original/monsters.json', root: 'drops', kind: 'drop_group' };
-export const READONLY_CATEGORIES = ['map', 'monster']; // .tres 源文件，P1 禁止写回
+export const READONLY_CATEGORIES = ['monster']; // map 已开放 spawn_regions / spawn_key 写回（A3）；monster 仍是 .tres 只读
 // 只读浏览域：台账可查、不可写回（提示语要指向真正的修改入口，避免用户改错地方）
 export const READONLY_BROWSE = {
   dungeon: '副本源文件是 .tres，发布链路只支持 JSON 源文件写回；副本请在 Godot 侧维护（只读浏览）',
@@ -142,7 +142,31 @@ export function computePublishDiff(project, db, opts = {}) {
   const removedInSource = [];
   let totalChanges = 0;
 
-  for (const a of rows) {
+  const MAP_WRITABLE_FIELDS = ['spawn_regions', 'spawn_key']; // A3：地图 .tres 只开放这两个字段写回，其余字段只读
+
+for (const a of rows) {
+    // A3：地图 .tres —— 只对 spawn_regions / spawn_key 开放写回，其余字段只读
+    if (a.category === 'map') {
+      const w = { tres: true, file: a.source_path, fields: MAP_WRITABLE_FIELDS };
+      try {
+        if (!files.has(w.file)) loadTresFile(files, project, w.file);
+      } catch { continue; } // 源文件缺失（台账孤儿）→ 跳过
+      const f = files.get(w.file);
+      const data = JSON.parse(a.data);
+      for (const fld of w.fields) {
+        const cur = f.resource ? f.resource[fld] : undefined;
+        const nv = data[fld];
+        if (!deepEqual(cur, nv)) {
+          f.changes.push({
+            asset_id: a.id, category: 'map', biz_key: a.biz_key, name: a.name, is_new: false,
+            changes: [{ field: fld, label: fld, old: cur, new: nv }],
+            data: JSON.stringify({ kind: 'tres_map', field: fld, value: nv }),
+          });
+          totalChanges += 1;
+        }
+      }
+      continue;
+    }
     // A2：原版掉落组 —— 同一文件 drops 数组的组级 diff
     if (a.category === 'original_drop') {
       const w = DROP_GROUP_WRITABLE;
@@ -399,7 +423,15 @@ export function publish(project, db, opts = {}) {
     const beforeHash = sha256(originalText);
     const fp = detectFingerprint(originalText);
     let newText;
-    if (isTresSource(f.path)) {
+    if (f.changes.some((c) => c.category === 'map')) {
+      // A3：地图 .tres —— 只写 spawn_regions / spawn_key（其余字段字节原样）
+      const tresFields = {};
+      for (const c of f.changes) {
+        const d = JSON.parse(c.data);
+        if (d.kind === 'tres_map') tresFields[d.field] = d.value;
+      }
+      newText = writeTresFields(originalText, tresFields);
+    } else if (isTresSource(f.path)) {
       // A5：.tres 数值表 —— 字段级写回（只重写变化的字段；注释 / 顺序 / 格式指纹原样）
       const tresFields = {};
       for (const c of f.changes) {
@@ -547,6 +579,14 @@ export function rollbackPublish(project, db, jobId) {
       } else {
         // 资产：库里的 data 一起还原成文件里的内容，否则「文件已回滚、库还是新值」的不一致会被掩盖（R2）
         const asset = db.prepare('SELECT id, category, biz_key, data FROM asset WHERE id=?').get(id);
+        if (asset && asset.category === 'map') {
+          // A3：地图 —— 从回滚后的文件重取 resource（去掉 script），整份 data 还原
+          const entry = parseTres(text).resource || {};
+          delete entry.script;
+          db.prepare('UPDATE asset SET data=?, status=?, source_hash=?, entry_hash=?, updated_at=? WHERE id=?')
+            .run(JSON.stringify(entry), 'draft', hash, entryHash(entry), nowIso(), id);
+          continue;
+        }
         if (asset && asset.category === 'original_drop') {
           // A2：掉落组从回滚后的文件重取组内行
           const d = JSON.parse(asset.data);

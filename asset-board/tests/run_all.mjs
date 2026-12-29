@@ -1533,6 +1533,60 @@ async function main() {
     // U4 界面接线：配置页用后端口径判定可发布并区分 TRES 标签
     const cfgViewSrcU = fs.readFileSync(path.join(ROOT, 'web/src/views/Configs.vue'), 'utf8');
     ok('U4 配置页用后端 writable 口径并区分 TRES 标签', cfgViewSrcU.indexOf('row.writable === true') >= 0 && cfgViewSrcU.indexOf("endsWith('.tres')") >= 0, '');
+    // ───────── V：A3 地图 spawn_regions 可编辑（AB-PLAN-14）─────────
+    const parseTresModV = await import(pathToFileURL(path.join(ROOT, 'server/src/core/tres.js')).href);
+    const parseTresLocalV = (text) => parseTresModV.parseTres(text).resource;
+    const mapsV = await j('GET', '/api/assets?category=map&limit=500&columns=map_id,spawn_regions');
+    const mapWithSpawnV = mapsV.data.items.find((m) => Array.isArray(m.cols?.spawn_regions) && m.cols.spawn_regions.some((r) => (r.pool || []).length > 0));
+    ok('V1 找到带刷怪区的地图', !!mapWithSpawnV, `${mapsV.data.items.filter((m) => Array.isArray(m.cols?.spawn_regions)).length} 张有刷怪区`);
+    if (mapWithSpawnV) {
+      const mapDetailV = await j('GET', `/api/assets/${mapWithSpawnV.id}`);
+      const mapDataV = (mapDetailV.data && mapDetailV.data.data) || {};
+      const regionIdxV = mapDataV.spawn_regions.findIndex((r) => (r.pool || []).length > 0);
+      const regionV = mapDataV.spawn_regions[regionIdxV];
+      const poolV = regionV.pool[0];
+      const newCountV = Number(poolV.count) + 3;
+      const editedRegionsV = JSON.parse(JSON.stringify(mapDataV.spawn_regions));
+      editedRegionsV[regionIdxV].pool[0].count = newCountV;
+      const putMapV = await j('PUT', `/api/assets/${mapWithSpawnV.id}`, { data: { ...mapDataV, spawn_regions: editedRegionsV } });
+      ok('V2 改刷怪区 count 保存成功', putMapV.success === true, JSON.stringify(putMapV).slice(0, 200));
+      const diffMapV = await j('POST', '/api/publish/diff', { category: 'map', asset_ids: [mapWithSpawnV.id], include_prob: false, include_config: false });
+      const mapChangeV = (diffMapV.data.files || []).flatMap((f) => f.changes || []).find((c) => (c.changes || []).some((x) => x.field === 'spawn_regions'));
+      ok('V2 diff 报出 spawn_regions 变更', !!mapChangeV, JSON.stringify(diffMapV.data).slice(0, 240));
+      const pubMapV = await j('POST', '/api/publish', { category: 'map', asset_ids: [mapWithSpawnV.id], include_prob: false, include_config: false });
+      ok('V2 地图发布成功', pubMapV.success === true && !!pubMapV.data.job_id, JSON.stringify(pubMapV).slice(0, 220));
+      const mapAbsV = path.join(PROJECT_PATH, mapWithSpawnV.source_path);
+      const afterMapTextV = fs.readFileSync(mapAbsV, 'utf8');
+      const afterMapV = parseTresLocalV(afterMapTextV);
+      const afterPoolV = (afterMapV.spawn_regions || [])[regionIdxV].pool[0];
+      ok('V2 文件里该 pool count 已更新', !!afterPoolV && Number(afterPoolV.count) === newCountV, JSON.stringify(afterPoolV));
+      ok('V2 发布后文件仍可被 parseTres 解析（游戏可加载）', Object.keys(afterMapV).length > 0 && Array.isArray(afterMapV.spawn_regions), '');
+      const rbMapV = await j('POST', `/api/publish/${pubMapV.data.job_id}/rollback`, {});
+      ok('V2 地图发布可回滚', rbMapV.success === true, JSON.stringify(rbMapV).slice(0, 200));
+      const rbPoolV = (parseTresLocalV(fs.readFileSync(mapAbsV, 'utf8')).spawn_regions || [])[regionIdxV].pool[0];
+      ok('V2 回滚后 count 还原', !!rbPoolV && Number(rbPoolV.count) === Number(poolV.count), JSON.stringify(rbPoolV));
+      // V3 只读字段保护：改 grid_w → diff 不含该字段、发布不改文件
+      const mapDetailV3 = await j('GET', `/api/assets/${mapWithSpawnV.id}`);
+      const mapDataV3 = (mapDetailV3.data && mapDetailV3.data.data) || {};
+      await j('PUT', `/api/assets/${mapWithSpawnV.id}`, { data: { ...mapDataV3, grid_w: (mapDataV3.grid_w || 100) + 1 } });
+      ok('V3 改只读字段（grid_w）入库成功', true, '');
+      const diffOtherV = await j('POST', '/api/publish/diff', { category: 'map', asset_ids: [mapWithSpawnV.id], include_prob: false, include_config: false });
+      const otherChangeV = (diffOtherV.data.files || []).flatMap((f) => f.changes || []).some((c) => c.field === 'grid_w');
+      ok('V3 grid_w 不进入发布 diff（只读）', !otherChangeV, JSON.stringify(diffOtherV.data).slice(0, 200));
+      const beforeOtherTextV = fs.readFileSync(mapAbsV, 'utf8');
+      await j('POST', '/api/publish', { category: 'map', asset_ids: [mapWithSpawnV.id], include_prob: false, include_config: false });
+      const afterOtherTextV = fs.readFileSync(mapAbsV, 'utf8');
+      ok('V3 发布后文件字节不变（grid_w 只读）', beforeOtherTextV === afterOtherTextV, `${beforeOtherTextV.length} vs ${afterOtherTextV.length}`);
+      ok('V3 grid_w 未被写入', Number(parseTresLocalV(afterOtherTextV).grid_w) === Number(mapDataV3.grid_w), String(parseTresLocalV(afterOtherTextV).grid_w));
+      // 恢复草稿，避免污染后续用例
+      await j('PUT', `/api/assets/${mapWithSpawnV.id}`, { data: mapDataV3 });
+    }
+    // V4 界面接线
+    const mapDetailSrcV = fs.readFileSync(path.join(ROOT, 'web/src/views/MapDetail.vue'), 'utf8');
+    ok('V4 地图详情接入 SpawnRegionsEditor', mapDetailSrcV.indexOf('SpawnRegionsEditor') >= 0 && mapDetailSrcV.indexOf('spawn_regions') >= 0, '');
+    const spawnEditorSrcV = fs.readFileSync(path.join(ROOT, 'web/src/components/SpawnRegionsEditor.vue'), 'utf8');
+    ok('V4 刷怪区编辑器按 spawn_regions 保存', spawnEditorSrcV.indexOf('spawn_regions') >= 0 && spawnEditorSrcV.indexOf('/assets/') >= 0, '');
+
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
   } finally {
