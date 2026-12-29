@@ -33,25 +33,26 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if not exist "%~dp0server\node_modules" (
+if not exist "%~dp0asset-board\server\node_modules" (
   echo [SETUP] Installing server dependencies...
-  call npm --prefix "%~dp0server" install
+  call npm --prefix "%~dp0asset-board\server" install
   if errorlevel 1 ( echo [ERROR] Server dependency install failed & pause & exit /b 1 )
 )
-if not exist "%~dp0web\node_modules" (
+if not exist "%~dp0asset-board\web\node_modules" (
   echo [SETUP] Installing web dependencies...
-  call npm --prefix "%~dp0web" install
+  call npm --prefix "%~dp0asset-board\web" install
   if errorlevel 1 ( echo [ERROR] Web dependency install failed & pause & exit /b 1 )
 )
-if not exist "%~dp0web\dist\index.html" (
+if not exist "%~dp0asset-board\web\dist\index.html" (
   echo [SETUP] Building web UI...
-  call npm --prefix "%~dp0web" run build
+  call npm --prefix "%~dp0asset-board\web" run build
   if errorlevel 1 ( echo [ERROR] Web build failed & pause & exit /b 1 )
 )
 
 rem All services are managed by the Node launcher:
 rem   - every run force-restarts the backend on port 5280 (latest code)
 rem   - closing this window / Ctrl+C stops everything
+cd /d "%~dp0asset-board"
 node start-all.mjs
 echo.
 echo All services stopped. Press any key to close this window.
