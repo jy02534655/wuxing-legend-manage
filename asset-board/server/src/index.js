@@ -18,6 +18,7 @@ import publishRoutes from './routes/publish.js';
 import probEntryRoutes from './routes/probEntries.js';
 import questRoutes from './routes/quests.js';
 import originalRoutes from './routes/original.js';
+import savesRoutes from './routes/saves.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -74,6 +75,7 @@ app.use('/api/publish', publishRoutes);
 app.use('/api/prob-entries', probEntryRoutes);
 app.use('/api/quests', questRoutes);
 app.use('/api/original', originalRoutes);
+app.use('/api/saves', savesRoutes);
 
 // 前端构建产物（web/dist）
 const dist = path.resolve(__dirname, '../../web/dist');

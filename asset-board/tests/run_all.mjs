@@ -60,7 +60,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function main() {
   const srv = spawn(process.execPath, ['src/index.js'], {
     cwd: path.join(ROOT, 'server'),
-    env: { ...process.env, PORT: String(PORT), ASSETBOARD_DATA_DIR: DATA_DIR },
+    env: { ...process.env, PORT: String(PORT), ASSETBOARD_DATA_DIR: DATA_DIR, ASSETBOARD_SAVE_DIR: path.join(DATA_DIR, 'saves') },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let srvLog = '';
@@ -1392,6 +1392,59 @@ async function main() {
     ok('S5 导航含「原版怪物」一级菜单', navSrcS.indexOf("label: '原版怪物'") >= 0 && navSrcS.indexOf("path: '/original-monsters'") >= 0, '');
     const routerSrcS = fs.readFileSync(path.join(ROOT, 'web/src/router.js'), 'utf8');
     ok('S5 路由注册 /original-monsters（复用列表 / 详情组件）', routerSrcS.indexOf("path: '/original-monsters'") >= 0 && routerSrcS.indexOf("category: 'original_monster'") >= 0, '');
+
+    // ───────── T：C 存档管理（AB-PLAN-12）─────────
+    // 夹具：两个角色档（save_dir 由 ASSETBOARD_SAVE_DIR 隔离）
+    const saveDirT = path.join(DATA_DIR, 'saves');
+    fs.mkdirSync(saveDirT, { recursive: true });
+    const mkSaveT = (id, over = {}) => JSON.stringify({
+      char_id: id, save_version: 10, map_id: 'town', world_day: 3, updated_at: 1798500000,
+      player: { level: 5, experience: 120, health: 88 },
+      solo: { player_name: id, level: 5, char_class: 'warrior', gender: 'male', gold: 1234, location: 'town' },
+      inventory: { equipment: { weapon: 'iron_sword' }, capacity: 30 },
+      quests: { q_fast_01: { status: 'active' } },
+      collection: { achievement_unlocked: ['a1'], codex_unlocked: ['c1'] },
+      ...over,
+    });
+    fs.writeFileSync(path.join(saveDirT, 'char_test_a.sav'), mkSaveT('c_test_a'));
+    fs.writeFileSync(path.join(saveDirT, 'char_test_b.sav'), mkSaveT('c_test_b'));
+    const savesT = await j('GET', '/api/saves');
+    ok('T1 存档列表返回 2 个角色档', (savesT.data.saves || []).length === 2, JSON.stringify((savesT.data.saves || []).map((s) => s.file)));
+    const sumA = (savesT.data.saves || []).find((s) => s.file === 'char_test_a.sav');
+    ok('T1 摘要字段齐全（名/等级/职业/金币/地图）', !!sumA && sumA.name === 'c_test_a' && sumA.level === 5 && sumA.char_class === 'warrior' && sumA.gold === 1234 && sumA.map_id === 'town', JSON.stringify(sumA));
+    const detailT = await j('GET', '/api/saves/char_test_a.sav');
+    ok('T1 详情带 sections（装备/背包/任务/成就）', !!detailT.data.sections && detailT.data.sections.equipment.weapon === 'iron_sword' && detailT.data.sections.quests.q_fast_01 && detailT.data.sections.collection.achievements.unlocked === 1, JSON.stringify(detailT.data && detailT.data.sections && Object.keys(detailT.data.sections)));
+    // 备份 → 导入改动 → 恢复 → 逐字节一致
+    const bakT = await j('POST', '/api/saves/char_test_a.sav/backup');
+    ok('T2 备份成功并返回备份目录', bakT.success === true && !!bakT.data.backup, JSON.stringify(bakT.data));
+    const importT = await j('POST', '/api/saves/import', { file: 'char_test_a.sav', content: mkSaveT('c_test_a', { solo: { ...mkSaveT('c_test_a').solo, gold: 9999 } }) });
+    ok('T2 导入覆盖后金币更新', importT.success === true && JSON.parse(fs.readFileSync(path.join(saveDirT, 'char_test_a.sav'), 'utf8')).solo.gold === 9999, JSON.stringify(importT.data));
+    const backupsT = await j('GET', '/api/saves/backups/char_test_a.sav');
+    ok('T2 备份列表有备份', (backupsT.data.backups || []).length >= 1, JSON.stringify(backupsT.data));
+    const bakDirT = backupsT.data.backups[0].dir;
+    const restoreT = await j('POST', '/api/saves/char_test_a.sav/restore', { bak_dir: bakDirT });
+    ok('T2 恢复成功', restoreT.success === true, JSON.stringify(restoreT.data));
+    const restoredTextT = fs.readFileSync(path.join(saveDirT, 'char_test_a.sav'), 'utf8');
+    const backupTextT = fs.readFileSync(path.join(PROJECT_PATH, '.asset-board', 'file_backups', bakDirT, 'char_test_a.sav'), 'utf8');
+    ok('T2 恢复后与备份逐字节一致', restoredTextT === backupTextT && JSON.parse(restoredTextT).solo.gold === 1234, '');
+    const exportT = await fetch(BASE + '/api/saves/char_test_a.sav/export');
+    const exportTextT = await exportT.text();
+    ok('T2 导出文本与文件一致', exportT.ok && exportTextT === restoredTextT, String(exportT.status));
+    // 写前自动 .bak
+    ok('T2 写前自动 .bak 存在', fs.existsSync(path.join(saveDirT, 'char_test_a.sav.bak')), '');
+    // 删除（二次确认在前端，后端先备份）
+    const delT = await j('DELETE', '/api/saves/char_test_b.sav');
+    ok('T3 删除成功', delT.success === true, JSON.stringify(delT.data));
+    ok('T3 删除后文件不存在', !fs.existsSync(path.join(saveDirT, 'char_test_b.sav')), '');
+    ok('T3 删除前自动备份', fs.existsSync(path.join(saveDirT, 'char_test_b.sav.bak')), '');
+    // 路径穿越拒绝
+    const travT = await fetch(BASE + '/api/saves/..%2F..%2Fetc%2Fpasswd');
+    ok('T3 非法存档名被拒绝（防路径穿越）', travT.status === 400, String(travT.status));
+    // 界面接线
+    const savesSrcT = fs.readFileSync(path.join(ROOT, 'web/src/views/Saves.vue'), 'utf8');
+    ok('T3 存档页接入列表 / 备份 / 恢复 / 导入 / 导出 / 删除', ['/saves', '备份', '恢复', '导入存档', '导出', '删除'].every((k) => savesSrcT.indexOf(k) >= 0), '');
+    const navSrcT = fs.readFileSync(path.join(ROOT, 'web/src/navigation.js'), 'utf8');
+    ok('T3 导航含「存档管理」一级菜单', navSrcT.indexOf("label: '存档管理'") >= 0 && navSrcT.indexOf("path: '/system/saves'") >= 0, '');
 
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
