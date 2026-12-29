@@ -5,6 +5,7 @@ import path from 'node:path';
 import { parseTres } from '../tres.js';
 import { inferSchema, defaultListColumns } from '../schemaGen.js';
 import { nowIso, newId, sha256, logChange } from '../db.js';
+import { JSON_SOURCE_MAP, entryHash } from '../sourceIndex.js';
 import { ensureRegressionConfig } from '../regression.js';
 
 const R = 'resources/data';
@@ -35,7 +36,9 @@ function fileHash(projectPath, rel) {
   try { return sha256(readText(projectPath, rel)); } catch { return ''; }
 }
 function makeAsset(cat, bizKey, name, subtype, data, sourcePath, sourceHash) {
-  return { category: cat, biz_key: String(bizKey), name: String(name ?? ''), subtype: String(subtype ?? ''), data, source_path: sourcePath, source_hash: sourceHash };
+  // 条目级哈希：只有 JSON 源文件能按条目定位；.tres 源保持文件级哈希
+  const eHash = JSON_SOURCE_MAP[cat] ? entryHash(data) : '';
+  return { category: cat, biz_key: String(bizKey), name: String(name ?? ''), subtype: String(subtype ?? ''), data, source_path: sourcePath, source_hash: sourceHash, entry_hash: eHash };
 }
 
 // ─── 各分类适配器 ───
@@ -219,18 +222,18 @@ export function importSources(project, db, opts = {}) {
       let ins = 0, upd = 0, same = 0;
       for (const e of entries) {
         const dataJson = JSON.stringify(e.data);
-        const row = db.prepare('SELECT id, data, source_hash FROM asset WHERE project_id=? AND category=? AND biz_key=?').get(project.id, e.category, e.biz_key);
+        const row = db.prepare('SELECT id, data, source_hash, entry_hash FROM asset WHERE project_id=? AND category=? AND biz_key=?').get(project.id, e.category, e.biz_key);
         const searchText = [e.name, e.biz_key, e.data.description || e.data.desc || ''].join(' ').toLowerCase();
         if (!row) {
-          db.prepare(`INSERT INTO asset (id,project_id,category,biz_key,name,subtype,status,data,search_text,source_path,source_hash,source_kind,created_at)
-                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-            .run(newId('ast_'), project.id, e.category, e.biz_key, e.name, e.subtype, 'published', dataJson, searchText, e.source_path, e.source_hash, 'live', nowIso());
+          db.prepare(`INSERT INTO asset (id,project_id,category,biz_key,name,subtype,status,data,search_text,source_path,source_hash,entry_hash,source_kind,created_at)
+                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .run(newId('ast_'), project.id, e.category, e.biz_key, e.name, e.subtype, 'published', dataJson, searchText, e.source_path, e.source_hash, e.entry_hash, 'live', nowIso());
           ins++;
-        } else if (row.data === dataJson && row.source_hash === e.source_hash) {
+        } else if (row.data === dataJson && row.source_hash === e.source_hash && row.entry_hash === e.entry_hash) {
           same++;
         } else {
-          db.prepare(`UPDATE asset SET name=?, subtype=?, data=?, search_text=?, source_path=?, source_hash=?, updated_at=? WHERE id=?`)
-            .run(e.name, e.subtype, dataJson, searchText, e.source_path, e.source_hash, nowIso(), row.id);
+          db.prepare(`UPDATE asset SET name=?, subtype=?, data=?, search_text=?, source_path=?, source_hash=?, entry_hash=?, updated_at=? WHERE id=?`)
+            .run(e.name, e.subtype, dataJson, searchText, e.source_path, e.source_hash, e.entry_hash, nowIso(), row.id);
           upd++;
         }
       }

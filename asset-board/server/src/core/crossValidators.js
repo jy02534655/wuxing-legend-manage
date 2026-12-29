@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { validateAssetData, compileSchema } from './fieldValidator.js';
 import { sha256 } from './db.js';
+import { JSON_SOURCE_MAP, entryHashFromJson } from './sourceIndex.js';
 
 const RES_PREFIX = 'res://';
 
@@ -17,7 +18,7 @@ export function validateProject(project, db, opts = {}) {
     issues.push({ severity, code, category: category || '', asset_id: assetId || '', biz_key: bizKey || '', field: field || '', message });
 
   const cats = new Map(db.prepare('SELECT * FROM category_def').all().map((c) => [c.key, c]));
-  const assets = db.prepare('SELECT id, category, biz_key, name, data, source_path, source_hash, status FROM asset WHERE project_id = ?').all(project.id);
+  const assets = db.prepare('SELECT id, category, biz_key, name, data, source_path, source_hash, entry_hash, status FROM asset WHERE project_id = ?').all(project.id);
   const byCat = new Map();
   for (const a of assets) {
     if (!byCat.has(a.category)) byCat.set(a.category, new Map());
@@ -54,6 +55,16 @@ export function validateProject(project, db, opts = {}) {
     if (!hashCache.has(rel)) hashCache.set(rel, fileHash(project.path, rel));
     return hashCache.get(rel);
   };
+  // JSON 源文件解析缓存：漂移按条目判定，但要避免每个资产重复解析整份文件
+  const jsonCache = new Map();
+  const loadSourceJson = (rel) => {
+    if (!jsonCache.has(rel)) {
+      let json = null;
+      try { json = JSON.parse(fs.readFileSync(path.join(project.path, rel), 'utf8').replace(/^\uFEFF/, '')); } catch { json = null; }
+      jsonCache.set(rel, json);
+    }
+    return jsonCache.get(rel);
+  };
 
   for (const a of assets) {
     if (opts.category && a.category !== opts.category) continue;
@@ -69,10 +80,23 @@ export function validateProject(project, db, opts = {}) {
     }
 
     // 2) 漂移 / 源文件缺失
+    //    JSON 源文件按「条目」判定：同文件其它条目不跟着报 drift（R1）；
+    //    .tres 源文件无法按条目定位，保持整文件哈希判定。
     if (a.source_path) {
-      const h = diskHash(a.source_path);
-      if (h === null) add('warn', 'source_missing', a.category, a.id, a.biz_key, '', `源文件不存在：${a.source_path}`);
-      else if (a.source_hash && h !== a.source_hash) add('warn', 'drift', a.category, a.id, a.biz_key, '', `源文件哈希已变（被外部修改）：${a.source_path}`);
+      const w = JSON_SOURCE_MAP[a.category];
+      if (w) {
+        const json = loadSourceJson(w.file);
+        if (json === null) add('warn', 'source_missing', a.category, a.id, a.biz_key, '', `源文件不存在：${a.source_path}`);
+        else {
+          const r = entryHashFromJson(json, a.category, a.biz_key);
+          if (r.missing) add('warn', 'source_missing', a.category, a.id, a.biz_key, '', `源文件里已没有该条目：${a.source_path}（${a.biz_key}）`);
+          else if (a.entry_hash && r.hash !== a.entry_hash) add('warn', 'drift', a.category, a.id, a.biz_key, '', `源文件条目内容已变（被外部修改）：${a.source_path}（${a.biz_key}）`);
+        }
+      } else {
+        const h = diskHash(a.source_path);
+        if (h === null) add('warn', 'source_missing', a.category, a.id, a.biz_key, '', `源文件不存在：${a.source_path}`);
+        else if (a.source_hash && h !== a.source_hash) add('warn', 'drift', a.category, a.id, a.biz_key, '', `源文件哈希已变（被外部修改）：${a.source_path}`);
+      }
     }
 
     // 3) 媒体路径

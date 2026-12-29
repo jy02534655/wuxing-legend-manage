@@ -21,9 +21,23 @@ function linkDir(target, linkPath) {
 }
 const LINK_DATA = path.join(TMP_PROJECT, 'resources', 'data');
 const LINK_ASSETS = path.join(TMP_PROJECT, 'assets');
-fs.cpSync(path.join(SOURCE_PROJECT, 'resources', 'data'), LINK_DATA, { recursive: true });
+// 递归复制源数据：fs.cpSync 在本机（Windows / Node 22）复制该目录会原生崩溃（0xC0000409），
+// 改用手写递归复制（1068 个文件约 1s 完成）
+copyTree(path.join(SOURCE_PROJECT, 'resources', 'data'), LINK_DATA);
 linkDir(path.join(SOURCE_PROJECT, 'assets'), LINK_ASSETS);
 const PROJECT_PATH = TMP_PROJECT;
+// 手写递归复制（保留目录结构；符号链接按链接复制）
+function copyTree(src, dest) {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+    const s = path.join(src, e.name);
+    const d = path.join(dest, e.name);
+    if (e.isDirectory()) copyTree(s, d);
+    else if (e.isSymbolicLink()) { try { fs.symlinkSync(fs.readlinkSync(s), d); } catch { /* noop */ } }
+    else fs.copyFileSync(s, d);
+  }
+}
+
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => {
@@ -492,6 +506,175 @@ async function main() {
       JSON.stringify(frames.data && { n: frames.data.frames.length, actions: frames.data.actions.map((a) => a.action) }));
     const framesBad = await j('GET', '/api/media/frames?path=' + encodeURIComponent('../../etc/passwd'));
     ok('J 序列帧接口拒绝目录穿越', framesBad.success === false && framesBad.status === 400, JSON.stringify(framesBad).slice(0, 160));
+    // ───────── K：发布可信化（AB-PLAN-01 发布回写可信化 / AB-PLAN-02 写回保留格式指纹）─────────
+    // K0 单元级：格式指纹探测与序列化
+    const fpMod = await import('../server/src/core/formatFingerprint.js');
+    const fpProbe = fpMod.detectFingerprint('{\r\n  "a": 1\r\n}\r\n');
+    ok('K0 指纹探测：CRLF / 2 空格 / 有末尾换行 / 无 BOM',
+      fpProbe.eol === '\r\n' && fpProbe.indent === '  ' && fpProbe.trailingNewline === true && fpProbe.bom === false, JSON.stringify(fpProbe));
+    const fpNoNl = fpMod.detectFingerprint('{\r\n  "a": 1\r\n}');
+    const fpTab = fpMod.detectFingerprint('{\r\n\t"a": 1\r\n}\r\n');
+    const fpBom = fpMod.detectFingerprint('\uFEFF{\r\n\t"a": 1\r\n}');
+    ok('K0 指纹探测：无末尾换行 / TAB / BOM 都识别得出',
+      fpNoNl.trailingNewline === false && fpTab.indent === '\t' && fpBom.bom === true, JSON.stringify([fpNoNl, fpTab, fpBom]));
+    ok('K0 按指纹序列化：不补末尾换行、不改缩进',
+      fpMod.serializeWithFingerprint({ a: 1 }, fpNoNl) === '{\r\n  "a": 1\r\n}',
+      JSON.stringify(fpMod.serializeWithFingerprint({ a: 1 }, fpNoNl)));
+
+    // 指纹观测 + 行级差异
+    const fpOf = (text) => {
+      const bom = text.charCodeAt(0) === 0xfeff;
+      const body = bom ? text.slice(1) : text;
+      let crlf = 0, lf = 0;
+      for (let i = 0; i < body.length; i++) if (body.charCodeAt(i) === 10) { if (i > 0 && body.charCodeAt(i - 1) === 13) crlf++; else lf++; }
+      const m = body.match(/\n([ \t]+)\S/);
+      return { eol: crlf > lf ? 'CRLF' : 'LF', indent: m ? m[1] : '', endNL: body.endsWith('\n'), bom: bom };
+    };
+    const diffLineCount = (a, b) => {
+      const la = a.split(/\r?\n/);
+      const lb = b.split(/\r?\n/);
+      if (la.length !== lb.length) return Math.max(la.length, lb.length);
+      let n = 0;
+      for (let i = 0; i < la.length; i++) if (la[i] !== lb[i]) n++;
+      return n;
+    };
+
+    // K1 写回保留原文件格式指纹（items.json = CRLF + 2 空格 + 有末尾换行）
+    const itemsTextBefore = fs.readFileSync(itemsFile, 'utf8');
+    const fpBefore = fpOf(itemsTextBefore);
+    const swordNow = (await j('GET', '/api/assets/' + sword.id)).data;
+    const swordDataK = JSON.parse(JSON.stringify(swordNow.data));
+    const priceNew = (swordDataK.price || 0) + 3;
+    await j('PUT', '/api/assets/' + sword.id, { data: Object.assign({}, swordDataK, { price: priceNew }) });
+    const pubFp = await j('POST', '/api/publish', { asset_ids: [sword.id] });
+    const itemsTextAfter = fs.readFileSync(itemsFile, 'utf8');
+    const fpAfter = fpOf(itemsTextAfter);
+    const itemAfter = JSON.parse(itemsTextAfter).entries.find((e) => e.item_id === 'iron_sword');
+    ok('K1 发布成功且新值已写回源文件', pubFp.success === true && itemAfter && itemAfter.price === priceNew, JSON.stringify(pubFp).slice(0, 200));
+    ok('K1 格式指纹不变（换行风格 / 缩进 / 末尾换行 / BOM）',
+      fpAfter.eol === fpBefore.eol && fpAfter.indent === fpBefore.indent && fpAfter.endNL === fpBefore.endNL && fpAfter.bom === fpBefore.bom,
+      JSON.stringify({ before: fpBefore, after: fpAfter }));
+    ok('K1 只有被改的那一行有差异（不整份重排）', diffLineCount(itemsTextBefore, itemsTextAfter) <= 3,
+      '差异行数=' + diffLineCount(itemsTextBefore, itemsTextAfter));
+    // K1b achievements.json：CRLF + 无末尾换行（尾换行不能被补上）
+    const achFile = path.join(PROJECT_PATH, 'resources', 'data', 'achievements', 'achievements.json');
+    const achTextBefore = fs.readFileSync(achFile, 'utf8');
+    const achFpBefore = fpOf(achTextBefore);
+    const achSample = (await j('GET', '/api/assets?category=achievement')).data.items[0];
+    const achData0 = JSON.parse(JSON.stringify((await j('GET', '/api/assets/' + achSample.id)).data.data));
+    await j('PUT', '/api/assets/' + achSample.id, { data: Object.assign({}, achData0, { name: String(achData0.name || '') + '_K' }) });
+    const pubAch = await j('POST', '/api/publish', { asset_ids: [achSample.id] });
+    const achTextAfter = fs.readFileSync(achFile, 'utf8');
+    const achFpAfter = fpOf(achTextAfter);
+    ok('K1b achievements.json 格式指纹不变（CRLF / 无末尾换行）',
+      pubAch.success === true && achFpAfter.eol === achFpBefore.eol && achFpAfter.indent === achFpBefore.indent && achFpAfter.endNL === achFpBefore.endNL,
+      JSON.stringify({ before: achFpBefore, after: achFpAfter }));
+    ok('K1b achievements.json 只有被改的那一行有差异', diffLineCount(achTextBefore, achTextAfter) <= 3,
+      '差异行数=' + diffLineCount(achTextBefore, achTextAfter));
+
+    // K1c base_stat.json：CRLF + TAB 缩进（TAB 不能被改成 2 空格）
+    const baseFile = path.join(PROJECT_PATH, 'resources', 'data', 'base_stat.json');
+    const baseTextBefore = fs.readFileSync(baseFile, 'utf8');
+    const baseFpBefore = fpOf(baseTextBefore);
+    const cfgListK = (await j('GET', '/api/configs?q=base_stat.&limit=50')).data.items;
+    const cfgBaseK = cfgListK.find((x) => x.source_path && x.source_path.endsWith('base_stat.json'));
+    const cfgValK = JSON.parse(JSON.stringify(cfgBaseK.value));
+    const numKeyK = Object.keys(cfgValK).find((k) => typeof cfgValK[k] === 'number');
+    if (numKeyK) cfgValK[numKeyK] = cfgValK[numKeyK] + 1;
+    await j('PUT', '/api/configs/' + encodeURIComponent(cfgBaseK.key), { value: cfgValK, note: 'K1c' });
+    const pubBase = await j('POST', '/api/publish', {});
+    const baseTextAfter = fs.readFileSync(baseFile, 'utf8');
+    const baseFpAfter = fpOf(baseTextAfter);
+    ok('K1c base_stat.json 格式指纹不变（CRLF / TAB 缩进）',
+      pubBase.success === true && baseFpAfter.eol === baseFpBefore.eol && baseFpAfter.indent === baseFpBefore.indent && baseFpAfter.endNL === baseFpBefore.endNL,
+      JSON.stringify({ before: baseFpBefore, after: baseFpAfter }));
+    ok('K1c base_stat.json 只有被改的那几行有差异（TAB 不被改成 2 空格）', diffLineCount(baseTextBefore, baseTextAfter) <= 6,
+      '差异行数=' + diffLineCount(baseTextBefore, baseTextAfter) + ' indent前=' + JSON.stringify(baseFpBefore.indent) + ' indent后=' + JSON.stringify(baseFpAfter.indent));
+
+    // K2 发布 1 个道具后，同文件其余条目不报 drift（R1）
+    const valK = await j('GET', '/api/validate');
+    const itemDrift = (valK.data.issues || []).filter((i) => i.code === 'drift' && /items\/items\.json/.test(i.message));
+    ok('K2 items.json 无 drift 误报（同文件其余条目不跟着报）', itemDrift.length === 0, JSON.stringify(itemDrift.slice(0, 3)));
+    // K2b 外部改一个条目 → 只有那一条报 drift（条目级判定生效，同文件其它条目不误报）
+    const itemsTextK2b = fs.readFileSync(itemsFile, 'utf8');
+    const rawItemsK2b = JSON.parse(itemsTextK2b);
+    const victimK2b = rawItemsK2b.entries[1];
+    const victimKeyK2b = victimK2b.item_id;
+    const victimPriceK2b = victimK2b.price;
+    victimK2b.price = (victimPriceK2b || 0) + 999;
+    // 故意整份重排（外部编辑器的典型行为）
+    fs.writeFileSync(itemsFile, JSON.stringify(rawItemsK2b, null, 2) + '\n', 'utf8');
+    const valK2b = await j('GET', '/api/validate');
+    const driftAllK2b = (valK2b.data.issues || []).filter((i) => i.code === 'drift');
+    const victimDriftK2b = driftAllK2b.filter((i) => i.biz_key === victimKeyK2b);
+    const othersDriftK2b = driftAllK2b.filter((i) => /items\/items\.json/.test(i.message) && i.biz_key !== victimKeyK2b);
+    ok('K2b 外部改一条 → 只有那一条报 drift，同文件其它条目不误报',
+      victimDriftK2b.length === 1 && othersDriftK2b.length === 0,
+      JSON.stringify({ victim: victimKeyK2b, victim: victimDriftK2b.length, others: othersDriftK2b.length }));
+    // 还原（逐字节）
+    fs.writeFileSync(itemsFile, itemsTextK2b, 'utf8');
+    const valK2c = await j('GET', '/api/validate');
+    const driftAfterRestore = (valK2c.data.issues || []).filter((i) => i.code === 'drift' && /items\/items\.json/.test(i.message));
+    ok('K2c 还原后 items.json 无 drift', driftAfterRestore.length === 0, JSON.stringify(driftAfterRestore.slice(0, 3)));
+
+    // K3 回滚后 DB 与文件一致（R2）
+    const rbK = await j('POST', '/api/publish/' + pubFp.data.job_id + '/rollback', {});
+    const afterRb = (await j('GET', '/api/assets/' + sword.id)).data;
+    const fileEntryK = JSON.parse(fs.readFileSync(itemsFile, 'utf8')).entries.find((e) => e.item_id === 'iron_sword');
+    const dbEntryK = afterRb.data;
+    ok('K3 回滚后 DB 的 data 等于文件里的值', rbK.success === true && dbEntryK.price === fileEntryK.price,
+      JSON.stringify({ db: dbEntryK.price, file: fileEntryK.price }));
+    ok('K3 回滚后 status 不再是 published（本次发布已作废）', afterRb.status !== 'published', String(afterRb.status));
+    const valK3 = await j('GET', '/api/validate');
+    const swordDrift = (valK3.data.issues || []).filter((i) => i.code === 'drift' && i.biz_key === 'iron_sword');
+    ok('K3 回滚后校验中心不报该条目的 drift', swordDrift.length === 0, JSON.stringify(swordDrift.slice(0, 2)));
+
+    // K4 引用影响不误命中 LIKE 通配符（R3）
+    // shop_id 是枚举字段（不能自造），改用 quest 造数：quest_id 非枚举
+    const questSample = (await j('GET', '/api/assets?category=quest')).data.items[0];
+    const questData0 = JSON.parse(JSON.stringify((await j('GET', '/api/assets/' + questSample.id)).data.data));
+    delete questData0.original_snapshot;
+    const mkQuest = async (qid, target) => await j('POST', '/api/assets', { category: 'quest', data: Object.assign({}, questData0, { quest_id: qid, objectives: [{ kind: 'kill', target_id: target }] }) });
+    const questRealRes = await mkQuest('zz_real_wolf_ref', 'mob_wolf_01');
+    const questFakeRes = await mkQuest('zz_fake_wolf_ref', 'mobXwolf_01');
+    const questReal = questRealRes.data;
+    const questFake = questFakeRes.data;
+    const wolfItem = await j('POST', '/api/assets', { category: 'item', data: { item_id: 'mob_wolf_01', display_name: '狼', item_type: 'potion', price: 1 } });
+    ok('K4 造出真实引用与含通配符的伪引用',
+      questReal && questReal.biz_key === 'zz_real_wolf_ref' && questFake && questFake.biz_key === 'zz_fake_wolf_ref' && wolfItem.success === true,
+      JSON.stringify([questRealRes.errors, questFakeRes.errors, wolfItem.errors]).slice(0, 400));
+    const impactK = await j('GET', '/api/assets/' + wolfItem.data.id + '/impact');
+    const questKeysK = (impactK.data.quests || []).map((q) => q.biz_key);
+    ok('K4 引用影响不误命中含通配符的 mobXwolf_01', questKeysK.indexOf('zz_fake_wolf_ref') < 0, JSON.stringify(questKeysK));
+    ok('K4 引用影响仍命中真实引用 zz_real_wolf_ref', questKeysK.indexOf('zz_real_wolf_ref') >= 0, JSON.stringify(questKeysK));
+
+    // K5 发布中途失败：文件与库均未变更，并留下 failed 的发布记录（R13）
+    const txItem = (await j('GET', '/api/assets?category=item')).data.items[1];
+    const txQuest = (await j('GET', '/api/assets?category=quest')).data.items[0];
+    const txItemData = JSON.parse(JSON.stringify((await j('GET', '/api/assets/' + txItem.id)).data.data));
+    const txQuestData = JSON.parse(JSON.stringify((await j('GET', '/api/assets/' + txQuest.id)).data.data));
+    await j('PUT', '/api/assets/' + txItem.id, { data: Object.assign({}, txItemData, { price: (txItemData.price || 0) + 11 }) });
+    await j('PUT', '/api/assets/' + txQuest.id, { data: Object.assign({}, txQuestData, { min_level: (txQuestData.min_level || 1) + 1 }) });
+    const questsFile = path.join(PROJECT_PATH, 'resources', 'data', 'quests', 'quests.json');
+    const itemsTxBefore = fs.readFileSync(itemsFile, 'utf8');
+    const questsTxBefore = fs.readFileSync(questsFile, 'utf8');
+    fs.chmodSync(questsFile, 0o444);
+    const pubTx = await j('POST', '/api/publish', { asset_ids: [txItem.id, txQuest.id] });
+    try { fs.chmodSync(questsFile, 0o666); } catch { /* noop */ }
+    ok('K5 发布中途失败被拒（不返回成功）', pubTx.success === false, JSON.stringify(pubTx).slice(0, 200));
+    ok('K5 失败后 items.json 逐字节未变', fs.readFileSync(itemsFile, 'utf8') === itemsTxBefore);
+    ok('K5 失败后 quests.json 逐字节未变', fs.readFileSync(questsFile, 'utf8') === questsTxBefore);
+    const txItemAfter = (await j('GET', '/api/assets/' + txItem.id)).data;
+    ok('K5 失败后库未提交（status 仍为草稿，不是 published）', txItemAfter.status !== 'published', String(txItemAfter.status));
+    const jobsK = (await j('GET', '/api/publish/jobs')).data;
+    ok('K5 留下 failed 的发布记录（可追查）', jobsK.some((x) => x.status === 'failed'),
+      JSON.stringify(jobsK.slice(0, 3).map((x) => [x.id, x.status])));
+
+    // 清理 K 段产生的临时资产
+    if (wolfItem.success) await j('DELETE', '/api/assets/' + wolfItem.data.id + '?force=1');
+    if (questFake && questFake.id) await j('DELETE', '/api/assets/' + questFake.id + '?force=1');
+    if (questReal && questReal.id) await j('DELETE', '/api/assets/' + questReal.id + '?force=1');
+
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
   } finally {

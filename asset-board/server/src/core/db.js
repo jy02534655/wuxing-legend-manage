@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS asset (
   search_text   TEXT NOT NULL DEFAULT '',
   source_path   TEXT NOT NULL DEFAULT '',
   source_hash   TEXT NOT NULL DEFAULT '',
+  entry_hash    TEXT NOT NULL DEFAULT '',
   source_kind   TEXT NOT NULL DEFAULT 'live',
   created_at    TEXT NOT NULL,
   updated_at    TEXT,
@@ -245,6 +246,11 @@ export function getDb(project) {
   const db = new DatabaseSync(projectDbPath(project.path));
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec(PROJECT_SCHEMA);
+  // 老库补 asset.entry_hash 列（条目级哈希：漂移判定下沉到条目粒度，见 sourceIndex.js）
+  try {
+    const cols = db.prepare('PRAGMA table_info(asset)').all().map((c) => c.name);
+    if (!cols.includes('entry_hash')) db.exec("ALTER TABLE asset ADD COLUMN entry_hash TEXT NOT NULL DEFAULT ''");
+  } catch { /* noop */ }
   dbCache.set(project.id, { db, path: projectDbPath(project.path) });
   return db;
 }

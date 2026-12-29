@@ -4,20 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sha256, nowIso, newId, logChange, projectDir } from './db.js';
 import { labelOf } from './mir3.js';
+import { detectFingerprint, serializeWithFingerprint, describeFingerprint } from './formatFingerprint.js';
+import { JSON_SOURCE_MAP, locateEntry, entryHash } from './sourceIndex.js';
 
 // JSON 可写回的分类：文件、根节点、主键
-export const WRITABLE = {
-  item: { file: 'resources/data/items/items.json', root: 'entries', key: 'item_id' },
-  card: { file: 'resources/data/cards/cards.json', root: 'cards', key: 'card_id' },
-  quest: { file: 'resources/data/quests/quests.json', root: 'entries', key: 'quest_id' },
-  npc: { file: 'resources/data/npcs/npcs.json', root: 'entries', key: 'npc_id' },
-  shop: { file: 'resources/data/shops/shops.json', root: 'entries', key: 'shop_id' },
-  skill: { file: 'resources/data/skills/skills.json', root: 'entries', key: 'skill_id' },
-  achievement: { file: 'resources/data/achievements/achievements.json', root: 'achievements', key: 'id' },
-  treasure: { file: 'resources/data/treasure/treasure_spots.json', root: 'entries', key: 'spot_id' },
-  divination: { file: 'resources/data/divination/fortune_pool.json', root: 'fortunes', key: 'fortune_id' },
-  spawn: { file: 'resources/data/spawn/town_density.json', root: 'regions', key: 'region', map: true },
-};
+// 与 sourceIndex.JSON_SOURCE_MAP 同一份定义：漂移判定与发布写回必须用同一套定位规则
+export const WRITABLE = { ...JSON_SOURCE_MAP };
 export const READONLY_CATEGORIES = ['map', 'monster']; // .tres 源文件，P1 禁止写回
 
 // 掉落表（drops.json）也可发布：table_key → 文件里的 table_id
@@ -209,55 +201,156 @@ function applyToJson(json, w, changes) {
 /**
  * 发布：diff 已在 UI 确认 → 备份 → 原子替换 → 更新哈希 → publish_job / change_log。
  */
+// 写回定位规则：路径 → 资产 / 概率表 / 配置项
+const writableOf = (file) => Object.values(WRITABLE).find((x) => x.file === file)
+  || Object.values(PROB_WRITABLE).find((x) => x.file === file)
+  || configWritableOf(file);
+
+// 用内存里的原文把文件还原（发布中途失败时回滚已写文件）
+function restoreFile(p) {
+  try {
+    const tmp = p.abs + '.tmp-restore-' + process.pid + '-' + Date.now();
+    fs.writeFileSync(tmp, p.originalText, 'utf8');
+    fs.renameSync(tmp, p.abs);
+  } catch { /* noop */ }
+}
+
+// 同文件所有条目按新文件重算「条目哈希 + 文件哈希」
+// 关键：只有内容真的变了的条目哈希才会变 → 同文件其它条目不再跟着报 drift（R1）
+function refreshFileHashes(db, projectId, relPath, w, newText, fileHash) {
+  if (!w || !w.root) return;
+  let json;
+  try { json = JSON.parse(newText.replace(/^\uFEFF/, '')); } catch { return; }
+  const rows = db.prepare('SELECT id, biz_key FROM asset WHERE project_id=? AND source_path=?').all(projectId, relPath);
+  for (const row of rows) {
+    const entry = locateEntry(json, w, row.biz_key);
+    if (entry === undefined) continue;
+    db.prepare('UPDATE asset SET source_hash=?, entry_hash=? WHERE id=?').run(fileHash, entryHash(entry), row.id);
+  }
+}
+
+// 回滚时把掉落表的条目也还原（原来只还原文件、DB 不动 → 不一致被掩盖，R2）
+function restoreProbTable(db, projectId, tableId, restoredJson, fileHash) {
+  const t = db.prepare('SELECT * FROM prob_table WHERE id=?').get(tableId);
+  if (!t) return;
+  db.prepare('UPDATE prob_table SET source_hash=?, updated_at=? WHERE id=?').run(fileHash, nowIso(), tableId);
+  const src = restoredJson && Array.isArray(restoredJson.entries)
+    ? restoredJson.entries.find((e) => e && e.table_id === t.table_key) : null;
+  if (!src || !Array.isArray(src.entries)) return;
+  db.prepare('DELETE FROM prob_entry WHERE table_id=?').run(tableId);
+  src.entries.forEach((e, i) => {
+    db.prepare('INSERT INTO prob_entry (id,project_id,table_id,target_category,target_key,weight,min_qty,max_qty,cond,sort,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(newId('pe_'), projectId, tableId, 'item', String(e.item_id), Number(e.weight ?? 1), Number(e.min_qty ?? 1), Number(e.max_qty ?? 1),
+        JSON.stringify(e.class_filter ? { class_filter: e.class_filter } : {}), i, nowIso());
+  });
+}
+
+// LIKE 通配符转义：biz_key 里的 % _ 必须转义
+// 否则 mob_wolf_01 的引用影响会命中 mobXwolf_01 这类无关条目（R3）
+function likeEscape(s) {
+  return String(s).replace(/[\\%_]/g, (m) => '\\' + m);
+}
+
 export function publish(project, db, opts = {}) {
   const diff = computePublishDiff(project, db, opts);
   if (!diff.files.length) return { job_id: null, files: [], blocked: diff.blocked, stats: { files: 0, assets: 0, changes: 0 } };
 
   const jobId = newId('pub_');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupRoot = path.join(projectDir(project), 'file_backups', `${stamp}_${jobId.slice(-8)}`);
+  const backupRoot = path.join(projectDir(project), 'file_backups', stamp + '_' + jobId.slice(-8));
   fs.mkdirSync(backupRoot, { recursive: true });
   const manifest = { job_id: jobId, created_at: nowIso(), files: [] };
 
-  for (const f of diff.files) {
-    const w = Object.values(WRITABLE).find((x) => x.file === f.path) || Object.values(PROB_WRITABLE).find((x) => x.file === f.path) || configWritableOf(f.path);
-    const abs = path.join(project.path, f.path);
-    const originalText = fs.readFileSync(abs, 'utf8');
-    const beforeHash = sha256(originalText);
-    const bakName = `${path.basename(abs)}.${stamp}.${beforeHash.slice(0, 8)}.bak`;
-    fs.writeFileSync(path.join(backupRoot, bakName), originalText, 'utf8');
-
-    const json = applyToJson(JSON.parse(originalText.replace(/^\uFEFF/, '')), w, f.changes);
-    const newText = JSON.stringify(json, null, 2) + '\n';
-    const tmp = `${abs}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(tmp, newText, 'utf8');
-    fs.renameSync(tmp, abs); // 原子替换
-    const afterHash = sha256(newText);
-
-    for (const c of f.changes) {
-      if (String(c.asset_id).startsWith('prob:')) {
-        db.prepare('UPDATE prob_table SET source_hash=?, updated_at=? WHERE id=?').run(afterHash, nowIso(), c.asset_id.slice(5));
-      } else if (String(c.asset_id).startsWith('cfg:')) {
-        db.prepare('UPDATE config_item SET status=?, source_hash=?, updated_at=?, updated_by=? WHERE project_id=? AND key=?')
-          .run('published', afterHash, nowIso(), opts.operator || 'user', project.id, c.asset_id.slice(4));
-      } else {
-        db.prepare('UPDATE asset SET source_hash=?, status=?, updated_at=? WHERE id=?').run(afterHash, 'published', nowIso(), c.asset_id);
-      }
-    }
-    manifest.files.push({ path: f.path, backup: bakName, before_hash: beforeHash, after_hash: afterHash, assets: f.changes.map((c) => c.asset_id) });
-  }
-  fs.writeFileSync(path.join(backupRoot, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
-
-  const stats = { files: diff.files.length, assets: diff.files.reduce((n, f) => n + f.changes.length, 0), changes: diff.total_changes };
   // scope 里记下本次涉及的分类与文件，发布后回归钩子据此选场景（§6.7）
   const categories = [...new Set(diff.files.flatMap((f) => f.changes.map((c) => c.category)))];
   const scope = { asset_ids: opts.asset_ids || null, category: opts.category || null, categories, files: diff.files.map((f) => f.path) };
-  db.prepare(`INSERT INTO publish_job (id,project_id,type,scope,status,stats,created_at,finished_at) VALUES (?,?,?,?,?,?,?,?)`)
-    .run(jobId, project.id, 'publish', JSON.stringify(scope), 'done', JSON.stringify(stats), nowIso(), nowIso());
-  logChange(db, project.id, 'publish', jobId, 'publish', { ...stats, backup: path.relative(project.path, backupRoot) }, opts.operator || 'user');
 
-  return { job_id: jobId, backup_dir: path.relative(project.path, backupRoot).replace(/\\/g, '/'), files: diff.files.map((f) => ({ path: f.path, changes: f.changes })), blocked: diff.blocked, stats };
+  // ① 预演：算出每个文件的新内容与格式指纹（不写盘）
+  //    指纹取自源文件本身 → 写回沿用原缩进 / 换行 / 末尾换行 / BOM，不整份重排（R12）
+  const plans = [];
+  for (const f of diff.files) {
+    const w = writableOf(f.path);
+    const abs = path.join(project.path, f.path);
+    const originalText = fs.readFileSync(abs, 'utf8');
+    const beforeHash = sha256(originalText);
+    const fp = detectFingerprint(originalText);
+    const json = applyToJson(JSON.parse(originalText.replace(/^\uFEFF/, '')), w, f.changes);
+    const newText = serializeWithFingerprint(json, fp);
+    plans.push({
+      f, w, abs, originalText, beforeHash, fp, newText,
+      afterHash: sha256(newText),
+      bakName: path.basename(abs) + '.' + stamp + '.' + beforeHash.slice(0, 8) + '.bak',
+    });
+  }
+
+  // ② 先落一条 pending 发布记录：中途失败时它会变成 failed，可查、可追（R13）
+  db.prepare('INSERT INTO publish_job (id,project_id,type,scope,status,stats,error,created_at,finished_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(jobId, project.id, 'publish', JSON.stringify(scope), 'pending', JSON.stringify({}), '', nowIso(), null);
+
+  const written = [];
+  try {
+    // ③ 写盘：备份 → 临时文件 → rename 原子替换
+    for (const p of plans) {
+      fs.writeFileSync(path.join(backupRoot, p.bakName), p.originalText, 'utf8');
+      const tmp = p.abs + '.tmp-' + process.pid + '-' + Date.now();
+      fs.writeFileSync(tmp, p.newText, 'utf8');
+      try {
+        fs.renameSync(tmp, p.abs);
+      } catch (e) {
+        try { fs.unlinkSync(tmp); } catch { /* noop */ }
+        throw e;
+      }
+      written.push(p);
+    }
+
+    // ④ 库更新：单事务，要么全成、要么全不成
+    db.exec('BEGIN');
+    for (const p of plans) {
+      for (const c of p.f.changes) {
+        if (String(c.asset_id).startsWith('prob:')) {
+          db.prepare('UPDATE prob_table SET source_hash=?, updated_at=? WHERE id=?').run(p.afterHash, nowIso(), c.asset_id.slice(5));
+        } else if (String(c.asset_id).startsWith('cfg:')) {
+          db.prepare('UPDATE config_item SET status=?, source_hash=?, updated_at=?, updated_by=? WHERE project_id=? AND key=?')
+            .run('published', p.afterHash, nowIso(), opts.operator || 'user', project.id, c.asset_id.slice(4));
+        } else {
+          db.prepare('UPDATE asset SET source_hash=?, status=?, updated_at=? WHERE id=?').run(p.afterHash, 'published', nowIso(), c.asset_id);
+        }
+      }
+      // 同文件其它条目按新文件重算条目哈希：内容没变 → 哈希没变 → 不再误报 drift（R1）
+      refreshFileHashes(db, project.id, p.f.path, p.w, p.newText, p.afterHash);
+      manifest.files.push({
+        path: p.f.path, backup: p.bakName, before_hash: p.beforeHash, after_hash: p.afterHash,
+        assets: p.f.changes.map((c) => c.asset_id), fingerprint: describeFingerprint(p.fp),
+      });
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* noop */ }
+    // 已写盘的文件用原文还原：保证「要么全成、要么全不成」
+    for (const p of written) restoreFile(p);
+    try {
+      db.prepare('UPDATE publish_job SET status=?, error=?, finished_at=? WHERE id=?')
+        .run('failed', String((e && e.message) || e), nowIso(), jobId);
+    } catch { /* noop */ }
+    throw e;
+  }
+
+  fs.writeFileSync(path.join(backupRoot, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+
+  const stats = { files: diff.files.length, assets: diff.files.reduce((n, f) => n + f.changes.length, 0), changes: diff.total_changes };
+  db.prepare('UPDATE publish_job SET status=?, stats=?, finished_at=? WHERE id=?')
+    .run('done', JSON.stringify(stats), nowIso(), jobId);
+  logChange(db, project.id, 'publish', jobId, 'publish', { ...stats, backup: path.relative(project.path, backupRoot).replace(/\\/g, '/') }, opts.operator || 'user');
+
+  return {
+    job_id: jobId,
+    backup_dir: path.relative(project.path, backupRoot).replace(/\\/g, '/'),
+    files: diff.files.map((f) => ({ path: f.path, changes: f.changes })),
+    blocked: diff.blocked,
+    stats,
+  };
 }
+
 
 export function listPublishJobs(project, db) {
   return db.prepare('SELECT * FROM publish_job WHERE project_id = ? ORDER BY created_at DESC LIMIT 100').all(project.id)
@@ -269,7 +362,7 @@ export function listPublishJobs(project, db) {
  */
 export function rollbackPublish(project, db, jobId) {
   const job = db.prepare('SELECT * FROM publish_job WHERE project_id = ? AND id = ?').get(project.id, jobId);
-  if (!job) throw new Error(`发布记录不存在：${jobId}`);
+  if (!job) throw new Error('发布记录不存在：' + jobId);
   const root = path.join(projectDir(project), 'file_backups');
   const dirs = fs.existsSync(root) ? fs.readdirSync(root) : [];
   let dir = null, manifest = null;
@@ -282,19 +375,23 @@ export function rollbackPublish(project, db, jobId) {
   if (!dir) throw new Error('找不到该次发布的文件备份');
 
   const restored = [];
+  const reverted = [];
   for (const f of manifest.files) {
     const abs = path.join(project.path, f.path);
     const bak = path.join(dir, f.backup);
     const text = fs.readFileSync(bak, 'utf8');
-    const tmp = `${abs}.tmp-${process.pid}-${Date.now()}`;
+    const tmp = abs + '.tmp-' + process.pid + '-' + Date.now();
     fs.writeFileSync(tmp, text, 'utf8');
     fs.renameSync(tmp, abs);
     const hash = sha256(text);
+    const w = writableOf(f.path);
     let restoredJson = null;
-    try { restoredJson = JSON.parse(text.replace(/^﻿/, '')); } catch { /* noop */ }
+    try { restoredJson = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { /* noop */ }
+
     for (const id of f.assets || []) {
-      if (String(id).startsWith('prob:')) db.prepare('UPDATE prob_table SET source_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), String(id).slice(5));
-      else if (String(id).startsWith('cfg:')) {
+      if (String(id).startsWith('prob:')) {
+        restoreProbTable(db, project.id, String(id).slice(5), restoredJson, hash);
+      } else if (String(id).startsWith('cfg:')) {
         const key = String(id).slice(4);
         const cw = configWritableOf(f.path);
         let val = null;
@@ -305,27 +402,49 @@ export function rollbackPublish(project, db, jobId) {
         } else {
           db.prepare('UPDATE config_item SET source_hash=?, updated_at=? WHERE project_id=? AND key=?').run(hash, nowIso(), project.id, key);
         }
-      } else db.prepare('UPDATE asset SET source_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), id);
+      } else {
+        // 资产：库里的 data 一起还原成文件里的内容，否则「文件已回滚、库还是新值」的不一致会被掩盖（R2）
+        const asset = db.prepare('SELECT id, category, biz_key, data FROM asset WHERE id=?').get(id);
+        const entry = asset && w && w.root ? locateEntry(restoredJson, w, asset.biz_key) : undefined;
+        if (entry !== undefined) {
+          reverted.push({ id, category: asset.category, biz_key: asset.biz_key, data: asset.data });
+          db.prepare('UPDATE asset SET data=?, status=?, source_hash=?, entry_hash=?, updated_at=? WHERE id=?')
+            .run(JSON.stringify(entry), 'draft', hash, entryHash(entry), nowIso(), id);
+        } else {
+          db.prepare('UPDATE asset SET source_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), id);
+        }
+      }
+    }
+    // 同文件其它条目：哈希同步回回滚后的文件
+    if (w && w.root && restoredJson) {
+      const rows = db.prepare('SELECT id, biz_key FROM asset WHERE project_id=? AND source_path=?').all(project.id, f.path);
+      for (const row of rows) {
+        const entry = locateEntry(restoredJson, w, row.biz_key);
+        if (entry === undefined) continue;
+        db.prepare('UPDATE asset SET source_hash=?, entry_hash=? WHERE id=?').run(hash, entryHash(entry), row.id);
+      }
     }
     restored.push({ path: f.path, hash });
   }
   db.prepare('UPDATE publish_job SET status = ? WHERE id = ?').run('rolled_back', jobId);
-  logChange(db, project.id, 'publish', jobId, 'rollback', { restored: restored.map((r) => r.path) }, 'user');
-  return { job_id: jobId, restored };
+  // 回滚会丢弃台账里改过的值，一并记进变更留痕，避免「回滚后找不到改过什么」
+  logChange(db, project.id, 'publish', jobId, 'rollback', { restored: restored.map((r) => r.path), reverted }, 'user');
+  return { job_id: jobId, restored, reverted: reverted.map((r) => ({ id: r.id, biz_key: r.biz_key })) };
 }
+
 
 /** 引用影响（模块 E） */
 export function getImpact(project, db, asset) {
   const key = asset.biz_key;
   const drops = db.prepare(`SELECT t.table_key, e.weight, e.min_qty, e.max_qty, e.cond FROM prob_entry e JOIN prob_table t ON t.id = e.table_id
                             WHERE e.project_id = ? AND e.target_category = ? AND e.target_key = ?`).all(project.id, asset.category, key);
-  const like = `%"${key}"%`;
-  const shops = db.prepare(`SELECT id, biz_key, name FROM asset WHERE project_id = ? AND category = 'shop' AND data LIKE ?`).all(project.id, like);
-  const quests = db.prepare(`SELECT id, biz_key, name FROM asset WHERE project_id = ? AND category = 'quest' AND data LIKE ?`).all(project.id, like);
+  const like = `%"${likeEscape(key)}"%`;
+  const shops = db.prepare(`SELECT id, biz_key, name FROM asset WHERE project_id = ? AND category = 'shop' AND data LIKE ? ESCAPE '\\'`).all(project.id, like);
+  const quests = db.prepare(`SELECT id, biz_key, name FROM asset WHERE project_id = ? AND category = 'quest' AND data LIKE ? ESCAPE '\\'`).all(project.id, like);
   const monsters = [];
   if (asset.category === 'item') {
     for (const d of drops) {
-      for (const m of db.prepare(`SELECT id, biz_key, name, data FROM asset WHERE project_id = ? AND category = 'monster' AND data LIKE ?`).all(project.id, `%"${d.table_key}"%`)) {
+      for (const m of db.prepare(`SELECT id, biz_key, name, data FROM asset WHERE project_id = ? AND category = 'monster' AND data LIKE ? ESCAPE '\\'`).all(project.id, `%"${likeEscape(d.table_key)}"%`)) {
         try {
           if (JSON.parse(m.data).drop_table_id === d.table_key) monsters.push({ id: m.id, biz_key: m.biz_key, name: m.name, table_key: d.table_key });
         } catch { /* noop */ }
