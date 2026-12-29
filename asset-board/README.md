@@ -21,13 +21,17 @@
 
 ## 启动
 
+**一键启用**：双击 `一键启用.bat`（`start.bat` 同效）。脚本会依次：检查 Node ≥ 22.5 与 npm → 缺依赖自动 `npm install` → 缺 `web/dist` 自动构建 → 结束占用 5280 的旧进程 → 启动并等待健康检查通过。
+
+手动启动：
+
 ```bash
 # 1) 安装依赖（只需一次）
 cd server && npm install
 cd ../web && npm install && npm run build
 
 # 2) 启动（后端 5280，同时托管已构建前端）
-cd .. && node start-all.mjs        # 或双击 start.bat
+cd .. && node start-all.mjs
 # 开发模式（前端热更新 5281）：
 node start-all.mjs --dev
 ```

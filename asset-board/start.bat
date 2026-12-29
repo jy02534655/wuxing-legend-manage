@@ -1,3 +1,2 @@
-@echo off
-cd /d "%~dp0"
-node start-all.mjs
+@echo off
+call "%~dp0“ªº¸∆Ù”√.bat"
