@@ -296,6 +296,85 @@ async function main() {
     await j('PUT', `/api/assets/${monAsset.id}`, { data: { ...monDetail.data } });
 
 
+    // ───────── H：发布后回归钩子（§6.7）─────────
+    const regCfg = (await j('GET', '/api/configs?group=' + encodeURIComponent('发布/回归'))).data;
+    ok('H 回归配置项已初始化（6 项，默认 smoke）',
+      regCfg.items.length >= 6 && regCfg.items.some((i) => i.key === 'publish.regression.mode' && i.value === 'smoke') && regCfg.items.some((i) => i.key === 'publish.regression.timeout_sec'),
+      JSON.stringify(regCfg.items.map((i) => i.key)));
+    // 桩 runner：pass_case → 0；fail_case → 1；skip_case → 2（环境错误）
+    const simDir = path.join(PROJECT_PATH, 'resources', 'data', 'sim');
+    const stubPath = path.join(PROJECT_PATH, 'stub_runner.mjs');
+    fs.writeFileSync(stubPath, [
+      "const sc = process.argv[2] || '';",
+      "if (/fail_case/.test(sc)) { console.log('step failed: assertion hp'); process.exit(1); }",
+      "if (/skip_case/.test(sc)) { console.error('godot not found'); process.exit(2); }",
+      "console.log('[SIM-SUMMARY] {\"ok\":true}');",
+      "console.log('report: reports/latest/sim/run_1/report.json');",
+      "process.exit(0);",
+    ].join('\n'));
+    for (const n of ['fail_case', 'skip_case', 'pass_case']) fs.writeFileSync(path.join(simDir, `${n}.json`), '{"steps":[]}');
+    const setCfg = (key, value) => j('PUT', `/api/configs/${key}`, { value });
+    const runner = `${process.execPath} ${stubPath} {scenario}`;
+    await setCfg('publish.regression.runner', runner);
+    const bumpPrice = async () => {
+      const d = (await j('GET', `/api/assets/${sword.id}`)).data;
+      return j('PUT', `/api/assets/${sword.id}`, { data: { ...d.data, price: (d.data.price || 0) + 1 } });
+    };
+    const waitJob = async (jobId) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < 10000) {
+        const jobs = (await j('GET', '/api/publish/jobs')).data;
+        const job = jobs.find((x) => x.id === jobId);
+        if (job && job.verify_status !== 'pending' && job.verify_status !== 'running') return job;
+        await sleep(150);
+      }
+      return null;
+    };
+    // 1) 通过：发布后异步跑回归，退出码 0 → passed，场景按范围自动选 human_smoke（只动 items）
+    await bumpPrice();
+    const p1 = await j('POST', '/api/publish', {});
+    const job1 = p1.success && p1.data.job_id ? await waitJob(p1.data.job_id) : null;
+    ok('H 发布后自动回归：通过记 passed', !!job1 && job1.verify_status === 'passed' && job1.verify.exit_code === 0 && job1.verify.report_path.includes('report.json'),
+      JSON.stringify(job1 && { s: job1.verify_status, v: job1.verify }));
+    ok('H 回归场景按发布范围自动选（只动 items → human_smoke）', !!job1 && (job1.verify.scenarios || []).join(',') === 'human_smoke', JSON.stringify(job1 && job1.verify.scenarios));
+    ok('H 回归命令与退出码写回 publish_job', !!job1 && job1.verify_cmd.includes('stub_runner.mjs') && job1.scope.categories.includes('item'), JSON.stringify(job1 && job1.scope));
+    // 2) 失败：退出码 1 → failed；修好后可重跑
+    await setCfg('publish.regression.scenarios', ['fail_case']);
+    await bumpPrice();
+    const p2 = await j('POST', '/api/publish', {});
+    const job2 = p2.success && p2.data.job_id ? await waitJob(p2.data.job_id) : null;
+    ok('H 退出码 1 记 failed 并带 stdout 尾部', !!job2 && job2.verify_status === 'failed' && job2.verify.exit_code === 1 && job2.verify.stdout_tail.includes('step failed'),
+      JSON.stringify(job2 && job2.verify));
+    const rerun = await j('POST', `/api/publish/${job2.id}/verify`, { scenarios: ['pass_case'] });
+    ok('H 手动重跑回归（指定场景）', rerun.success === true && rerun.data.verify_status === 'passed', JSON.stringify(rerun).slice(0, 200));
+    const jobsAfter = (await j('GET', '/api/publish/jobs')).data;
+    ok('H 重跑结果落库', jobsAfter.find((x) => x.id === job2.id).verify_status === 'passed');
+    // 3) 环境错误：退出码 2 → 降级 skipped，不阻断发布
+    await setCfg('publish.regression.scenarios', ['skip_case']);
+    await bumpPrice();
+    const p3 = await j('POST', '/api/publish', {});
+    const job3 = p3.success && p3.data.job_id ? await waitJob(p3.data.job_id) : null;
+    ok('H 退出码 2 降级 skipped（环境错误不阻断发布）', !!job3 && job3.verify_status === 'skipped' && job3.verify.exit_code === 2 && /环境错误/.test(job3.verify.reason),
+      JSON.stringify(job3 && job3.verify));
+    // 4) 模式 off：不跑回归
+    await setCfg('publish.regression.mode', 'off');
+    await setCfg('publish.regression.scenarios', []);
+    await bumpPrice();
+    const p4 = await j('POST', '/api/publish', {});
+    const job4 = p4.success && p4.data.job_id ? await waitJob(p4.data.job_id) : null;
+    ok('H mode=off 时 skipped 且注明原因', !!job4 && job4.verify_status === 'skipped' && /mode=off/.test(job4.verify.reason), JSON.stringify(job4 && job4.verify));
+    // 5) 恢复默认：没有 tools/sim/run_sim.py 的机器上 skipped（找不到脚本）
+    await setCfg('publish.regression.mode', 'smoke');
+    await setCfg('publish.regression.runner', '');
+    await bumpPrice();
+    const p5 = await j('POST', '/api/publish', {});
+    const job5 = p5.success && p5.data.job_id ? await waitJob(p5.data.job_id) : null;
+    ok('H 缺 run_sim.py 时 skipped（不阻断发布）', !!job5 && job5.verify_status === 'skipped' && /找不到/.test(job5.verify.reason), JSON.stringify(job5 && job5.verify));
+    // 6) 场景选择：动到 drops（prob_table）→ town_smoke_chain
+    const probJob = (await j('GET', '/api/publish/jobs')).data.find((x) => x.type === 'publish' && (x.scope.categories || []).includes('prob_table'));
+    ok('H 动到 drops 的发布范围含 prob_table（会选 town_smoke_chain）', !!probJob && probJob.scope.categories.includes('prob_table'), JSON.stringify(probJob && probJob.scope.categories));
+
+
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
   } finally {

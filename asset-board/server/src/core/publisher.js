@@ -188,8 +188,11 @@ export function publish(project, db, opts = {}) {
   fs.writeFileSync(path.join(backupRoot, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
 
   const stats = { files: diff.files.length, assets: diff.files.reduce((n, f) => n + f.changes.length, 0), changes: diff.total_changes };
+  // scope 里记下本次涉及的分类与文件，发布后回归钩子据此选场景（§6.7）
+  const categories = [...new Set(diff.files.flatMap((f) => f.changes.map((c) => c.category)))];
+  const scope = { asset_ids: opts.asset_ids || null, category: opts.category || null, categories, files: diff.files.map((f) => f.path) };
   db.prepare(`INSERT INTO publish_job (id,project_id,type,scope,status,stats,created_at,finished_at) VALUES (?,?,?,?,?,?,?,?)`)
-    .run(jobId, project.id, 'publish', JSON.stringify({ asset_ids: opts.asset_ids || null, category: opts.category || null }), 'done', JSON.stringify(stats), nowIso(), nowIso());
+    .run(jobId, project.id, 'publish', JSON.stringify(scope), 'done', JSON.stringify(stats), nowIso(), nowIso());
   logChange(db, project.id, 'publish', jobId, 'publish', { ...stats, backup: path.relative(project.path, backupRoot) }, opts.operator || 'user');
 
   return { job_id: jobId, backup_dir: path.relative(project.path, backupRoot).replace(/\\/g, '/'), files: diff.files.map((f) => ({ path: f.path, changes: f.changes })), blocked: diff.blocked, stats };
@@ -197,7 +200,7 @@ export function publish(project, db, opts = {}) {
 
 export function listPublishJobs(project, db) {
   return db.prepare('SELECT * FROM publish_job WHERE project_id = ? ORDER BY created_at DESC LIMIT 100').all(project.id)
-    .map((j) => ({ ...j, scope: JSON.parse(j.scope || '{}'), stats: JSON.parse(j.stats || '{}') }));
+    .map((j) => ({ ...j, scope: JSON.parse(j.scope || '{}'), stats: JSON.parse(j.stats || '{}'), verify: JSON.parse(j.verify_report || '{}') }));
 }
 
 /**

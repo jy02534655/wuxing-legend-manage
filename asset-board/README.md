@@ -26,9 +26,10 @@
 | C 发布回写 | `POST /api/publish/diff` → `POST /api/publish`（备份 → 原子替换 → 哈希 → publish_job/change_log）→ `POST /api/publish/:id/rollback`；`.tres`（map/monster）拒绝写回并提示 |
 | D 批量与筛选 | `POST /api/assets/batch`（set/mul/add）；`filter` / `range` 语义筛选（StdMode、NeedLevel、Lv/Exp/HP 区间）；名称搜索高亮 |
 | E 引用与影响 | `GET /api/assets/:id/impact`（掉落表/商店/任务/刷怪）；改主键时 409 + 影响清单，`cascade=true` 级联更新引用 |
-| F 预览联动 | 素材卡片「编辑属性」直达专用编辑器；列表/网格卡片带图标与关键数值（HP/Exp/DC） |
+| F 预览联动 | 素材卡片「编辑属性」直达对应道具 / 怪物 / 地图详情；列表卡片带图标与关键数值（HP/Exp/DC） |
+| G 发布后回归钩子（§6.7） | 发布成功后异步跑 `python -B tools/sim/run_sim.py resources/data/sim/<场景>.json`：退出码 `0`→`passed`、`1`→`failed`、`2`（找不到 Godot 等环境错误）→`skipped` 不阻断、`124/125`→`failed`（超时）；场景按发布范围自动选（动到 drops/cards/shops → `town_smoke_chain`，只动 items/balance → `human_smoke`）；结果写 `publish_job.verify_status / verify_report / verify_cmd`；`POST /api/publish/:id/verify` 可重跑；发布页失败时红色横幅 + 一键回滚 |
 
-未做（后续分期）：发布后回归钩子（`run_sim.py`，P1 余项）、MCP（P1）、云同步（P3）、`.tres`（map/monster）写回（P3）。
+未做（后续分期）：MCP 工具（P1）、概率表/配置项专用编辑页增强、卡牌与任务专用编辑器（P2）、云同步（P3）、`.tres`（map/monster）写回（P3）。
 
 ## 信息架构（本次重构）
 
@@ -45,6 +46,26 @@
 - **路由**：列表页与详情页各有独立地址（hash 路由），浏览器前进 / 后退可用；详情页左侧菜单仍高亮所属一级菜单。
 - **不跨分类拉平**：详情页只渲染当前 `category` 的字段；没有专用映射的分类（任务 / NPC / 商店 / 卡牌 / 技能 / 成就 / 挖宝点 / 卜卦 / 刷怪密度）走 `/catalog/:category` 与 `/catalog/:category/:id`，按 `schema_json` 自带的 `label` / `group` 分组（第一组默认展开），**不退回大页面**。
 - **不改后端数据模型**：`category_def` / `schema_json` 结构未动；为列表页新增了只读的 `columns=` 投影参数、`/api/prob-tables/by-key/:key`、`/api/prob-tables/:id/entries`、`/api/prob-entries/:id`，发布 diff 支持掉落表（`drops.json`）。
+
+## 发布后回归钩子（§6.7）
+
+`core/regression.js`，系统配置在「系统 → 配置项 → 发布/回归」（导入时自动补齐默认值，存在则不覆盖）：
+
+| 配置键 | 默认 | 说明 |
+|---|---|---|
+| `publish.regression.mode` | `smoke` | `off` 不跑；`smoke` 按范围选 1 个场景；`full` 跑 `resources/data/sim/*.json` 全部场景（跳过 watchdog/stall 演练场景） |
+| `publish.regression.timeout_sec` | `600` | 超时 kill 进程树并判失败（退出码 124） |
+| `publish.regression.scenarios` | `[]` | 非空时覆盖自动选择，如 `["town_smoke_chain","human_smoke"]` |
+| `publish.regression.python` | `python` | 解释器 |
+| `publish.regression.sim_root` | `tools/sim` | 相对项目根目录 |
+| `publish.regression.runner` | `""` | 可选：自定义命令（空格拆分，`{scenario}` 替换为场景相对路径），用于本机没有 python 或测试桩 |
+
+- 触发：`POST /api/publish` 成功后 `setImmediate` 异步启动，`verify_status` 先写 `running`，结束后写终态；不阻塞发布响应。
+- 降级：本机没有 Godot（`run_sim.py` 退出码 2）或找不到 `tools/sim/run_sim.py` / 场景文件 / 解释器 → `skipped`，在 `verify_report.reason` 说明，不阻断发布。
+- 结果：`publish_job.verify_status / verify_report（JSON：exit_code、scenarios、duration_ms、report_path、stdout_tail、reason）/ verify_cmd`；`GET /api/publish/jobs` 每条带解析好的 `verify` 对象。
+- 重跑：`POST /api/publish/:id/verify`（body 可带 `scenarios` 覆盖本次场景），返回终态结果。
+- 前端：发布记录表「回归」列显示 passed / failed / running / skipped；最近一次已发布但回归失败时顶部红色横幅，提供「一键回滚」「重跑回归」；展开行看命令、场景、退出码、耗时、报告路径与 stdout 尾部。
+- 本机实测：无 Godot 时 `run_sim.py` 立即退出 2 → `skipped`（原因「环境错误（找不到 Godot / 场景缺失），已降级为 skipped」）；测试用 node 桩验证了 0/1/2/超时四种退出码路径。
 
 ## 启动
 
@@ -71,7 +92,7 @@ node start-all.mjs --dev
 
 ```bash
 cd asset-board
-node tests/run_all.mjs        # 90 项全链路断言（健康/登记/导入/列表/增删改/校验/概率/配置/备份/导出/媒体/语义映射/发布回写/引用/掉落清单）
+node tests/run_all.mjs        # 101 项全链路断言（健康/登记/导入/列表/增删改/校验/概率/配置/备份/导出/媒体/语义映射/发布回写/引用/掉落清单/发布后回归）
 ```
 
 ## 目录
@@ -79,7 +100,7 @@ node tests/run_all.mjs        # 90 项全链路断言（健康/登记/导入/列
 ```
 asset-board/
 ├── server/src/
-│   ├── core/   db.js（§4.1 表） fieldValidator.js（动态字段校验） crossValidators.js（跨表/漂移/缺口）
+│   ├── core/   db.js（§4.1 表） fieldValidator.js（动态字段校验） crossValidators.js（跨表/漂移/缺口） regression.js（发布后回归钩子）
 │   │           schemaGen.js（从真实数据推断 field_def + 枚举 distinct） tres.js（.tres 解析）
 │   │           backup.js  mediaIndex.js  importers/index.js（12 个分类适配器）
 │   ├── routes/ project / categories / assets / prob / probEntries / configs / validate / import / backup / media / publish

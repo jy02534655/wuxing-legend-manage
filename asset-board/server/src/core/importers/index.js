@@ -5,6 +5,7 @@ import path from 'node:path';
 import { parseTres } from '../tres.js';
 import { inferSchema, defaultListColumns } from '../schemaGen.js';
 import { nowIso, newId, sha256, logChange } from '../db.js';
+import { ensureRegressionConfig } from '../regression.js';
 
 const R = 'resources/data';
 
@@ -284,6 +285,8 @@ export function importSources(project, db, opts = {}) {
       stats.errors.push({ category: 'config', error: String(err && err.message || err) });
     }
   }
+
+  ensureRegressionConfig(project, db); // 系统配置：发布后回归钩子（不来自源文件，缺失才补）
 
   db.prepare(`INSERT INTO publish_job (id,project_id,type,scope,status,stats,created_at,finished_at)
               VALUES (?,?,?,?,?,?,?,?)`)
