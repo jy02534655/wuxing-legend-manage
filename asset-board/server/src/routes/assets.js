@@ -31,7 +31,11 @@ r.get('/', (req, res) => withProject(req, res, (project, db) => {
   const where = ['project_id = ?'];
   const params = [project.id];
   if (category) { where.push('category = ?'); params.push(category); }
-  if (subtype) { where.push('subtype = ?'); params.push(subtype); }
+  if (subtype) {
+    const list = String(subtype).split(',').map((x) => x.trim()).filter(Boolean);
+    if (list.length === 1) { where.push('subtype = ?'); params.push(list[0]); }
+    else if (list.length > 1) { where.push(`subtype IN (${list.map(() => '?').join(',')})`); params.push(...list); }
+  }
   if (status) { where.push('status = ?'); params.push(status); }
   if (q) { where.push('(search_text LIKE ? OR biz_key LIKE ? OR name LIKE ?)'); const like = `%${String(q).toLowerCase()}%`; params.push(like, like, like); }
   if (filter && typeof filter === 'object') {
@@ -59,11 +63,15 @@ r.get('/', (req, res) => withProject(req, res, (project, db) => {
   const sql = `SELECT id, category, biz_key, name, subtype, status, source_path, source_hash, source_kind, updated_at, created_at, data
                FROM asset WHERE ${w} ORDER BY category, name, biz_key` + (hasPaging ? ' LIMIT ? OFFSET ?' : '');
   const rows = db.prepare(sql).all(...params, ...(hasPaging ? [limit, (page - 1) * limit] : []));
+  // 列表页只取自己声明的核心列（cols），不把整份 data 发到前端
+  const cols = String(req.query.columns || '').split(',').map((x) => x.trim()).filter((k) => SAFE_KEY.test(k));
   const withMeta = rows.map(({ data, ...rest }) => {
     let d = {};
     try { d = JSON.parse(data); } catch { /* noop */ }
     const pv = resolvePreview(project.path, rest.category, d);
-    return { ...rest, stats: statsOf(rest.category, d), preview_path: pv ? pv.path : '' };
+    const row = { ...rest, stats: statsOf(rest.category, d), preview_path: pv ? pv.path : '' };
+    if (cols.length) row.cols = Object.fromEntries(cols.map((k) => [k, d[k] === undefined ? null : d[k]]));
+    return row;
   });
   return {
     items: withMeta, total, page, limit,
@@ -132,6 +140,7 @@ r.get('/:id', (req, res) => withProject(req, res, (project, db) => {
     ...a, data,
     schema: schemaOf(db, a.category),
     preview: resolvePreview(project.path, a.category, data),
+    stats: statsOf(a.category, data),
     editor: getEditorModel(db, a.category),
   };
 }));
@@ -194,7 +203,7 @@ r.put('/:id', (req, res) => withProject(req, res, (project, db) => {
   const name = String(body.name ?? data[cat && cat.name_field ? cat.name_field : ''] ?? a.name) || a.name;
   const subtype = String(body.subtype ?? a.subtype);
   db.prepare(`UPDATE asset SET name=?, subtype=?, biz_key=?, data=?, search_text=?, status=?, updated_at=? WHERE id=?`)
-    .run(name, subtype, newKey, JSON.stringify(data), searchText(name, newKey, data), body.status || a.status, nowIso(), a.id);
+    .run(name, subtype, newKey, JSON.stringify(data), searchText(name, newKey, data), body.status || 'draft', nowIso(), a.id);
   logChange(db, project.id, 'asset', a.id, 'update', { category: a.category, biz_key: newKey }, 'user');
   return db.prepare('SELECT * FROM asset WHERE id = ?').get(a.id);
 }));

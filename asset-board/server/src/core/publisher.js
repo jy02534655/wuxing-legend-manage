@@ -20,6 +20,29 @@ export const WRITABLE = {
 };
 export const READONLY_CATEGORIES = ['map', 'monster']; // .tres 源文件，P1 禁止写回
 
+// 掉落表（drops.json）也可发布：table_key → 文件里的 table_id
+export const PROB_WRITABLE = {
+  drop: { file: 'resources/data/drops/drops.json', root: 'entries' },
+};
+
+function loadFile(files, project, file) {
+  if (!files.has(file)) {
+    const abs = path.join(project.path, file);
+    const text = fs.readFileSync(abs, 'utf8');
+    files.set(file, { path: file, json: JSON.parse(text.replace(/^\uFEFF/, '')), sha: sha256(text), changes: [] });
+  }
+  return files.get(file);
+}
+
+function dropEntriesOf(entries) {
+  return entries.map((e) => {
+    const cond = JSON.parse(e.cond || '{}');
+    const o = { item_id: e.target_key, weight: e.weight, min_qty: e.min_qty, max_qty: e.max_qty };
+    if (cond.class_filter !== undefined && cond.class_filter !== null && cond.class_filter !== '') o.class_filter = cond.class_filter;
+    return o;
+  });
+}
+
 function same(a, b) {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
@@ -76,6 +99,26 @@ export function computePublishDiff(project, db, opts = {}) {
     }
   }
 
+  // 掉落表（drops.json）diff
+  if (opts.include_prob !== false) {
+    const w = PROB_WRITABLE.drop;
+    for (const t of db.prepare(`SELECT * FROM prob_table WHERE project_id = ? AND kind = 'drop'`).all(project.id)) {
+      const entries = db.prepare('SELECT * FROM prob_entry WHERE table_id = ? ORDER BY sort, id').all(t.id);
+      const f = loadFile(files, project, w.file);
+      const cur = (f.json.entries || []).find((e) => e.table_id === t.table_key);
+      const oldEntries = cur ? (cur.entries || []) : [];
+      const newEntries = dropEntriesOf(entries);
+      if (JSON.stringify(oldEntries) !== JSON.stringify(newEntries)) {
+        f.changes.push({
+          asset_id: `prob:${t.id}`, category: 'prob_table', biz_key: t.table_key, name: `掉落表 ${t.table_key}`, is_new: false,
+          changes: [{ field: 'entries', label: '掉落条目', old: oldEntries, new: newEntries }],
+          data: JSON.stringify({ table_key: t.table_key, entries: newEntries }),
+        });
+        totalChanges++;
+      }
+    }
+  }
+
   return {
     files: [...files.values()].filter((f) => f.changes.length).map((f) => ({ path: f.path, changes: f.changes })),
     blocked,
@@ -87,6 +130,12 @@ export function computePublishDiff(project, db, opts = {}) {
 function applyToJson(json, w, changes) {
   const entries = json[w.root];
   for (const c of changes) {
+    if (String(c.asset_id).startsWith('prob:')) {
+      const data = JSON.parse(c.data);
+      const idx = (entries || []).findIndex((e) => e.table_id === data.table_key);
+      if (idx >= 0) entries[idx].entries = data.entries;
+      continue;
+    }
     const data = JSON.parse(c.data);
     if (w.map) {
       entries[c.biz_key] = data;
@@ -113,7 +162,7 @@ export function publish(project, db, opts = {}) {
   const manifest = { job_id: jobId, created_at: nowIso(), files: [] };
 
   for (const f of diff.files) {
-    const w = Object.values(WRITABLE).find((x) => x.file === f.path);
+    const w = Object.values(WRITABLE).find((x) => x.file === f.path) || PROB_WRITABLE.drop;
     const abs = path.join(project.path, f.path);
     const originalText = fs.readFileSync(abs, 'utf8');
     const beforeHash = sha256(originalText);
@@ -128,7 +177,11 @@ export function publish(project, db, opts = {}) {
     const afterHash = sha256(newText);
 
     for (const c of f.changes) {
-      db.prepare('UPDATE asset SET source_hash=?, status=?, updated_at=? WHERE id=?').run(afterHash, 'published', nowIso(), c.asset_id);
+      if (String(c.asset_id).startsWith('prob:')) {
+        db.prepare('UPDATE prob_table SET source_hash=?, updated_at=? WHERE id=?').run(afterHash, nowIso(), c.asset_id.slice(5));
+      } else {
+        db.prepare('UPDATE asset SET source_hash=?, status=?, updated_at=? WHERE id=?').run(afterHash, 'published', nowIso(), c.asset_id);
+      }
     }
     manifest.files.push({ path: f.path, backup: bakName, before_hash: beforeHash, after_hash: afterHash, assets: f.changes.map((c) => c.asset_id) });
   }
@@ -173,7 +226,10 @@ export function rollbackPublish(project, db, jobId) {
     fs.writeFileSync(tmp, text, 'utf8');
     fs.renameSync(tmp, abs);
     const hash = sha256(text);
-    for (const id of f.assets || []) db.prepare('UPDATE asset SET source_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), id);
+    for (const id of f.assets || []) {
+      if (String(id).startsWith('prob:')) db.prepare('UPDATE prob_table SET source_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), String(id).slice(5));
+      else db.prepare('UPDATE asset SET source_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), id);
+    }
     restored.push({ path: f.path, hash });
   }
   db.prepare('UPDATE publish_job SET status = ? WHERE id = ?').run('rolled_back', jobId);
@@ -187,26 +243,37 @@ export function getImpact(project, db, asset) {
   const drops = db.prepare(`SELECT t.table_key, e.weight, e.min_qty, e.max_qty, e.cond FROM prob_entry e JOIN prob_table t ON t.id = e.table_id
                             WHERE e.project_id = ? AND e.target_category = ? AND e.target_key = ?`).all(project.id, asset.category, key);
   const like = `%"${key}"%`;
-  const shops = db.prepare(`SELECT biz_key, name FROM asset WHERE project_id = ? AND category = 'shop' AND data LIKE ?`).all(project.id, like);
-  const quests = db.prepare(`SELECT biz_key, name FROM asset WHERE project_id = ? AND category = 'quest' AND data LIKE ?`).all(project.id, like);
+  const shops = db.prepare(`SELECT id, biz_key, name FROM asset WHERE project_id = ? AND category = 'shop' AND data LIKE ?`).all(project.id, like);
+  const quests = db.prepare(`SELECT id, biz_key, name FROM asset WHERE project_id = ? AND category = 'quest' AND data LIKE ?`).all(project.id, like);
+  const monsters = [];
+  if (asset.category === 'item') {
+    for (const d of drops) {
+      for (const m of db.prepare(`SELECT id, biz_key, name, data FROM asset WHERE project_id = ? AND category = 'monster' AND data LIKE ?`).all(project.id, `%"${d.table_key}"%`)) {
+        try {
+          if (JSON.parse(m.data).drop_table_id === d.table_key) monsters.push({ id: m.id, biz_key: m.biz_key, name: m.name, table_key: d.table_key });
+        } catch { /* noop */ }
+      }
+    }
+  }
   const spawns = [];
   if (asset.category === 'monster') {
     const kind = key.replace(/^mob_/, '').replace(/_\d+$/, '');
-    for (const m of db.prepare(`SELECT biz_key, data FROM asset WHERE project_id = ? AND category = 'map'`).all(project.id)) {
+    for (const m of db.prepare(`SELECT id, biz_key, data FROM asset WHERE project_id = ? AND category = 'map'`).all(project.id)) {
       try {
         const d = JSON.parse(m.data);
         for (const r of d.spawn_regions || []) for (const p of r.pool || []) {
-          if (p.kind === kind) spawns.push({ map: m.biz_key, kind, level_min: p.level_min, level_max: p.level_max, count: p.count });
+          if (p.kind === kind) spawns.push({ map: m.biz_key, map_asset_id: m.id, kind, level_min: p.level_min, level_max: p.level_max, count: p.count });
         }
       } catch { /* noop */ }
     }
   }
   return {
     drops: drops.map((d) => ({ table_key: d.table_key, weight: d.weight, min_qty: d.min_qty, max_qty: d.max_qty })),
-    shops: shops.map((s) => ({ biz_key: s.biz_key, name: s.name })),
-    quests: quests.map((q) => ({ biz_key: q.biz_key, name: q.name })),
+    shops: shops.map((s) => ({ id: s.id, biz_key: s.biz_key, name: s.name })),
+    quests: quests.map((q) => ({ id: q.id, biz_key: q.biz_key, name: q.name })),
     spawns,
-    total: drops.length + shops.length + quests.length + spawns.length,
+    monsters,
+    total: drops.length + shops.length + quests.length + spawns.length + monsters.length,
   };
 }
 

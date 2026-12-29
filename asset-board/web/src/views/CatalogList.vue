@@ -1,0 +1,119 @@
+<template>
+  <div class="page">
+    <div class="bar">
+      <b class="cat">{{ editor?.title || category }}</b>
+      <el-tag v-if="editor && editor.mapped === false" size="small" type="info">通用分组（按字段 label）</el-tag>
+      <el-input v-model="q" placeholder="按名称 / 编号搜索" clearable style="width: 220px" @keyup.enter="reload" @clear="reload" />
+      <el-select v-for="f in filters" :key="f.key" v-model="filterVals[f.key]" :placeholder="f.label" clearable filterable style="width: 150px" @change="reload">
+        <el-option v-for="o in f.options || []" :key="String(o)" :label="String(o)" :value="o" />
+      </el-select>
+      <el-button type="primary" @click="reload">查询</el-button>
+      <span class="total">共 {{ total }} 条</span>
+    </div>
+
+    <el-table
+      v-loading="loading"
+      :data="rows"
+      size="small"
+      height="calc(100vh - 250px)"
+      row-class-name="clickable"
+      @row-click="(row) => $router.push(`/catalog/${category}/${row.id}`)"
+    >
+      <el-table-column label="编号" prop="biz_key" width="170" show-overflow-tooltip />
+      <el-table-column v-for="c in columns" :key="c.key" :label="c.label" min-width="130" show-overflow-tooltip>
+        <template #default="{ row }">{{ fmt(row.cols ? row.cols[c.key] : row[c.key]) }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="80">
+        <template #default="{ row }">
+          <el-tag v-if="row.status === 'draft'" size="small" type="warning">草稿</el-tag>
+          <el-tag v-else size="small" type="success">已发布</el-tag>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <div class="pager">
+      <el-pagination v-model:current-page="page" :page-size="limit" :total="total" layout="prev, pager, next, jumper" @current-change="load" />
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { ElMessage } from 'element-plus';
+import { api, qs } from '../api.js';
+
+const route = useRoute();
+const category = computed(() => route.params.category);
+const editor = ref(null);
+const rows = ref([]);
+const total = ref(0);
+const page = ref(1);
+const limit = ref(50);
+const loading = ref(false);
+const q = ref('');
+const filterVals = reactive({});
+
+const filters = computed(() => (editor.value?.filters || []).filter((f) => f.kind === 'enum' && f.options && f.options.length));
+
+// 列表列：编号 + 名称 + 常改分组（或第一组）里的前 5 个字段
+const columns = computed(() => {
+  if (!editor.value) return [];
+  const flat = editor.value.groups.flatMap((g) => g.fields);
+  const keyField = editor.value.key_field;
+  const nameField = editor.value.name_field;
+  const quick = editor.value.groups.find((g) => (editor.value.quick || []).includes(g.name)) || editor.value.groups[0];
+  const seen = new Set([keyField, nameField]);
+  const out = [];
+  for (const f of quick ? quick.fields : []) {
+    if (seen.has(f.key)) continue;
+    seen.add(f.key);
+    out.push({ key: f.key, label: f.label });
+    if (out.length >= 5) break;
+  }
+  return out;
+});
+
+function fmt(v) {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'boolean') return v ? '是' : '否';
+  if (typeof v === 'object') return JSON.stringify(v);
+  return String(v);
+}
+
+async function load() {
+  loading.value = true;
+  try {
+    const filter = {};
+    for (const [k, v] of Object.entries(filterVals)) if (v !== '' && v !== null && v !== undefined) filter[k] = v;
+    const d = await api('/assets' + qs({
+      category: category.value, q: q.value, page: page.value, limit: limit.value,
+      columns: columns.value.map((c) => c.key).join(','),
+      filter: Object.keys(filter).length ? JSON.stringify(filter) : '',
+    }));
+    rows.value = d.items;
+    total.value = d.total;
+  } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
+}
+function reload() { page.value = 1; load(); }
+
+async function init() {
+  editor.value = null;
+  rows.value = [];
+  total.value = 0;
+  for (const k of Object.keys(filterVals)) delete filterVals[k];
+  try {
+    editor.value = await api(`/categories/${category.value}/editor`);
+  } catch (e) { ElMessage.error(e.message); }
+  reload();
+}
+watch(category, init, { immediate: true });
+</script>
+
+<style scoped>
+.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #fff; padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
+.cat { font-size: 14px; }
+.total { margin-left: auto; color: #909399; font-size: 12px; }
+.pager { display: flex; justify-content: flex-end; margin-top: 10px; }
+:deep(.clickable) { cursor: pointer; }
+</style>

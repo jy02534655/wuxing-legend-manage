@@ -10,6 +10,7 @@ export const EDITORS = {
     title: '物品 / 装备属性',
     preview: 'icon',
     nameField: 'display_name',
+    quick: ['基础', '需求', '战斗'],
     groups: [
       { name: '基础', fields: [
         { key: 'item_id', mir3: 'Idx', label: '物品编号', readonly: true },
@@ -22,7 +23,7 @@ export const EDITORS = {
       ] },
       { name: '需求', fields: [
         { key: 'required_class', mir3: 'Need', label: '需要职业' },
-        { key: 'learn_level', mir3: 'NeedLevel', label: '需要等级', min: 0, max: 255 },
+        { key: 'required_amount', mir3: 'NeedLevel', label: '需要等级 / 数量', min: 0, max: 99999, hint: 'required_type=Level 时为需要等级' },
         { key: 'required_gender', mir3: 'NeedGender', label: '需要性别' },
         { key: 'required_type', mir3: 'NeedType', label: '需要类型' },
       ] },
@@ -63,7 +64,6 @@ export const EDITORS = {
         { key: 'learns_skill', mir3: 'LearnsSkill', label: '学习技能' },
         { key: 'char_class', mir3: 'CharClass', label: '限定职业' },
         { key: 'damage_power_multiplier', mir3: 'DmgMul', label: '伤害倍率', min: 0, max: 100 },
-        { key: 'required_amount', mir3: 'NeedAmount', label: '需要数量', min: 0, max: 99999 },
         { key: 'treasure_spot_pool', mir3: 'TreasurePool', label: '挖宝池' },
         { key: 'card_id', mir3: 'CardId', label: '关联卡牌' },
         { key: 'card_quality', mir3: 'CardQuality', label: '卡牌品质' },
@@ -80,7 +80,7 @@ export const EDITORS = {
     filters: [
       { key: 'item_type', label: 'StdMode 类型', kind: 'enum' },
       { key: 'rarity', label: '品质 Quality', kind: 'range' },
-      { key: 'learn_level', label: 'NeedLevel 区间', kind: 'range' },
+      { key: 'required_amount', label: 'NeedLevel 区间', kind: 'range' },
       { key: 'price', label: '价格区间', kind: 'range' },
     ],
   },
@@ -89,6 +89,7 @@ export const EDITORS = {
     title: '怪物属性',
     preview: 'sprite',
     nameField: 'display_name',
+    quick: ['基础', '战斗'],
     groups: [
       { name: '基础', fields: [
         { key: 'monster_id', mir3: 'Idx', label: '怪物编号', readonly: true },
@@ -132,15 +133,89 @@ export const EDITORS = {
       { key: 'max_health', label: 'HP 区间', kind: 'range' },
     ],
   },
+  map: {
+    title: '地图属性',
+    preview: null,
+    nameField: 'title_text',
+    quick: ['基础'],
+    groups: [
+      { name: '基础', fields: [
+        { key: 'map_id', mir3: 'MapId', label: '地图编号', readonly: true },
+        { key: 'title_text', mir3: 'Name', label: '地图名', required: true, unique: true },
+        { key: 'grid_w', mir3: 'Width', label: '宽（格）', min: 0, max: 5000 },
+        { key: 'grid_h', mir3: 'Height', label: '高（格）', min: 0, max: 5000 },
+        { key: 'map_pack_id', mir3: 'MapPack', label: '瓦片包', readonly: true },
+        { key: 'level_req', mir3: 'LevelReq', label: '等级要求', min: 0, max: 999 },
+        { key: 'is_safe_zone', mir3: 'SafeZone', label: '安全区' },
+      ] },
+      { name: '刷怪与连接', fields: [
+        { key: 'spawn_key', mir3: 'SpawnKey', label: '刷怪键' },
+        { key: 'player_spawn_grid', mir3: 'PlayerSpawn', label: '玩家出生点' },
+        { key: 'entry_spawns', mir3: 'EntrySpawns', label: '入口点' },
+        { key: 'external_links', mir3: 'ExternalLinks', label: '出入口连接' },
+        { key: 'spawn_regions', mir3: 'SpawnRegions', label: '刷怪区' },
+      ] },
+    ],
+    unmapped: [],
+    filters: [
+      { key: 'is_safe_zone', label: '安全区', kind: 'bool' },
+      { key: 'level_req', label: '等级要求区间', kind: 'range' },
+    ],
+  },
 };
 
+
 // 编辑器模型：映射 + schema（类型 / 枚举 options 从真实数据 distinct 来）
+function schemaOf(cat) {
+  try { return JSON.parse(cat.schema_json || '[]'); } catch { return []; }
+}
+
+// 通用编辑器模型：没有专用映射的分类，按 schema 自带的 label / group 分组（只读字段单独归组）
+export function getGenericEditorModel(db, category) {
+  const cat = db.prepare('SELECT * FROM category_def WHERE key = ?').get(category);
+  if (!cat) return null;
+  const schema = schemaOf(cat);
+  const order = [];
+  const groups = new Map();
+  for (const f of schema) {
+    const g = f.group || '基础';
+    if (!groups.has(g)) { groups.set(g, []); order.push(g); }
+    groups.get(g).push({
+      key: f.key,
+      mir3: '',
+      label: f.label || f.key,
+      type: f.type,
+      options: f.options || undefined,
+      schema_label: f.label,
+      required: !!f.required,
+      readonly: f.key === cat.key_field,
+      group: g,
+    });
+  }
+  const nameField = schema.some((f) => f.key === 'name') ? 'name' : (schema.some((f) => f.key === 'display_name') ? 'display_name' : cat.key_field);
+  const quick = order.filter((g) => g === '基础').slice(0, 1);
+  return {
+    category,
+    title: cat.name,
+    editor: cat.editor || 'generic',
+    preview: null,
+    mapped: false,
+    groups: order.map((g) => ({ name: g, fields: groups.get(g) })),
+    unmapped: [],
+    filters: schema.filter((f) => f.type === 'enum' && f.options && f.options.length && f.key !== cat.key_field)
+      .slice(0, 3).map((f) => ({ key: f.key, label: f.label || f.key, kind: 'enum', options: f.options })),
+    key_field: cat.key_field,
+    name_field: nameField,
+    quick,
+  };
+}
+
 export function getEditorModel(db, category) {
   const def = EDITORS[category];
   const cat = db.prepare('SELECT * FROM category_def WHERE key = ?').get(category);
-  if (!def || !cat) return null;
-  let schema = [];
-  try { schema = JSON.parse(cat.schema_json || '[]'); } catch { schema = []; }
+  if (!cat) return null;
+  if (!def) return getGenericEditorModel(db, category);
+  const schema = schemaOf(cat);
   const byKey = new Map(schema.map((f) => [f.key, f]));
 
   const mapped = new Set();
@@ -162,6 +237,7 @@ export function getEditorModel(db, category) {
     title: def.title,
     editor: cat.editor,
     preview: def.preview,
+    mapped: true,
     groups,
     unmapped: def.unmapped || [],
     filters: (def.filters || []).map((f) => {
@@ -170,6 +246,7 @@ export function getEditorModel(db, category) {
     }),
     key_field: cat.key_field,
     name_field: def.nameField || 'name',
+    quick: def.quick || [],
   };
 }
 
@@ -217,6 +294,18 @@ export function statsOf(category, data) {
     if (data.ac_min !== undefined || data.ac_max !== undefined) out.push({ label: 'AC', value: `${data.ac_min ?? 0}–${data.ac_max ?? 0}` });
     if (data.price !== undefined) out.push({ label: '价', value: data.price });
     return out;
+  }
+  if (category === 'map') {
+    const regions = Array.isArray(data.spawn_regions) ? data.spawn_regions : [];
+    const kinds = new Set();
+    let total = 0;
+    for (const r of regions) for (const p of r.pool || []) { kinds.add(p.kind); total += Number(p.count || 0); }
+    return [
+      { label: '刷怪区', value: regions.length },
+      { label: '怪种', value: kinds.size },
+      { label: '怪物数', value: total },
+      { label: '等级要求', value: data.level_req },
+    ].filter((x) => x.value !== undefined);
   }
   return [];
 }

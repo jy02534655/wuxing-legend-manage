@@ -38,10 +38,12 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api } from '../api.js';
 
+const route = useRoute();
 const tables = ref([]);
 const detail = ref(null);
 
@@ -49,10 +51,20 @@ async function pick(row) {
   try { detail.value = await api('/prob-tables/' + row.id); } catch (e) { ElMessage.error(e.message); }
 }
 
+function pickByQuery() {
+  const key = route.query.table;
+  const hit = key ? tables.value.find((t) => t.table_key === key) : null;
+  if (hit) pick(hit);
+}
+
 onMounted(async () => {
   try {
     tables.value = await api('/prob-tables');
-    if (tables.value.length) pick(tables.value[0]);
+    const key = route.query.table;
+    const hit = key ? tables.value.find((t) => t.table_key === key) : null;
+    if (hit) await pick(hit);
+    else if (tables.value.length) pick(tables.value[0]);
   } catch (e) { ElMessage.error(e.message); }
 });
+watch(() => route.query.table, pickByQuery);
 </script>

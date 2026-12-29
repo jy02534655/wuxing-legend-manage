@@ -33,7 +33,7 @@
               <el-table-column prop="code" label="code" />
               <el-table-column prop="count" label="数量" width="80" />
             </el-table>
-            <el-button type="primary" link @click="$router.push('/validate')">查看校验中心 →</el-button>
+            <el-button type="primary" link @click="$router.push('/system/validate')">查看校验中心 →</el-button>
           </div>
           <div v-else>加载中…</div>
         </el-card>
@@ -65,12 +65,12 @@ const configTotal = ref(0);
 const codeRows = computed(() => Object.entries(summary.value?.by_code || {}).map(([code, count]) => ({ code, count })).sort((a, b) => b.count - a.count));
 
 const cards = computed(() => [
-  { label: '资产总数', value: categories.value.reduce((a, c) => a + c.asset_count, 0), to: '/assets' },
-  { label: '分类', value: categories.value.length, to: '/categories' },
-  { label: '概率表', value: probTotal.value, to: '/prob' },
-  { label: '配置项', value: configTotal.value, to: '/configs' },
+  { label: '资产总数', value: categories.value.reduce((a, c) => a + c.asset_count, 0), to: '/items' },
+  { label: '分类', value: categories.value.length, to: '/system/categories' },
+  { label: '概率表', value: probTotal.value, to: '/system/prob' },
+  { label: '配置项', value: configTotal.value, to: '/system/configs' },
   { label: '素材索引', value: mediaTotal.value, to: '/media' },
-  { label: '校验问题', value: summary.value?.total ?? '-', to: '/validate' },
+  { label: '校验问题', value: summary.value?.total ?? '-', to: '/system/validate' },
 ]);
 
 onMounted(async () => {

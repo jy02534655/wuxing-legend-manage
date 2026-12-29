@@ -177,13 +177,23 @@ async function main() {
     const flat = (m) => m.groups.flatMap((g) => g.fields);
     const labelOfKey = (m, k) => (flat(m).find((f) => f.key === k) || {}).label;
     ok('A 物品编辑器：中文标签（攻击下限/攻击上限/需要等级/外观代码）',
-      labelOfKey(itemEditor, 'min_dc') === '攻击下限' && labelOfKey(itemEditor, 'max_dc') === '攻击上限' && labelOfKey(itemEditor, 'learn_level') === '需要等级' && labelOfKey(itemEditor, 'weapon_shape') === '外观代码（武器）',
-      JSON.stringify([labelOfKey(itemEditor, 'min_dc'), labelOfKey(itemEditor, 'max_dc'), labelOfKey(itemEditor, 'learn_level'), labelOfKey(itemEditor, 'weapon_shape')]));
+      labelOfKey(itemEditor, 'min_dc') === '攻击下限' && labelOfKey(itemEditor, 'max_dc') === '攻击上限' && labelOfKey(itemEditor, 'required_amount') === '需要等级 / 数量' && labelOfKey(itemEditor, 'weapon_shape') === '外观代码（武器）',
+      JSON.stringify([labelOfKey(itemEditor, 'min_dc'), labelOfKey(itemEditor, 'max_dc'), labelOfKey(itemEditor, 'required_amount'), labelOfKey(itemEditor, 'weapon_shape')]));
     const monEditor = (await j('GET', '/api/categories/monster/editor')).data;
     ok('A 怪物编辑器：HP/Exp/DC/Race 标签 + 未映射字段显式列出',
       labelOfKey(monEditor, 'max_health') === '生命上限' && labelOfKey(monEditor, 'exp_reward') === '经验' && labelOfKey(monEditor, 'element') === '种族 / 元素' && monEditor.unmapped.some((u) => u.mir3 === 'Lvl'),
       JSON.stringify([labelOfKey(monEditor, 'max_health'), labelOfKey(monEditor, 'exp_reward'), labelOfKey(monEditor, 'element')]));
     ok('A 编辑器字段带分组与成对关系', flat(itemEditor).find((f) => f.key === 'min_dc').pair === 'max_dc' && itemEditor.groups.map((g) => g.name).includes('战斗'));
+
+    ok('A 物品编辑器：required_amount 只出现一次且不丢字段',
+      flat(itemEditor).filter((f) => f.key === 'required_amount').length === 1 && flat(itemEditor).some((f) => f.key === 'learn_level'));
+    ok('A 物品编辑器：常改组含 基础/需求/战斗', ['基础', '需求', '战斗'].every((g) => itemEditor.quick.includes(g)));
+    const mapEditor = (await j('GET', '/api/categories/map/editor')).data;
+    ok('A 地图编辑器：基础组为常改组', !!mapEditor && mapEditor.mapped === true && mapEditor.quick.includes('基础') && mapEditor.groups.some((g) => g.name === '基础'), JSON.stringify(mapEditor && mapEditor.quick));
+    const questEditor = (await j('GET', '/api/categories/quest/editor')).data;
+    ok('A 通用编辑器：无专用映射的分类按 schema label/group 分组',
+      !!questEditor && questEditor.mapped === false && questEditor.groups.length > 1 && flat(questEditor).every((f) => !!f.label) && flat(questEditor).some((f) => f.key === 'objectives'),
+      JSON.stringify(questEditor && questEditor.groups.map((g) => g.name)));
 
     const swordDetail = (await j('GET', `/api/assets/${sword.id}`)).data;
     ok('B 详情内嵌素材预览（图标）', swordDetail.preview && swordDetail.preview.kind === 'icon' && swordDetail.preview.path.endsWith('iron_sword.png'), JSON.stringify(swordDetail.preview));
@@ -253,6 +263,38 @@ async function main() {
     ok('F 怪物序列帧匹配到 monster 资产', wolfMedia.data.items.some((m) => m.asset && m.asset.category === 'monster'), JSON.stringify(wolfMedia.data.items.map((m) => m.meta.name)));
     const listMon = (await j('GET', '/api/assets?category=monster')).data.items[0];
     ok('F 列表卡片带关键数值（HP/Exp/DC）', listMon.stats.some((s) => s.label === 'HP') && listMon.stats.some((s) => s.label === 'Exp'), JSON.stringify(listMon.stats));
+
+    // ───────── P2：信息架构重构的支撑接口（掉落清单 CRUD + 掉落表发布 + 怪物反查）─────────
+    const dropsFile = path.join(PROJECT_PATH, 'resources', 'data', 'drops', 'drops.json');
+    const dropsBefore = fs.readFileSync(dropsFile, 'utf8');
+    const wolfTable = (await j('GET', '/api/prob-tables/by-key/wolf')).data;
+    ok('G 掉落表按 key 查询（怪物详情用）', !!wolfTable && wolfTable.entries.length > 0, JSON.stringify(wolfTable).slice(0, 120));
+    const addEntry = await j('POST', `/api/prob-tables/${wolfTable.id}/entries`, { target_key: 'iron_sword', weight: 5, min_qty: 1, max_qty: 2 });
+    ok('G 新增掉落条目', addEntry.success === true && addEntry.data.target_key === 'iron_sword', JSON.stringify(addEntry).slice(0, 160));
+    const badEntry = await j('POST', `/api/prob-tables/${wolfTable.id}/entries`, { target_key: 'no_such_item_xyz', weight: 5 });
+    ok('G 新增条目校验目标存在', badEntry.success === false);
+    const dropDiff = await j('POST', '/api/publish/diff', {});
+    const probChange = dropDiff.data.files.find((f) => f.path.endsWith('drops.json'));
+    ok('G 掉落表变更进入发布 diff', !!probChange && probChange.changes.some((c) => c.category === 'prob_table' && c.biz_key === 'wolf'), JSON.stringify(dropDiff.data.files.map((f) => f.path)));
+    const pubDrop = await j('POST', '/api/publish', {});
+    const dropsAfter = fs.readFileSync(dropsFile, 'utf8');
+    ok('G 发布掉落表写回 drops.json', pubDrop.success === true && JSON.parse(dropsAfter).entries.find((e) => e.table_id === 'wolf').entries.some((e) => e.item_id === 'iron_sword'), JSON.stringify(pubDrop).slice(0, 200));
+    const rbDrop = await j('POST', `/api/publish/${pubDrop.data.job_id}/rollback`, {});
+    ok('G 掉落表回滚恢复原文件', rbDrop.success === true && fs.readFileSync(dropsFile, 'utf8') === dropsBefore);
+    await j('DELETE', `/api/prob-entries/${addEntry.data.id}`);
+    const addEntry2 = await j('POST', `/api/prob-tables/${wolfTable.id}/entries`, { target_key: 'health_potion', weight: 3, min_qty: 1, max_qty: 1 });
+    const updEntry = await j('PUT', `/api/prob-entries/${addEntry2.data.id}`, { weight: 7 });
+    ok('G 修改掉落条目', updEntry.success === true && updEntry.data.weight === 7);
+    const delEntry = await j('DELETE', `/api/prob-entries/${addEntry2.data.id}`);
+    ok('G 删除掉落条目', delEntry.success === true);
+    const monAsset = (await j('GET', '/api/assets?category=monster')).data.items[0];
+    const monDetail = (await j('GET', `/api/assets/${monAsset.id}`)).data;
+    const dropTableKey = impact.data.drops[0].table_key;
+    await j('PUT', `/api/assets/${monAsset.id}`, { data: { ...monDetail.data, drop_table_id: dropTableKey } });
+    const impact2 = await j('GET', `/api/assets/${sword.id}/impact`);
+    ok('G 物品影响包含掉落它的怪物', impact2.data.monsters.some((m) => m.biz_key === monAsset.biz_key), JSON.stringify(impact2.data.monsters));
+    await j('PUT', `/api/assets/${monAsset.id}`, { data: { ...monDetail.data } });
+
 
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;

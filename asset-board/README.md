@@ -22,13 +22,29 @@
 | 模块 | 内容 |
 |---|---|
 | A 传奇3 语义映射 | `core/mir3.js`：物品/装备（Idx/Name/StdMode/Shape/Weight/AC/AC2/DC/DC2/MC/MC2/SC/SC2/Need/NeedLevel/DuraMax/Quality…）与怪物（Name/HP/Exp/DC/DC2/AC/AC2/Race/…）映射到源 key；中文标签、分组、成对上下限、只读、枚举引用；源数据没有的传奇3字段显式列出（`unmapped`） |
-| B 专用编辑器 | `SemanticEditor.vue`：分组表单 + 成对输入（下限≤上限）+ 实时校验（范围/32 位上限/必填/重名查重）+ 内嵌素材预览 + 引用影响面板 |
+| B 专用编辑器 | `ObjectEditor.vue`：分组折叠表单（常改组默认展开，只读字段单独归到「只读」）+ 成对输入（下限≤上限）+ 实时校验（范围/32 位上限/必填/重名查重）；预览在详情页头部，引用影响在详情页侧栏 |
 | C 发布回写 | `POST /api/publish/diff` → `POST /api/publish`（备份 → 原子替换 → 哈希 → publish_job/change_log）→ `POST /api/publish/:id/rollback`；`.tres`（map/monster）拒绝写回并提示 |
 | D 批量与筛选 | `POST /api/assets/batch`（set/mul/add）；`filter` / `range` 语义筛选（StdMode、NeedLevel、Lv/Exp/HP 区间）；名称搜索高亮 |
 | E 引用与影响 | `GET /api/assets/:id/impact`（掉落表/商店/任务/刷怪）；改主键时 409 + 影响清单，`cascade=true` 级联更新引用 |
 | F 预览联动 | 素材卡片「编辑属性」直达专用编辑器；列表/网格卡片带图标与关键数值（HP/Exp/DC） |
 
-未做（后续分期）：发布后回归钩子（`run_sim.py`，P1 余项）、MCP（P1）、云同步（P3）。
+未做（后续分期）：发布后回归钩子（`run_sim.py`，P1 余项）、MCP（P1）、云同步（P3）、`.tres`（map/monster）写回（P3）。
+
+## 信息架构（本次重构）
+
+一级导航按**业务对象**划分，不再按数据分类平铺：
+
+| 一级菜单 | 列表页 | 详情/编辑页 | 联动区块 |
+|---|---|---|---|
+| 道具 / 装备 | `#/items`：Idx / 名称 / StdMode / DC / NeedLevel / Looks / 价格，搜索 + StdMode + NeedLevel 区间，多选批量（set / mul / add） | `#/items/:id`：只显示道具字段，按 基础 / 需求 / 战斗 / 类型与外观 / 特殊 / 只读 分组，**基础·需求·战斗（常改）默认展开** | 「被引用」：掉落它的怪物（可点进怪物详情）、掉落表（可跳概率表）、商店、任务 |
+| 怪物 | `#/monsters`：名称 / HP / AC / DC / Race / Exp / 类型 / 掉落表，搜索 + 精英 + HP/Exp 区间 | `#/monsters/:id`：只显示怪物字段，基础·战斗默认展开；`.tres` 暂不可发布有标注 | 「掉落清单」：按 `drop_table_id` 查表，条目支持新增 / 修改 / 删除；「被引用」列刷怪配置（可跳地图） |
+| 素材 | `#/media`：批量预览（序列帧 / 瓦片 / 头像 / 道具图标），保持原能力 | — | 卡片「编辑属性 → 名称」按名称或 Idx 匹配后跳到 `/items/:id`、`/monsters/:id`、`/maps/:id` |
+| 地图 / 刷怪 | `#/maps`：地图列表（瓦片包 / 大小 / 等级要求 / 安全区 / 刷怪区 / 怪种 / 怪物数）；tab「城镇刷怪密度」 | `#/maps/:id`：地图字段（基础默认展开）；刷怪概览（区域 / 怪种 / 等级 / 数量 / 上限，可筛、可跳怪物）；出入口（可跳目标地图） | — |
+| 系统 | 发布回写 `/system/publish`、导入与备份（快照）`/system/import`、校验中心 `/system/validate`、概率表 `/system/prob`、配置项 `/system/configs`、分类与字段 `/system/categories`、变更日志 `/system/logs`、其他分类（任务 / NPC / 商店 / 卡牌 / 技能 / 成就 / 挖宝点 / 卜卦） | — | — |
+
+- **路由**：列表页与详情页各有独立地址（hash 路由），浏览器前进 / 后退可用；详情页左侧菜单仍高亮所属一级菜单。
+- **不跨分类拉平**：详情页只渲染当前 `category` 的字段；没有专用映射的分类（任务 / NPC / 商店 / 卡牌 / 技能 / 成就 / 挖宝点 / 卜卦 / 刷怪密度）走 `/catalog/:category` 与 `/catalog/:category/:id`，按 `schema_json` 自带的 `label` / `group` 分组（第一组默认展开），**不退回大页面**。
+- **不改后端数据模型**：`category_def` / `schema_json` 结构未动；为列表页新增了只读的 `columns=` 投影参数、`/api/prob-tables/by-key/:key`、`/api/prob-tables/:id/entries`、`/api/prob-entries/:id`，发布 diff 支持掉落表（`drops.json`）。
 
 ## 启动
 
@@ -55,7 +71,7 @@ node start-all.mjs --dev
 
 ```bash
 cd asset-board
-node tests/run_all.mjs        # 49 项全链路断言（健康/登记/导入/列表/增删改/校验/概率/配置/备份/导出/媒体）
+node tests/run_all.mjs        # 90 项全链路断言（健康/登记/导入/列表/增删改/校验/概率/配置/备份/导出/媒体/语义映射/发布回写/引用/掉落清单）
 ```
 
 ## 目录
@@ -66,9 +82,12 @@ asset-board/
 │   ├── core/   db.js（§4.1 表） fieldValidator.js（动态字段校验） crossValidators.js（跨表/漂移/缺口）
 │   │           schemaGen.js（从真实数据推断 field_def + 枚举 distinct） tres.js（.tres 解析）
 │   │           backup.js  mediaIndex.js  importers/index.js（12 个分类适配器）
-│   ├── routes/ project / categories / assets / prob / configs / validate / import / backup / media
+│   ├── routes/ project / categories / assets / prob / probEntries / configs / validate / import / backup / media / publish
 │   └── index.js
-├── web/        Vue3 + Element Plus（总览 / 素材库 / 批量预览 / 概率表 / 配置项 / 校验中心 / 导入与备份 / 分类与字段）
+├── web/        Vue3 + Element Plus
+│   ├── views/  ItemList ItemDetail / MonsterList MonsterDetail / MapList MapDetail / Media / CatalogList CatalogDetail /
+│   │           Overview / Publish / ImportBackup / Validate / Prob / Configs / Categories / Logs
+│   └── components/ ObjectEditor（分组折叠编辑） RefPanel（被引用） DropList（掉落清单）
 ├── tests/run_all.mjs
 └── start-all.mjs / start.bat
 ```

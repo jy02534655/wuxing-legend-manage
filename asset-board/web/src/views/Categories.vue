@@ -11,7 +11,12 @@
         <el-table-column label="字段数" width="80">
           <template #default="{ row }">{{ row.schema.length }}</template>
         </el-table-column>
-        <el-table-column prop="source_glob" label="来源" min-width="260" show-overflow-tooltip />
+        <el-table-column prop="source_glob" label="来源" min-width="220" show-overflow-tooltip />
+        <el-table-column label="入口" width="100">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click.stop="goList(row)">查看列表</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </el-card>
 
@@ -43,12 +48,20 @@
 
 <script setup>
 import { onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api } from '../api.js';
 
+const router = useRouter();
 const categories = ref([]);
 const drawer = ref(false);
 const current = ref(null);
+
+// 进入该业务对象的列表页（有独立菜单的分类走专用列表，其余走通用列表）
+function goList(row) {
+  const dedicated = { item: '/items', monster: '/monsters', map: '/maps' };
+  router.push(dedicated[row.key] || `/catalog/${row.key}`);
+}
 
 async function open(row) {
   try {

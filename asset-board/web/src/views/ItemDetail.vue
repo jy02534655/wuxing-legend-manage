@@ -1,0 +1,99 @@
+<template>
+  <div v-loading="loading" class="page">
+    <div class="crumbs">
+      <el-button link @click="goList">← 道具/装备</el-button>
+      <span class="sep">/</span>
+      <span class="cur">{{ asset?.name || '加载中…' }}</span>
+    </div>
+
+    <template v-if="asset">
+      <el-card shadow="never" class="head-card">
+        <div class="head">
+          <div class="thumb">
+            <img v-if="asset.preview" :src="mediaUrl(asset.preview.path)" :alt="asset.name" />
+            <span v-else class="none">无图标</span>
+          </div>
+          <div class="info">
+            <div class="title">
+              {{ asset.name }}
+              <el-tag size="small" type="info">{{ asset.biz_key }}</el-tag>
+              <el-tag v-if="asset.data?.item_type" size="small">{{ asset.data.item_type }}</el-tag>
+              <el-tag v-if="asset.status === 'draft'" size="small" type="warning">草稿</el-tag>
+              <el-tag v-else size="small" type="success">已发布</el-tag>
+            </div>
+            <div class="stats">
+              <span v-for="s in asset.stats" :key="s.label"><b>{{ s.label }}</b> {{ s.value }}</span>
+            </div>
+            <div class="meta">
+              来源：{{ asset.source_path || '—' }} · 分类：item（道具）· 本页只显示道具字段，共 {{ asset.schema?.length || 0 }} 个
+            </div>
+          </div>
+          <div class="actions">
+            <el-button @click="goList">返回列表</el-button>
+          </div>
+        </div>
+      </el-card>
+
+      <el-row :gutter="12">
+        <el-col :span="15">
+          <el-card shadow="never" header="属性（常改组默认展开，其余折叠）">
+            <ObjectEditor :asset="asset" @saved="onSaved" />
+          </el-card>
+        </el-col>
+        <el-col :span="9">
+          <RefPanel :asset-id="asset.id" :category="asset.category" :refresh="tick" />
+        </el-col>
+      </el-row>
+    </template>
+
+    <el-empty v-else-if="!loading" description="未找到该道具">
+      <el-button type="primary" @click="goList">返回道具/装备列表</el-button>
+    </el-empty>
+  </div>
+</template>
+
+<script setup>
+import { ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { ElMessage } from 'element-plus';
+import { api, mediaUrl } from '../api.js';
+import ObjectEditor from '../components/ObjectEditor.vue';
+import RefPanel from '../components/RefPanel.vue';
+
+const route = useRoute();
+const router = useRouter();
+const asset = ref(null);
+const loading = ref(false);
+const tick = ref(0);
+
+async function load() {
+  loading.value = true;
+  asset.value = null;
+  try {
+    asset.value = await api(`/assets/${route.params.id}`);
+  } catch (e) {
+    ElMessage.error(e.message);
+  } finally { loading.value = false; }
+}
+function onSaved() { tick.value++; load(); }
+function goList() { router.push('/items'); }
+
+watch(() => route.params.id, load, { immediate: true });
+</script>
+
+<style scoped>
+.crumbs { margin-bottom: 8px; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.crumbs .sep { color: #c0c4cc; }
+.crumbs .cur { color: #606266; }
+.head-card { margin-bottom: 12px; }
+.head { display: flex; gap: 14px; align-items: center; }
+.thumb { width: 84px; height: 84px; background: #f5f7fa; border-radius: 6px; display: flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }
+.thumb img { max-width: 84px; max-height: 84px; image-rendering: pixelated; }
+.thumb .none { color: #c0c4cc; font-size: 12px; }
+.info { flex: 1; min-width: 0; }
+.title { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.stats { margin-top: 6px; display: flex; gap: 16px; font-size: 13px; color: #303133; }
+.stats b { color: #909399; font-weight: 400; margin-right: 2px; }
+.meta { margin-top: 4px; color: #a8abb2; font-size: 12px; }
+.actions { flex: none; }
+</style>

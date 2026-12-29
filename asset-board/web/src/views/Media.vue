@@ -30,7 +30,7 @@
         <div class="name">{{ m.meta.name || m.path }}</div>
         <div class="sub">{{ m.kind }}<span v-if="m.meta.actions"> · {{ m.meta.actions.join('/') }}</span></div>
         <div class="actions">
-          <el-button v-if="m.asset" size="small" type="primary" link @click.stop="editAsset(m.asset)">编辑属性</el-button>
+          <el-button v-if="m.asset" size="small" type="primary" link @click.stop="editAsset(m.asset)">编辑属性 → {{ m.asset.name }}</el-button>
         </div>
       </el-card>
     </div>
@@ -77,8 +77,10 @@ async function load() {
 }
 function reload() { page.value = 1; load(); }
 
+// 素材卡片上的「编辑属性」→ 对应道具 / 怪物 / 地图的详情页（按名称或 Idx 已由 /api/media 匹配好）
 function editAsset(a) {
-  router.push({ path: '/assets', query: { category: a.category, open: a.id } });
+  const base = { item: '/items', monster: '/monsters', map: '/maps' }[a.category];
+  router.push(base ? `${base}/${a.id}` : `/catalog/${a.category}/${a.id}`);
 }
 
 onMounted(load);
