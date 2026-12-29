@@ -32,12 +32,14 @@
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api } from '../api.js';
+import { getProjectId } from '../lib/project.js';
 
 const rows = ref([]);
 const loading = ref(false);
 const entity = ref('');
 const limit = ref(300);
-const entities = ['asset', 'prob_entry', 'prob_table', 'publish_job', 'config_item', 'category', 'backup'];
+// 实体取值由后端给出（与 change_log 实际写入值一致，AB-014）
+const entities = ref([]);
 
 const filtered = computed(() => (entity.value ? rows.value.filter((r) => r.entity === entity.value) : rows.value));
 const fmtTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—');
@@ -45,9 +47,14 @@ const fmtTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—');
 async function load() {
   loading.value = true;
   try {
-    const projects = await api('/projects');
-    const pid = projects[0]?.id;
-    rows.value = pid ? await api(`/projects/${pid}/change-log?limit=${limit.value}`) : [];
+    const pid = getProjectId();
+    if (!pid) { rows.value = []; entities.value = []; return; }
+    const [list, ents] = await Promise.all([
+      api(`/projects/${pid}/change-log?limit=${limit.value}`),
+      api(`/projects/${pid}/change-log/entities`),
+    ]);
+    rows.value = list;
+    entities.value = (ents || []).map((x) => x.entity);
   } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
 }
 onMounted(load);
@@ -56,6 +63,6 @@ onMounted(load);
 <style scoped>
 .bar { margin-bottom: 12px; }
 .bar :deep(.el-card__body) { display: flex; gap: 10px; align-items: center; }
-.total { margin-left: auto; color: #909399; font-size: 12px; }
-.changes { font-size: 12px; color: #606266; word-break: break-all; }
+.total { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
+.changes { font-size: 12px; color: var(--text-secondary); word-break: break-all; }
 </style>

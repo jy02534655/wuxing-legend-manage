@@ -4,6 +4,7 @@
       <b class="cat">{{ editor?.title || category }}</b>
       <el-tag v-if="editor && editor.mapped === false" size="small" type="info">通用分组（按字段 label）</el-tag>
       <el-button v-if="category === 'quest'" size="small" type="primary" plain @click="$router.push('/quests/chain')">任务链视图</el-button>
+      <el-button size="small" type="success" @click="createOpen = true">新建</el-button>
       <el-input v-model="q" placeholder="按名称 / 编号搜索" clearable style="width: 220px" @keyup.enter="reload" @clear="reload" />
       <el-select v-for="f in filters" :key="f.key" v-model="filterVals[f.key]" :placeholder="f.label" clearable filterable style="width: 150px" @change="reload">
         <el-option v-for="o in f.options || []" :key="String(o)" :label="String(o)" :value="o" />
@@ -35,17 +36,22 @@
     <div class="pager">
       <el-pagination v-model:current-page="page" :page-size="limit" :total="total" layout="prev, pager, next, jumper" @current-change="load" />
     </div>
+
+    <AssetCreateDialog v-model="createOpen" :category="category" @created="onCreated" />
   </div>
 </template>
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, qs } from '../api.js';
+import AssetCreateDialog from '../components/AssetCreateDialog.vue';
 
 const route = useRoute();
+const router = useRouter();
 const category = computed(() => route.params.category);
+const createOpen = ref(false);
 const editor = ref(null);
 const rows = ref([]);
 const total = ref(0);
@@ -108,13 +114,17 @@ async function init() {
   } catch (e) { ElMessage.error(e.message); }
   reload();
 }
+function onCreated(asset) {
+  reload();
+  router.push(`/catalog/${category.value}/${asset.id}`);
+}
 watch(category, init, { immediate: true });
 </script>
 
 <style scoped>
-.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #fff; padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
+.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--bg-card); padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
 .cat { font-size: 14px; }
-.total { margin-left: auto; color: #909399; font-size: 12px; }
+.total { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 10px; }
 :deep(.clickable) { cursor: pointer; }
 </style>

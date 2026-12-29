@@ -2,6 +2,7 @@
 import express from 'express';
 import { withProject, badRequest } from './_ctx.js';
 import { getEditorModel } from '../core/mir3.js';
+import { READONLY_BROWSE, READONLY_CATEGORIES } from '../core/publisher.js';
 
 const r = express.Router();
 
@@ -24,7 +25,14 @@ r.get('/:key', (req, res) => withProject(req, res, (project, db) => {
 }));
 
 // 传奇3 语义编辑器模型（模块 A/B）：分组 + 中文标签 + 成对上下限 + 枚举 + 未映射字段
-r.get('/:key/editor', (req, res) => withProject(req, res, (project, db) => getEditorModel(db, req.params.key)));
+r.get('/:key/editor', (req, res) => withProject(req, res, (project, db) => {
+  const model = getEditorModel(db, req.params.key);
+  if (!model) return undefined;
+  // 只读浏览域（.tres 源 / 派生域）：前端据此提示「新建的记录无法发布回源文件」
+  const reason = READONLY_BROWSE[req.params.key]
+    || (READONLY_CATEGORIES.includes(req.params.key) ? '该分类的源文件是 .tres，发布链路只支持 JSON 源文件写回；新建的记录无法发布回源文件（只读浏览）' : '');
+  return { ...model, read_only: !!reason, read_only_reason: reason };
+}));
 
 r.put('/:key', (req, res) => withProject(req, res, (project, db) => {
   const c = db.prepare('SELECT * FROM category_def WHERE key = ?').get(req.params.key);

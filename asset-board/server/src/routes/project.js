@@ -59,6 +59,15 @@ r.post('/:id/import', (req, res) => {
   }
 });
 
+// 变更日志的实体取值：与后端实际写入值一致，前端据此渲染筛选项（AB-014）
+r.get('/:id/change-log/entities', (req, res) => {
+  const p = regGet('SELECT id FROM project WHERE id = ?', [req.params.id]);
+  if (!p) return res.status(404).json({ success: false, errors: [{ field: 'id', message: '项目不存在' }] });
+  const db = getDb(p);
+  const rows = db.prepare('SELECT entity, COUNT(*) c FROM change_log WHERE project_id = ? GROUP BY entity ORDER BY c DESC, entity').all(p.id);
+  res.json({ success: true, data: rows.map((x) => ({ entity: x.entity, count: x.c })) });
+});
+
 r.get('/:id/change-log', (req, res) => {
   const p = regGet('SELECT * FROM project WHERE id = ?', [req.params.id]);
   if (!p) return res.status(404).json({ success: false, errors: [{ field: 'id', message: '项目不存在' }] });

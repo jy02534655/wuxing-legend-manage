@@ -54,6 +54,7 @@
 <script setup>
 import { onMounted, ref, computed } from 'vue';
 import { api } from '../api.js';
+import { getProjectId } from '../lib/project.js';
 
 const categories = ref([]);
 const summary = ref(null);
@@ -75,15 +76,15 @@ const cards = computed(() => [
 
 onMounted(async () => {
   try {
-    const [cats, val, media, prob, cfg, log] = await Promise.all([
-      api('/categories'), api('/validate'), api('/media?limit=1'), api('/prob-tables'), api('/configs?limit=1'), api('/projects'),
+    const pid = getProjectId();
+    const [cats, val, media, prob, cfg] = await Promise.all([
+      api('/categories'), api('/validate'), api('/media?limit=1'), api('/prob-tables'), api('/configs?limit=1'),
     ]);
     categories.value = cats;
     summary.value = val.summary;
     mediaTotal.value = media.total;
     probTotal.value = prob.length;
     configTotal.value = cfg.total;
-    const pid = log[0]?.id;
     if (pid) changes.value = await api(`/projects/${pid}/change-log?limit=20`);
   } catch (e) {
     console.error(e);
@@ -93,6 +94,6 @@ onMounted(async () => {
 
 <style scoped>
 .stat { cursor: pointer; text-align: center; }
-.num { font-size: 26px; font-weight: 700; color: #2f6fed; }
-.lbl { color: #909399; font-size: 12px; margin-top: 4px; }
+.num { font-size: 26px; font-weight: 700; color: var(--accent); }
+.lbl { color: var(--text-secondary); font-size: 12px; margin-top: 4px; }
 </style>

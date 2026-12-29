@@ -41,6 +41,7 @@
 import { onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
+import { getProjectId, pickProject } from '../lib/project.js';
 
 const projectId = ref('');
 const sources = ref([]);
@@ -52,7 +53,7 @@ const backing = ref(false);
 async function refresh() {
   try {
     const ps = await api('/projects');
-    projectId.value = ps[0]?.id || '';
+    projectId.value = pickProject(ps, getProjectId());
     if (!projectId.value) return;
     sources.value = await api(`/projects/${projectId.value}/import-sources`);
     backups.value = await api('/backups');
@@ -104,6 +105,6 @@ onMounted(refresh);
 <style scoped>
 .mb { margin-bottom: 12px; }
 .row { display: flex; gap: 10px; align-items: center; }
-.hint { color: #909399; font-size: 12px; }
+.hint { color: var(--text-secondary); font-size: 12px; }
 .res { font-size: 12px; margin: 0; max-height: 220px; overflow: auto; }
 </style>

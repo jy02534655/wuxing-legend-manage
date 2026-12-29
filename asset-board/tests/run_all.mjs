@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.TEST_PORT || 5299);
@@ -791,6 +791,140 @@ async function main() {
     const newCatsL = Object.keys(achHelperExpected).concat(['codex', 'codex_group', 'dungeon', 'teleport_profile']);
     const driftNewL = driftL.filter((i) => newCatsL.indexOf(i.category) >= 0);
     ok('L8 新增分类无 drift 误报', driftNewL.length === 0, JSON.stringify(driftNewL.slice(0, 3)));
+
+    // ───────── M：管理台 CRUD / 多项目 / 鉴权 / 审计 UI 闭环（AB-PLAN-05）─────────
+    // 前端逻辑抽到 web/src/lib/*.js（纯 JS，可被 Node 直接 import），这里测的是真实代码路径
+    const webMod = async (rel) => await import(pathToFileURL(path.join(ROOT, 'web', 'src', rel)).href);
+    const sessionMod = await webMod('lib/session.js');
+    const projectMod = await webMod('lib/project.js');
+    const apiMod = await webMod('api.js');
+    const formMod = await webMod('lib/assetForm.js');
+    const flowMod = await webMod('lib/renameFlow.js');
+    const mkStore = (m) => ({
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => m.set(k, String(v)),
+      removeItem: (k) => m.delete(k),
+    });
+    const sessMap = new Map();
+    sessionMod.setStorage(mkStore(sessMap));
+    projectMod.setStorage(mkStore(sessMap));
+
+    // M1（TC-05-03）前端把令牌与项目标识带进每个请求
+    sessionMod.setToken('tok-abc');
+    projectMod.setProjectId(pid);
+    const initM = apiMod.buildInit({ method: 'POST', body: { a: 1 } });
+    ok('M1 请求带 Authorization 令牌（AB-016）', initM.headers.authorization === 'Bearer tok-abc', JSON.stringify(initM.headers));
+    ok('M1 请求带项目标识 x-project-id（AB-017）', initM.headers['x-project-id'] === pid, JSON.stringify(initM.headers));
+    sessionMod.clearToken();
+    ok('M1 未登录时不带 Authorization', !apiMod.buildInit({}).headers.authorization, JSON.stringify(apiMod.buildInit({}).headers));
+    ok('M1 401 被标记为需要登录引导（界面弹登录框，不静默失败）', apiMod.apiError(401, { errors: [{ message: '需要 ASSETBOARD_TOKEN' }] }).needsLogin === true, '');
+    sessionMod.setToken('tok-abc');
+
+    // M2（TC-05-02）项目选择：保持当前 / 失效回落
+    ok('M2 项目选择保持当前选择', projectMod.pickProject([{ id: 'p1' }, { id: 'p2' }], 'p2') === 'p2', '');
+    ok('M2 当前选择失效时回落到第一个', projectMod.pickProject([{ id: 'p1' }, { id: 'p2' }], 'p9') === 'p1', '');
+    ok('M2 空列表没有选中项目', projectMod.pickProject([], 'p1') === '', '');
+
+    // M3（TC-05-04）变更日志实体筛选：与后端实际写入值一致
+    const entRes = await j('GET', '/api/projects/' + pid + '/change-log/entities');
+    const entList = (entRes.data || []).map((x) => x.entity);
+    ok('M3 变更日志实体接口可用', entRes.success === true && entList.length > 0, JSON.stringify(entRes.data).slice(0, 200));
+    ok('M3 真实实体值都能筛出（asset / publish / import / config / prob_entry）',
+      ['asset', 'publish', 'import', 'config', 'prob_entry'].every((e) => entList.indexOf(e) >= 0), JSON.stringify(entList));
+    ok('M3 旧的错值不再出现（prob_table / publish_job / config_item / category / backup）',
+      ['prob_table', 'publish_job', 'config_item', 'category', 'backup'].every((e) => entList.indexOf(e) < 0), JSON.stringify(entList));
+    const logsSrc = fs.readFileSync(path.join(ROOT, 'web', 'src', 'views', 'Logs.vue'), 'utf8');
+    ok('M3 前端不再硬编码实体枚举（改由后端下发）',
+      logsSrc.indexOf('change-log/entities') >= 0 && logsSrc.indexOf('publish_job') < 0 && logsSrc.indexOf('config_item') < 0, '');
+
+    // M4（TC-05-01）新建资产：表单逻辑 + 真实落库 + 可编辑 + 可删除
+    const itemEditorM = (await j('GET', '/api/categories/item/editor')).data;
+    const initFormM = formMod.initialForm(itemEditorM);
+    ok('M4 新建表单含主键与名称字段（编辑态只读的主键在新建态可填）',
+      'item_id' in initFormM && 'display_name' in initFormM, JSON.stringify(Object.keys(initFormM).slice(0, 10)));
+    const errsM = formMod.validateForm(itemEditorM, initFormM);
+    ok('M4 主键与名称未填时被拦下', !!errsM.item_id && !!errsM.display_name, JSON.stringify(errsM));
+    const bodyNewM = formMod.buildCreateBody('item', itemEditorM, { item_id: 'zz_ui_created_item', display_name: 'UI新建测试道具' });
+    ok('M4 新建请求体只含 schema 字段且带主键',
+      bodyNewM.category === 'item' && bodyNewM.biz_key === 'zz_ui_created_item' && bodyNewM.data.display_name === 'UI新建测试道具', JSON.stringify(bodyNewM));
+    const createdM = await j('POST', '/api/assets', bodyNewM);
+    ok('M4 新建资产落库成功', createdM.success === true && createdM.data.biz_key === 'zz_ui_created_item', JSON.stringify(createdM).slice(0, 220));
+    const listM = (await j('GET', '/api/assets?category=item&q=zz_ui_created_item')).data;
+    ok('M4 新资产出现在列表里', listM.total >= 1, String(listM.total));
+    const detM = await j('GET', '/api/assets/' + createdM.data.id);
+    ok('M4 新资产可编辑（详情带 schema 与编辑器模型）',
+      detM.success === true && detM.data.data.display_name === 'UI新建测试道具' && detM.data.editor && detM.data.editor.groups.length > 0,
+      JSON.stringify(detM.data && detM.data.data));
+    const delM = await j('DELETE', '/api/assets/' + createdM.data.id + '?force=1');
+    ok('M4 新资产可删除', delM.success === true, JSON.stringify(delM).slice(0, 160));
+
+    // M5（TC-05-05）级联改名：区分「用户取消」与「接口失败」
+    ok('M5 取消确认框识别为用户取消', flowMod.isUserCancel('cancel') === true && flowMod.isUserCancel({ action: 'close' }) === true, '');
+    const refErr = () => { const e = new Error('改主键会影响 3 处引用，需确认同步更新'); e.status = 409; throw e; };
+    const rM1 = await flowMod.saveWithRename({ api: refErr, confirm: async () => { throw new Error('cancel'); }, assetId: 'x', body: { data: {}, biz_key: 'new' } });
+    ok('M5 用户取消 → 明确是「已取消改名」', rM1.outcome === flowMod.CANCELLED && rM1.message === '已取消改名', JSON.stringify(rM1));
+    const cascadeApi = async (p, opts) => {
+      if (!opts || !opts.body || !opts.body.cascade) refErr();
+      const e = new Error('源文件缺少该条目，无法写回'); e.status = 500; throw e;
+    };
+    const rM2 = await flowMod.saveWithRename({ api: cascadeApi, confirm: async () => true, assetId: 'x', body: { data: {}, biz_key: 'new' } });
+    ok('M5 级联接口失败 → 显示服务端真实错误而不是「已取消改名」',
+      rM2.outcome === flowMod.FAILED && rM2.message === '源文件缺少该条目，无法写回' && rM2.message !== '已取消改名', JSON.stringify(rM2));
+    const rM3 = await flowMod.saveWithRename({ api: async () => ({ id: 'x', biz_key: 'new' }), confirm: async () => true, assetId: 'x', body: { data: {} } });
+    ok('M5 正常保存 → saved', rM3.outcome === flowMod.SAVED, JSON.stringify(rM3));
+
+    // M6（TC-05-02 后端）多项目必须显式指定，不能静默取第一个
+    const proj2Dir = path.join(DATA_DIR, 'proj2');
+    fs.mkdirSync(proj2Dir, { recursive: true });
+    const reg2 = await j('POST', '/api/projects', { name: '第二项目', path: proj2Dir });
+    const pid2 = reg2.data && reg2.data.id;
+    ok('M6 第二个项目登记成功', reg2.success === true && !!pid2, JSON.stringify(reg2).slice(0, 200));
+    const noProjM = await j('GET', '/api/assets');
+    ok('M6 多项目且未指定 → 明确报错而非静默取第一个',
+      noProjM.success === false && noProjM.status === 400 && /多个已登记项目/.test(noProjM.errors[0].message) && noProjM.projects && noProjM.projects.length === 2,
+      JSON.stringify(noProjM).slice(0, 260));
+    const withProj1M = await j('GET', '/api/assets?project=' + pid);
+    ok('M6 指定项目后返回该项目的数据', withProj1M.success === true && withProj1M.data.total > 0, String(withProj1M.data && withProj1M.data.total));
+    const withProj2M = await j('GET', '/api/assets?project=' + pid2);
+    ok('M6 切到第二个项目 → 返回的是该项目的库', withProj2M.success === true && withProj2M.data.total === 0, String(withProj2M.data && withProj2M.data.total));
+    const delProj2M = await j('DELETE', '/api/projects/' + pid2);
+    ok('M6 清理第二个项目（恢复单项目状态）', delProj2M.success === true, JSON.stringify(delProj2M).slice(0, 160));
+    const backSingleM = await j('GET', '/api/assets');
+    ok('M6 回到单项目后不再报错', backSingleM.success === true, JSON.stringify(backSingleM).slice(0, 160));
+
+    // M7（TC-05-03 后端）开启 ASSETBOARD_TOKEN：无令牌 401、带令牌 200、健康检查放行
+    const DATA_DIR_T = fs.mkdtempSync(path.join(os.tmpdir(), 'assetboard-tok-'));
+    const PORT_T = 5398;
+    const srvT = spawn(process.execPath, ['src/index.js'], {
+      cwd: path.join(ROOT, 'server'),
+      env: { ...process.env, PORT: String(PORT_T), ASSETBOARD_TOKEN: 'tok-test-123', ASSETBOARD_DATA_DIR: DATA_DIR_T },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      let hT = null;
+      for (let i = 0; i < 40; i++) {
+        try { hT = await fetch('http://127.0.0.1:' + PORT_T + '/api/health').then((r) => r.json()); break; } catch { await sleep(250); }
+      }
+      ok('M7 开启令牌后健康检查放行且告知需要令牌', hT && hT.success === true && hT.data.token_required === true, JSON.stringify(hT));
+      const noTokM = await fetch('http://127.0.0.1:' + PORT_T + '/api/assets');
+      const noTokBodyM = await noTokM.json();
+      ok('M7 无令牌访问业务接口 → 401 且提示需要令牌',
+        noTokM.status === 401 && noTokBodyM.errors && /ASSETBOARD_TOKEN/.test(noTokBodyM.errors[0].message), String(noTokM.status));
+      const authHdr = { 'content-type': 'application/json', authorization: 'Bearer tok-test-123' };
+      const regT = await fetch('http://127.0.0.1:' + PORT_T + '/api/projects', {
+        method: 'POST', headers: authHdr, body: JSON.stringify({ name: '令牌项目', path: PROJECT_PATH }),
+      }).then((r) => r.json());
+      ok('M7 带令牌可登记项目', regT.success === true, JSON.stringify(regT).slice(0, 200));
+      const withTokM = await fetch('http://127.0.0.1:' + PORT_T + '/api/assets', { headers: authHdr });
+      ok('M7 带令牌访问业务接口 → 200', withTokM.status === 200, String(withTokM.status));
+      sessionMod.setToken('tok-test-123');
+      ok('M7 前端带令牌后请求头含 Authorization', apiMod.buildInit({}).headers.authorization === 'Bearer tok-test-123', JSON.stringify(apiMod.buildInit({}).headers));
+      sessionMod.clearToken();
+    } finally {
+      srvT.kill('SIGTERM');
+      await sleep(300);
+      try { fs.rmSync(DATA_DIR_T, { recursive: true, force: true }); } catch { /* noop */ }
+    }
 
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;

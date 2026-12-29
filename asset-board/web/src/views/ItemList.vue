@@ -13,6 +13,7 @@
       <span class="dash">–</span>
       <el-input-number v-model="lvMax" :controls="false" :min="0" placeholder="最大" style="width: 80px" @change="reload" />
       <el-button type="primary" @click="reload">查询</el-button>
+      <el-button type="success" @click="createOpen = true">新建道具</el-button>
       <span class="total">共 {{ total }} 条</span>
     </div>
 
@@ -75,6 +76,8 @@
       <el-pagination v-model:current-page="page" :page-size="limit" :total="total" layout="prev, pager, next, jumper" @current-change="load" />
     </div>
 
+    <AssetCreateDialog v-model="createOpen" category="item" @created="onCreated" />
+
     <el-dialog v-model="batchOpen" title="批量修改结果" width="620px">
       <div class="hint">已修改 {{ batchResult.updated }} 条，跳过 {{ batchResult.skipped.length }} 条（只改库内草稿，需到「系统 → 发布回写」确认 diff 后才会写回源文件）</div>
       <el-table :data="batchResult.preview" size="small" max-height="360" style="margin-top: 8px">
@@ -95,8 +98,10 @@ import { onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, qs, mediaUrl } from '../api.js';
+import AssetCreateDialog from '../components/AssetCreateDialog.vue';
 
 const router = useRouter();
+const createOpen = ref(false);
 const route = useRoute();
 const rows = ref([]);
 const total = ref(0);
@@ -150,6 +155,10 @@ async function load() {
 }
 function reload() { page.value = 1; load(); }
 function go(row) { router.push(`/items/${row.id}`); }
+function onCreated(asset) {
+  reload();
+  router.push(`/items/${asset.id}`);
+}
 
 const batch = reactive({ field: '', op: 'set', value: undefined });
 const batchBusy = ref(false);
@@ -187,13 +196,13 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #fff; padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
-.lbl { color: #606266; font-size: 13px; }
-.dash { color: #909399; }
-.total { margin-left: auto; color: #909399; font-size: 12px; }
-.batch { display: flex; gap: 8px; align-items: center; background: #ecf5ff; border: 1px solid #b3d8ff; padding: 8px 12px; border-radius: 6px; margin-bottom: 10px; font-size: 13px; }
+.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--bg-card); padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
+.lbl { color: var(--text-secondary); font-size: 13px; }
+.dash { color: var(--text-secondary); }
+.total { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
+.batch { display: flex; gap: 8px; align-items: center; background: var(--bg-tertiary); border: 1px solid var(--border); padding: 8px 12px; border-radius: 6px; margin-bottom: 10px; font-size: 13px; }
 .ico { width: 32px; height: 32px; object-fit: contain; image-rendering: pixelated; vertical-align: middle; }
 .pager { display: flex; justify-content: flex-end; margin-top: 10px; }
-.hint { color: #909399; font-size: 12px; }
+.hint { color: var(--text-secondary); font-size: 12px; }
 :deep(.clickable) { cursor: pointer; }
 </style>

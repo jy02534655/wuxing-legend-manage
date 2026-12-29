@@ -111,6 +111,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
+import { saveWithRename, SAVED, CANCELLED } from '../lib/renameFlow.js';
 
 const props = defineProps({ asset: { type: Object, required: true } });
 const emit = defineEmits(['saved']);
@@ -230,20 +231,21 @@ async function save() {
   if (newKey !== undefined && String(newKey) !== props.asset.biz_key) body.biz_key = String(newKey);
   saving.value = true;
   try {
-    const r = await api(`/assets/${props.asset.id}`, { method: 'PUT', body });
-    ElMessage.success('已保存到库（草稿）');
-    emit('saved', r);
-  } catch (e) {
-    if (body.biz_key && /引用/.test(e.message || '')) {
-      try {
-        await ElMessageBox.confirm(`${e.message}。是否同步更新全部引用？`, '改编号影响引用', { type: 'warning', confirmButtonText: '同步更新', cancelButtonText: '取消' });
-        const r = await api(`/assets/${props.asset.id}`, { method: 'PUT', body: { ...body, cascade: true } });
-        ElMessage.success('已改名并级联更新引用（草稿）');
-        emit('saved', r);
-        return;
-      } catch { saveError.value = '已取消改名'; return; }
+    // 区分「用户取消」与「接口失败」：接口失败必须显示服务端返回的真实错误（AB-015）
+    const res = await saveWithRename({
+      api,
+      confirm: (msg) => ElMessageBox.confirm(`${msg}。是否同步更新全部引用？`, '改编号影响引用', { type: 'warning', confirmButtonText: '同步更新', cancelButtonText: '取消' }),
+      assetId: props.asset.id,
+      body,
+    });
+    if (res.outcome === SAVED) {
+      ElMessage.success(res.cascaded ? '已改名并级联更新引用（草稿）' : '已保存到库（草稿）');
+      emit('saved', res.asset);
+    } else if (res.outcome === CANCELLED) {
+      saveError.value = res.message || '已取消改名';
+    } else {
+      saveError.value = res.message || '保存失败';
     }
-    saveError.value = e.message;
   } finally { saving.value = false; }
 }
 </script>
@@ -251,15 +253,15 @@ async function save() {
 <style scoped>
 .grp-title { font-weight: 600; }
 .pair { display: flex; align-items: center; gap: 8px; }
-.dash { color: #909399; }
-.hint { color: #a8abb2; font-size: 11px; line-height: 16px; }
-.unmapped { margin: 8px 0; padding: 8px; background: #fafafa; border-radius: 6px; }
-.unmapped-title { font-size: 12px; color: #909399; margin-bottom: 4px; }
+.dash { color: var(--text-secondary); }
+.hint { color: var(--text-secondary); font-size: 11px; line-height: 16px; }
+.unmapped { margin: 8px 0; padding: 8px; background: var(--bg-tertiary); border-radius: 6px; }
+.unmapped-title { font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
 .actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
 .mono :deep(textarea) { font-family: Consolas, monospace; font-size: 12px; }
 .list-edit { width: 100%; }
 .list-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 .sub-edit { width: 100%; }
 .sub-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
-.sub-lbl { color: #909399; font-size: 12px; }
+.sub-lbl { color: var(--text-secondary); font-size: 12px; }
 </style>

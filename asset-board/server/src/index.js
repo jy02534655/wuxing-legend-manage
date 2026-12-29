@@ -58,7 +58,7 @@ if (TOKEN) {
 // 项目上下文（media/file 等需要）
 app.use('/api', (req, res, next) => { req.project = findProject(req); next(); });
 
-app.get('/api/health', (req, res) => res.json({ success: true, data: { ok: true, name: 'asset-board', time: new Date().toISOString() } }));
+app.get('/api/health', (req, res) => res.json({ success: true, data: { ok: true, name: 'asset-board', time: new Date().toISOString(), token_required: !!TOKEN } }));
 app.use('/api/projects', projectRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/assets', assetRoutes);

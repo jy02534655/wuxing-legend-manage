@@ -1,86 +1,186 @@
 <template>
-  <el-container class="app">
-    <el-aside width="212px" class="side">
-      <div class="brand">asset-board<span>素材管理台</span></div>
-      <el-menu :default-active="active" :default-openeds="opened" router class="menu">
-        <el-menu-item index="/overview">总览</el-menu-item>
-        <el-menu-item index="/items">道具 / 装备</el-menu-item>
-        <el-menu-item index="/monsters">怪物</el-menu-item>
-        <el-menu-item index="/media">素材</el-menu-item>
-        <el-menu-item index="/maps">地图 / 刷怪</el-menu-item>
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="top-bar-left">
+        <el-button class="collapse-btn" :icon="sidebarCollapsed ? Expand : Fold" text @click="sidebarCollapsed = !sidebarCollapsed" />
+        <div class="logo">
+          <span class="logo__mark">◆</span>
+          <span>asset-board</span>
+        </div>
+      </div>
+      <div class="top-bar-right">
+        <el-select
+          v-model="projectId"
+          size="small"
+          style="width: 180px"
+          placeholder="选择项目"
+          title="当前项目：所有请求都会带上该项目的标识"
+          @change="onProject"
+        >
+          <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
+        </el-select>
+        <el-select v-model="theme" size="small" style="width:110px" @change="applyTheme">
+          <el-option v-for="t in themeOptions" :key="t.value" :label="t.label" :value="t.value" />
+        </el-select>
+        <el-tag v-if="tokenRequired && !hasToken" size="small" type="danger" style="cursor: pointer" @click="loginOpen = true">未登录</el-tag>
+        <el-button v-else-if="tokenRequired" size="small" link @click="loginOpen = true">令牌已启用</el-button>
+      </div>
+    </header>
 
-        <el-sub-menu index="system">
-          <template #title>系统</template>
-          <el-menu-item index="/system/publish">发布回写</el-menu-item>
-          <el-menu-item index="/system/import">导入与备份（快照）</el-menu-item>
-          <el-menu-item index="/system/validate">校验中心</el-menu-item>
-          <el-menu-item index="/system/prob">概率表</el-menu-item>
-          <el-menu-item index="/system/configs">配置项</el-menu-item>
-          <el-menu-item index="/system/categories">分类与字段</el-menu-item>
-          <el-menu-item index="/system/logs">变更日志</el-menu-item>
-          <el-sub-menu index="others">
-            <template #title>其他分类</template>
-            <el-menu-item v-for="c in others" :key="c.key" :index="`/catalog/${c.key}`">
-              {{ c.name }}<span class="cnt">{{ c.asset_count }}</span>
-            </el-menu-item>
-          </el-sub-menu>
-        </el-sub-menu>
-      </el-menu>
-    </el-aside>
-    <el-container>
-      <el-header class="head">
-        <b>{{ $route.meta.title || 'asset-board' }}</b>
-        <span class="hint">本机 · 按业务对象管理（道具 / 怪物 / 素材 / 地图 / 系统）</span>
-      </el-header>
-      <el-main class="main">
-        <router-view />
-      </el-main>
-    </el-container>
-  </el-container>
+    <div class="app-body">
+      <aside class="sidebar" :class="{ collapsed: sidebarCollapsed }">
+        <nav class="sidebar-nav">
+          <router-link
+            v-for="key in navOrder"
+            :key="key"
+            :to="ALL_NAV_ITEMS[key].path"
+            class="nav-item"
+            :class="{ active: isActive(ALL_NAV_ITEMS[key].path) }"
+            :title="ALL_NAV_ITEMS[key].label"
+          >
+            <el-icon class="nav-icon"><component :is="ALL_NAV_ITEMS[key].icon" /></el-icon>
+            <span v-show="!sidebarCollapsed" class="nav-label">{{ ALL_NAV_ITEMS[key].label }}</span>
+          </router-link>
+
+          <div v-show="!sidebarCollapsed" v-if="others.length" class="nav-divider" />
+          <router-link
+            v-for="c in others"
+            :key="c.key"
+            :to="`/catalog/${c.key}`"
+            class="nav-item"
+            :class="{ active: isActive(`/catalog/${c.key}`) }"
+            :title="c.name"
+          >
+            <el-icon class="nav-icon"><component :is="MoreFilled" /></el-icon>
+            <span v-show="!sidebarCollapsed" class="nav-label">{{ c.name }}</span>
+            <span v-show="!sidebarCollapsed" class="nav-count">{{ c.asset_count }}</span>
+          </router-link>
+        </nav>
+      </aside>
+
+      <main class="content">
+        <router-view v-slot="{ Component }">
+          <transition name="fade-page" mode="out-in">
+            <component :is="Component" />
+          </transition>
+        </router-view>
+      </main>
+    </div>
+  </div>
+
+  <!-- 令牌登录：服务端开了 ASSETBOARD_TOKEN 后，未带令牌时给明确引导，而不是静默 401 -->
+  <el-dialog v-model="loginOpen" title="需要访问令牌" width="420px">
+    <div class="hint">服务端已启用 ASSETBOARD_TOKEN，请输入令牌后继续（只保存在当前标签页会话中）。</div>
+    <el-input
+      v-model="tokenInput"
+      type="password"
+      show-password
+      placeholder="ASSETBOARD_TOKEN"
+      style="margin-top: 10px"
+      @keyup.enter="doLogin"
+    />
+    <div v-if="loginError" class="err">{{ loginError }}</div>
+    <template #footer>
+      <el-button @click="loginOpen = false">稍后</el-button>
+      <el-button type="primary" @click="doLogin">登录</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
+import { Fold, Expand, MoreFilled } from '@element-plus/icons-vue';
 import { api } from './api.js';
+import { getToken, setToken } from './lib/session.js';
+import { getProjectId, setProjectId, pickProject } from './lib/project.js';
+import { ALL_NAV_ITEMS, NAV_ORDER, DEDICATED } from './navigation.js';
 
 const route = useRoute();
+const sidebarCollapsed = ref(false);
+
+const themeOptions = [
+  { value: 'light', label: '暖白' },
+  { value: 'sage', label: '森林' },
+  { value: 'ocean', label: '海洋' },
+  { value: 'dark', label: '暗黑' },
+];
+const theme = ref('light');
+const applyTheme = (val) => {
+  const html = document.documentElement;
+  html.setAttribute('data-theme', val);
+  if (val === 'dark') html.classList.add('dark');
+  else html.classList.remove('dark');
+  localStorage.setItem('assetboard-theme', val);
+};
+
+const projects = ref([]);
+const projectId = ref(getProjectId());
+const tokenRequired = ref(false);
+const hasToken = ref(!!getToken());
+const loginOpen = ref(false);
+const tokenInput = ref('');
+const loginError = ref('');
+
 const cats = ref([]);
-// 已有独立一级菜单的分类不重复出现在「其他分类」里
-const DEDICATED = new Set(['item', 'monster', 'map', 'spawn']);
 const others = computed(() => cats.value.filter((c) => !DEDICATED.has(c.key)));
 
-const active = computed(() => {
-  const m = route.meta.menu;
-  if (typeof m === 'function') return m(route);
-  return m || route.path;
-});
-const opened = computed(() => {
-  const list = ['system'];
-  if (String(active.value).startsWith('/catalog/')) list.push('others');
-  return list;
-});
+const navOrder = NAV_ORDER;
+
+const isActive = (path) => {
+  if (route.path === path) return true;
+  if (path !== '/overview' && route.path.startsWith(path + '/')) return true;
+  return false;
+};
+
+function onProject(id) {
+  setProjectId(id);
+  location.reload();
+}
+
+async function doLogin() {
+  const t = String(tokenInput.value || '').trim();
+  if (!t) { loginError.value = '请输入令牌'; return; }
+  setToken(t);
+  try {
+    await api('/categories');
+    hasToken.value = true;
+    loginOpen.value = false;
+    loginError.value = '';
+    location.reload();
+  } catch (e) {
+    setToken('');
+    hasToken.value = false;
+    loginError.value = e.message || '令牌无效';
+  }
+}
+
+if (typeof globalThis.addEventListener === 'function') {
+  globalThis.addEventListener('assetboard:unauthorized', () => { loginOpen.value = true; });
+}
 
 onMounted(async () => {
+  const saved = localStorage.getItem('assetboard-theme') || 'light';
+  theme.value = saved;
+  applyTheme(saved);
+  try {
+    const h = await api('/health');
+    tokenRequired.value = !!(h && h.token_required);
+  } catch { /* 忽略 */ }
+  if (tokenRequired.value && !getToken()) loginOpen.value = true;
+  try {
+    const ps = await api('/projects');
+    projects.value = ps;
+    const pick = pickProject(ps, getProjectId());
+    if (pick) { setProjectId(pick); projectId.value = pick; }
+  } catch { /* 忽略 */ }
   try { cats.value = await api('/categories'); } catch { /* 菜单保持静态项 */ }
 });
 </script>
 
 <style>
-html, body, #app { height: 100%; margin: 0; }
-.app { height: 100%; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
-.side { background: #1f2329; color: #fff; overflow-y: auto; }
-.brand { padding: 16px 18px; font-size: 18px; font-weight: 700; letter-spacing: 0.5px; }
-.brand span { display: block; font-size: 12px; font-weight: 400; color: #9aa4b2; margin-top: 2px; }
-.menu { border-right: none; background: transparent; }
-.menu .el-menu-item, .menu .el-sub-menu__title { color: #c9d1d9; height: 42px; line-height: 42px; }
-.menu .el-menu-item.is-active { color: #fff; background: #2f6fed; }
-.menu .el-menu-item:hover, .menu .el-sub-menu__title:hover { background: #2a2f36; }
-.menu .el-sub-menu .el-menu-item { background: #171a1e; }
-.menu .el-sub-menu .el-menu-item.is-active { background: #2f6fed; }
-.menu .el-sub-menu .el-sub-menu .el-menu-item { background: #121417; }
-.cnt { margin-left: 6px; color: #7d8794; font-size: 11px; }
-.head { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #ebeef5; background: #fff; }
-.hint { color: #909399; font-size: 12px; }
-.main { background: #f5f7fa; overflow: auto; }
+.logo { display: flex; align-items: center; gap: 6px; }
+.logo__mark { color: var(--accent); font-size: 16px; }
+.hint { color: var(--text-secondary); font-size: 12px; }
+.err { color: var(--danger); font-size: 13px; margin-top: 8px; }
 </style>

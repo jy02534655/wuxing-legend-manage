@@ -15,6 +15,7 @@
       <span class="dash">–</span>
       <el-input-number v-model="expMax" :controls="false" :min="0" placeholder="最大" style="width: 80px" @change="reload" />
       <el-button type="primary" @click="reload">查询</el-button>
+      <el-button type="success" @click="createOpen = true">新建怪物</el-button>
       <span class="total">共 {{ total }} 条</span>
     </div>
 
@@ -68,14 +69,20 @@
     <div class="pager">
       <el-pagination v-model:current-page="page" :page-size="limit" :total="total" layout="prev, pager, next, jumper" @current-change="load" />
     </div>
+
+    <AssetCreateDialog v-model="createOpen" category="monster" @created="onCreated" />
   </div>
 </template>
 
 <script setup>
 import { onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, qs, mediaUrl } from '../api.js';
+import AssetCreateDialog from '../components/AssetCreateDialog.vue';
 
+const router = useRouter();
+const createOpen = ref(false);
 const rows = ref([]);
 const total = ref(0);
 const page = ref(1);
@@ -112,16 +119,20 @@ async function load() {
   } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
 }
 function reload() { page.value = 1; load(); }
+function onCreated(asset) {
+  reload();
+  router.push(`/monsters/${asset.id}`);
+}
 onMounted(load);
 </script>
 
 <style scoped>
-.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #fff; padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
-.lbl { color: #606266; font-size: 13px; }
-.dash { color: #909399; }
-.total { margin-left: auto; color: #909399; font-size: 12px; }
+.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--bg-card); padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
+.lbl { color: var(--text-secondary); font-size: 13px; }
+.dash { color: var(--text-secondary); }
+.total { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
 .ico { width: 40px; height: 40px; object-fit: contain; image-rendering: pixelated; vertical-align: middle; }
-.sub { color: #909399; font-size: 12px; }
+.sub { color: var(--text-secondary); font-size: 12px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 10px; }
 :deep(.clickable) { cursor: pointer; }
 </style>
