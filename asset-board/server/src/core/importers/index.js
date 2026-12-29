@@ -2,7 +2,7 @@
 // 约定：只读源文件；幂等 upsert（按 (category, biz_key)）；文件里没有的条目不动。
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTres } from '../tres.js';
+import { parseTres, TRES_CONFIG_FILES, tresConfigRel } from '../tres.js';
 import { inferSchema, defaultListColumns } from '../schemaGen.js';
 import { nowIso, newId, sha256, logChange } from '../db.js';
 import { JSON_SOURCE_MAP, entryHash } from '../sourceIndex.js';
@@ -307,7 +307,8 @@ function loadConfigs(ctx) {
     const raw = readJson(ctx.projectPath, bs); const h = fileHash(ctx.projectPath, bs);
     for (const [cls, v] of Object.entries(raw)) configs.push({ key: `base_stat.${cls}`, group_key: '数值/职业', value_type: 'json', value: v, source_path: bs, source_hash: h });
   }
-  for (const [name, relPath] of [['exp_table', `${R}/exp_table.tres`], ['set_bonuses', `${R}/set_bonuses.tres`], ['skill_progression', `${R}/skill_progression.tres`], ['equip_visual_config', `${R}/equip_visual_config.tres`], ['death_penalty', `${R}/death_penalty.tres`]]) {
+  for (const name of TRES_CONFIG_FILES) {
+    const relPath = tresConfigRel(name);
     const full = path.join(ctx.projectPath, relPath);
     if (!fs.existsSync(full)) continue;
     const text = fs.readFileSync(full, 'utf8');

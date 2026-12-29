@@ -2,6 +2,10 @@
 import express from 'express';
 import { newId, nowIso, logChange } from '../core/db.js';
 import { withProject, badRequest } from './_ctx.js';
+import { CONFIG_WRITABLE, TRES_CONFIG_WRITABLE } from '../core/publisher.js';
+
+// 可发布口径：JSON 配置源（balance / base_stat）+ .tres 数值表（A5）
+const writableSource = (file) => !!(file && (CONFIG_WRITABLE[file] || TRES_CONFIG_WRITABLE[file]));
 
 const r = express.Router();
 
@@ -30,7 +34,7 @@ r.get('/', (req, res) => withProject(req, res, (project, db) => {
   const page = Math.max(Number(req.query.page || 1), 1);
   const slice = hasPaging ? rows.slice((page - 1) * limit, page * limit) : rows;
   return {
-    items: slice.map((x) => ({ ...x, value: JSON.parse(x.value) })),
+    items: slice.map((x) => ({ ...x, value: JSON.parse(x.value), writable: writableSource(x.source_path) })),
     total: rows.length, page, limit, paginated: hasPaging, has_more: hasPaging ? page * limit < rows.length : false,
   };
 }));
@@ -40,7 +44,7 @@ r.get('/:key', (req, res) => withProject(req, res, (project, db) => {
                           FROM config_item i LEFT JOIN config_def d ON d.key = i.key
                           WHERE i.project_id = ? AND i.key = ?`).get(project.id, req.params.key);
   if (!row) return undefined;
-  return { ...row, value: JSON.parse(row.value) };
+  return { ...row, value: JSON.parse(row.value), writable: writableSource(row.source_path) };
 }));
 
 // 历史版本（config_history，按版本号倒序）

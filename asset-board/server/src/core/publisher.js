@@ -8,6 +8,7 @@ import { detectFingerprint, serializeWithFingerprint, describeFingerprint } from
 import { JSON_SOURCE_MAP, locateEntry, entryHash, rootEntries } from './sourceIndex.js';
 import { collectEdges, rewriteReferences, monsterKind } from './relations.js';
 import { groupRows, replaceDropGroup } from './originalMonsters.js';
+import { parseTres, writeTresFields, TRES_CONFIG_FILES, tresConfigRel, deepEqual } from './tres.js';
 
 // JSON 可写回的分类：文件、根节点、主键
 // 与 sourceIndex.JSON_SOURCE_MAP 同一份定义：漂移判定与发布写回必须用同一套定位规则
@@ -37,6 +38,17 @@ export const CONFIG_WRITABLE = {
   'resources/data/base_stat.json': { file: 'resources/data/base_stat.json', prefix: 'base_stat.' },
 };
 
+// A5：.tres 数值表可写回（字段级写回：保留注释 / 顺序 / 格式指纹）
+// 台账里每个 .tres 数值表是一条 config_item，value = 整个 resource（去掉 script）
+export const TRES_CONFIG_WRITABLE = {};
+for (const name of TRES_CONFIG_FILES) {
+  const file = tresConfigRel(name);
+  TRES_CONFIG_WRITABLE[file] = { file, key: name, kind: 'tres' };
+}
+
+/** 该源文件是否是 .tres 数值表（写回走字段级 writer，不走 JSON 重排） */
+export const isTresSource = (file) => !!TRES_CONFIG_WRITABLE[file];
+
 function configPath(key, w) {
   return String(key).slice(w.prefix.length).split('.').filter((x) => x !== '');
 }
@@ -60,7 +72,19 @@ function loadFile(files, project, file) {
   if (!files.has(file)) {
     const abs = path.join(project.path, file);
     const text = fs.readFileSync(abs, 'utf8');
-    files.set(file, { path: file, json: JSON.parse(text.replace(/^\uFEFF/, '')), sha: sha256(text), changes: [] });
+    files.set(file, { path: file, kind: 'json', json: JSON.parse(text.replace(/^\uFEFF/, '')), sha: sha256(text), changes: [] });
+  }
+  return files.get(file);
+}
+
+// .tres 数值表：读原文 + 解析 resource（去掉 script，script 是资源绑定不是配置字段）
+function loadTresFile(files, project, file) {
+  if (!files.has(file)) {
+    const abs = path.join(project.path, file);
+    const text = fs.readFileSync(abs, 'utf8');
+    const { resource } = parseTres(text);
+    delete resource.script;
+    files.set(file, { path: file, kind: 'tres', text, resource, sha: sha256(text), changes: [] });
   }
   return files.get(file);
 }
@@ -203,11 +227,25 @@ export function computePublishDiff(project, db, opts = {}) {
                                   WHERE i.project_id = ? ORDER BY i.key`).all(project.id);
       for (const row of cfgRows) {
         const w = CONFIG_WRITABLE[row.source_path];
-        if (!w) continue;
+        const tw = TRES_CONFIG_WRITABLE[row.source_path];
+        if (!w && !tw) continue;
         const cid = `cfg:${row.key}`;
         if (only && !only.has(cid)) continue;
         let val;
         try { val = JSON.parse(row.value); } catch { continue; }
+        // A5：.tres 数值表 —— 台账值 = 整个 resource（去掉 script），与文件逐字段比对
+        if (tw) {
+          const f = loadTresFile(files, project, tw.file);
+          const fileVal = f.resource;
+          if (deepEqual(fileVal, val)) continue;
+          f.changes.push({
+            asset_id: cid, category: 'config', biz_key: row.key, name: row.label || row.key, is_new: false,
+            changes: [{ field: row.key, label: row.label || row.key, old: fileVal, new: val }],
+            data: JSON.stringify({ key: row.key, kind: 'tres', value: val }),
+          });
+          totalChanges++;
+          continue;
+        }
         const f = loadFile(files, project, w.file);
         const segs = configPath(row.key, w);
         const fileVal = getPath(f.json, segs);
@@ -280,6 +318,7 @@ function applyToJson(json, w, changes) {
 const writableOf = (file) => Object.values(WRITABLE).find((x) => x.file === file)
   || Object.values(PROB_WRITABLE).find((x) => x.file === file)
   || configWritableOf(file)
+  || TRES_CONFIG_WRITABLE[file]
   || (DROP_GROUP_WRITABLE.file === file ? DROP_GROUP_WRITABLE : null);
 
 // 用内存里的原文把文件还原（发布中途失败时回滚已写文件）
@@ -359,8 +398,20 @@ export function publish(project, db, opts = {}) {
     const originalText = fs.readFileSync(abs, 'utf8');
     const beforeHash = sha256(originalText);
     const fp = detectFingerprint(originalText);
-    const json = applyToJson(JSON.parse(originalText.replace(/^\uFEFF/, '')), w, f.changes);
-    const newText = serializeWithFingerprint(json, fp);
+    let newText;
+    if (isTresSource(f.path)) {
+      // A5：.tres 数值表 —— 字段级写回（只重写变化的字段；注释 / 顺序 / 格式指纹原样）
+      const tresFields = {};
+      for (const c of f.changes) {
+        if (!String(c.asset_id).startsWith('cfg:')) continue;
+        const d = JSON.parse(c.data);
+        if (d.kind === 'tres' && d.value && typeof d.value === 'object') Object.assign(tresFields, d.value);
+      }
+      newText = writeTresFields(originalText, tresFields);
+    } else {
+      const json = applyToJson(JSON.parse(originalText.replace(/^\uFEFF/, '')), w, f.changes);
+      newText = serializeWithFingerprint(json, fp);
+    }
     plans.push({
       f, w, abs, originalText, beforeHash, fp, newText,
       afterHash: sha256(newText),
@@ -480,8 +531,14 @@ export function rollbackPublish(project, db, jobId) {
         const key = String(id).slice(4);
         const cw = configWritableOf(f.path);
         let val = null;
-        if (restoredJson && cw) val = getPath(restoredJson, configPath(key, cw));
-        if (val !== undefined) {
+        if (cw && restoredJson) val = getPath(restoredJson, configPath(key, cw));
+        if (!cw && isTresSource(f.path)) {
+          // A5：.tres 数值表 —— 值从回滚后的文件重新解析（去掉 script）
+          const back = parseTres(text).resource || {};
+          delete back.script;
+          db.prepare('UPDATE config_item SET value=?, status=?, source_hash=?, updated_at=? WHERE project_id=? AND key=?')
+            .run(JSON.stringify(back), 'published', hash, nowIso(), project.id, key);
+        } else if (val !== undefined) {
           db.prepare('UPDATE config_item SET value=?, status=?, source_hash=?, updated_at=? WHERE project_id=? AND key=?')
             .run(JSON.stringify(val), 'published', hash, nowIso(), project.id, key);
         } else {

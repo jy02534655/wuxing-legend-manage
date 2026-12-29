@@ -221,3 +221,244 @@ function construct(name, args) {
       return { __type: name, args };
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────
+// A5 · .tres 字段级写回（数值表可发布）
+//
+// 约束：
+//   1. 只重写「值真的变了」的字段；其余字段的字节（含注释 / 空行 / 顺序 / 缩进）原样保留
+//   2. 保留原字面量形态：PackedInt64Array(...) 仍是 PackedInt64Array(...)，不会被写成普通数组
+//   3. 保留格式指纹：CRLF / LF、末尾换行、BOM 原样
+//   4. [resource] 之前的头部（gd_resource / ext_resource / sub_resource）与其余段完全不动
+// ─────────────────────────────────────────────────────────────────────
+
+/** 5 个 .tres 数值表：与 importers 的配置导入口径一致（单一来源） */
+export const TRES_CONFIG_FILES = ['exp_table', 'set_bonuses', 'skill_progression', 'equip_visual_config', 'death_penalty'];
+
+/** 数值表对应的相对路径 */
+export const tresConfigRel = (name) => `resources/data/${name}.tres`;
+
+/** 深比较（对象键序无关）：判断字段值是否真的变了 */
+export function deepEqual(a, b) {
+  if (a === b) return true;
+  if (typeof a !== typeof b) return false;
+  if (a === null || b === null || typeof a !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    return a.every((x, i) => deepEqual(x, b[i]));
+  }
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
+}
+
+const TRES_FIELD_RE = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
+
+/** 拆成内容行（不带换行符），同时记下 BOM / 末尾换行 / 换行风格 */
+function splitContent(text) {
+  const src = String(text ?? '');
+  const bom = src.charCodeAt(0) === 0xfeff;
+  const body = bom ? src.slice(1) : src;
+  const eol = body.includes('\r\n') ? '\r\n' : '\n';
+  const trailingNewline = /\r?\n$/.test(body);
+  const lines = body.replace(/\r?\n$/, '').split(/\r\n|\n/);
+  return { bom, eol, trailingNewline, lines };
+}
+
+/** 一行里的括号净深度（字符串内的括号不算） */
+function depthDelta(s) {
+  let d = 0; let inStr = false; let quote = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) {
+      if (c === '\\') { i++; continue; }
+      if (c === quote) inStr = false;
+      continue;
+    }
+    if (c === '"' || c === "'") { inStr = true; quote = c; continue; }
+    if (c === '[' || c === '{' || c === '(') d++;
+    else if (c === ']' || c === '}' || c === ')') d--;
+  }
+  return d;
+}
+
+/** 定位 [resource] 段 */
+function findResourceSection(lines) {
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*\[resource\]\s*$/.test(lines[i])) { start = i; break; }
+  }
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^\s*\[[^\]]+\]/.test(lines[i])) { end = i; break; }
+  }
+  return { start, end };
+}
+
+/**
+ * 把 [resource] 段拆成字段条目。
+ * 每个条目 = 前置注释 / 空行 + 字段行（值可跨多行）。
+ */
+function parseEntries(sectionLines) {
+  const entries = [];
+  let pending = [];
+  let cur = null;
+  let depth = 0;
+  const flush = () => {
+    if (!cur) return;
+    cur.valueText = cur.lines.length > 1
+      ? cur.raw + '\n' + cur.lines.slice(1).join('\n')
+      : cur.raw;
+    entries.push(cur);
+    cur = null;
+    depth = 0;
+  };
+  for (const line of sectionLines) {
+    if (!cur) {
+      const t = line.trim();
+      if (t === '' || t.startsWith('#')) { pending.push(line); continue; }
+      const m = TRES_FIELD_RE.exec(line);
+      if (!m) { pending.push(line); continue; }
+      cur = { key: m[1], prefix: pending, raw: m[2], lines: [line] };
+      pending = [];
+      depth = depthDelta(m[2]);
+      if (depth <= 0) flush();
+      continue;
+    }
+    cur.lines.push(line);
+    depth += depthDelta(line);
+    if (depth <= 0) flush();
+  }
+  flush();
+  return { entries, trailing: pending };
+}
+
+/** 缩进单位：取文件里第一个缩进行的前导空白（默认 4 空格） */
+function detectIndentUnit(lines) {
+  for (const line of lines) {
+    const m = /^([ \t]+)\S/.exec(line);
+    if (m) return m[1];
+  }
+  return '    ';
+}
+
+/** 字面量形态：ctor（PackedInt64Array / Vector2 …）或普通数组 / 字典 / 标量 */
+function detectShape(valueText) {
+  const t = String(valueText || '').trim();
+  const ctor = /^([A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?)\s*\(/.exec(t);
+  if (ctor) return { kind: 'ctor', ctor: ctor[1] };
+  if (t.startsWith('[')) return { kind: 'array' };
+  if (t.startsWith('{')) return { kind: 'dict' };
+  return { kind: 'scalar' };
+}
+
+function quoteTres(s) {
+  return '"' + String(s)
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/\t/g, '\\t') + '"';
+}
+
+function renderScalar(v) {
+  if (v === null || v === undefined) return 'null';
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '0';
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (typeof v === 'string') return quoteTres(v);
+  return quoteTres(JSON.stringify(v));
+}
+
+/** Packed* 构造器与新值的元素类型是否仍然匹配 */
+function packedCompatible(ctor, arr) {
+  const c = String(ctor);
+  const ints = /^Packed(?:Int|Byte)/.test(c);
+  const floats = /^PackedFloat/.test(c);
+  const strings = /^PackedString/.test(c);
+  if (ints) return arr.every((x) => typeof x === 'number' && Number.isInteger(x));
+  if (floats) return arr.every((x) => typeof x === 'number');
+  if (strings) return arr.every((x) => typeof x === 'string');
+  return false;
+}
+
+/**
+ * 按 Godot 文本资源格式渲染一个值。
+ * @param {any} v 值
+ * @param {string} indentUnit 缩进单位
+ * @param {number} level 当前层级
+ * @param {object|null} shape 原字面量形态（保持 PackedInt64Array / Array[Dictionary] 等）
+ */
+function renderValue(v, indentUnit, level, shape) {
+  const pad = indentUnit.repeat(level);
+  if (Array.isArray(v)) {
+    if (shape && shape.kind === 'ctor' && /^Packed/.test(shape.ctor) && packedCompatible(shape.ctor, v)) {
+      return shape.ctor + '(' + v.map(renderScalar).join(', ') + ')';
+    }
+    if (shape && shape.kind === 'ctor' && /^Array\[/.test(shape.ctor)) {
+      const inner = shape.ctor + '(' + renderValue(v, indentUnit, level, null) + ')';
+      return inner;
+    }
+    if (!v.length) return '[]';
+    const inner = pad + indentUnit;
+    const parts = v.map((x) => inner + renderValue(x, indentUnit, level + 1, null));
+    return '[\n' + parts.join(',\n') + '\n' + pad + ']';
+  }
+  if (v && typeof v === 'object') {
+    const keys = Object.keys(v);
+    if (!keys.length) return '{}';
+    const inner = pad + indentUnit;
+    const parts = keys.map((k) => inner + quoteTres(k) + ': ' + renderValue(v[k], indentUnit, level + 1, null));
+    return '{\n' + parts.join(',\n') + '\n' + pad + '}';
+  }
+  return renderScalar(v);
+}
+
+/**
+ * .tres 字段级写回。
+ * @param {string} text 源文件全文
+ * @param {Record<string, any>} fields 新的顶层字段集合（不含 script）
+ * @returns {string} 写回后的全文
+ */
+export function writeTresFields(text, fields) {
+  const { bom, eol, trailingNewline, lines } = splitContent(text);
+  const sec = findResourceSection(lines);
+  if (!sec) throw new Error('writeTresFields: 找不到 [resource] 段');
+  const { entries, trailing } = parseEntries(lines.slice(sec.start + 1, sec.end));
+  const indentUnit = detectIndentUnit(lines);
+  const oldRes = parseTres(text).resource || {};
+
+  const out = [];
+  for (let i = 0; i <= sec.start; i++) out.push(lines[i]);
+
+  const seen = new Set();
+  for (const e of entries) {
+    if (e.key === 'script') { out.push(...e.prefix, ...e.lines); continue; } // 脚本绑定不是配置字段：原样保留
+    if (!Object.prototype.hasOwnProperty.call(fields, e.key)) continue;    // 台账里已删掉的字段：连同其注释一起移除
+    seen.add(e.key);
+    if (deepEqual(oldRes[e.key], fields[e.key])) { out.push(...e.prefix, ...e.lines); continue; } // 没变 → 字节原样
+    const rendered = renderValue(fields[e.key], indentUnit, 0, detectShape(e.valueText));
+    const vlines = rendered.split('\n');
+    out.push(...e.prefix);
+    out.push(e.key + ' = ' + vlines[0]);
+    for (let i = 1; i < vlines.length; i++) out.push(vlines[i]);
+  }
+
+  // 台账里有、文件里没有的字段：追加到 [resource] 段末尾
+  for (const [k, v] of Object.entries(fields || {})) {
+    if (seen.has(k) || k === 'script' || v === undefined) continue;
+    const rendered = renderValue(v, indentUnit, 0, null);
+    const vlines = rendered.split('\n');
+    out.push(k + ' = ' + vlines[0]);
+    for (let i = 1; i < vlines.length; i++) out.push(vlines[i]);
+  }
+
+  out.push(...trailing);
+  for (let i = sec.end; i < lines.length; i++) out.push(lines[i]);
+
+  let body = out.join(eol);
+  if (trailingNewline) body += eol;
+  return (bom ? '\uFEFF' : '') + body;
+}

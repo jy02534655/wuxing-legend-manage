@@ -1446,6 +1446,93 @@ async function main() {
     const navSrcT = fs.readFileSync(path.join(ROOT, 'web/src/navigation.js'), 'utf8');
     ok('T3 导航含「存档管理」一级菜单', navSrcT.indexOf("label: '存档管理'") >= 0 && navSrcT.indexOf("path: '/system/saves'") >= 0, '');
 
+
+    // ───────── U：A5 配置 8/8（.tres 数值表可发布回源文件）（AB-PLAN-13）─────────
+    // U1（TC-13-01）5 个 .tres 数值表在台账可查，且被标记为可发布
+    const tresNamesU = ['exp_table', 'set_bonuses', 'skill_progression', 'equip_visual_config', 'death_penalty'];
+    const cfgListU = await j('GET', '/api/configs?limit=500');
+    const cfgByKeyU = {};
+    for (const it of (cfgListU.data.items || [])) cfgByKeyU[it.key] = it;
+    ok('U1 5 个 .tres 数值表在台账可查', tresNamesU.every((n) => cfgByKeyU[n] && cfgByKeyU[n].source_path === 'resources/data/' + n + '.tres'), JSON.stringify(tresNamesU.map((n) => cfgByKeyU[n] && cfgByKeyU[n].source_path)));
+    ok('U1 .tres 数值表被标记为可发布', tresNamesU.every((n) => cfgByKeyU[n] && cfgByKeyU[n].writable === true), JSON.stringify(tresNamesU.map((n) => cfgByKeyU[n] && cfgByKeyU[n].writable)));
+
+    // U2（TC-13-02）改 exp_table 一个数值 → 发布 → 只改该字段，格式指纹不变
+    const expFileU = path.join(PROJECT_PATH, 'resources/data/exp_table.tres');
+    const expBeforeU = fs.readFileSync(expFileU, 'utf8');
+    const expValU = JSON.parse(JSON.stringify(cfgByKeyU.exp_table.value));
+    const newKillsU = Number(expValU.kills_per_level) + 3;
+    const putExpU = await j('PUT', '/api/configs/exp_table', { value: { ...expValU, kills_per_level: newKillsU } });
+    ok('U2 改 exp_table 保存成功', putExpU.success === true, JSON.stringify(putExpU).slice(0, 200));
+    const diffU = await j('POST', '/api/publish/diff', { category: 'config', asset_ids: ['cfg:exp_table'] });
+    const expDiffU = (diffU.data.files || []).find((f) => f.path === 'resources/data/exp_table.tres');
+    ok('U2 diff 识别 exp_table.tres 为待发布', !!expDiffU && expDiffU.changes.length === 1, JSON.stringify(diffU.data.files).slice(0, 260));
+    const pubExpU = await j('POST', '/api/publish', { category: 'config', asset_ids: ['cfg:exp_table'], include_prob: false });
+    ok('U2 .tres 发布成功', pubExpU.success === true && !!pubExpU.data.job_id, JSON.stringify(pubExpU).slice(0, 220));
+    const expAfterU = fs.readFileSync(expFileU, 'utf8');
+    const expLinesBeforeU = expBeforeU.split('\r\n');
+    const expLinesAfterU = expAfterU.split('\r\n');
+    let expDiffLinesU = 0;
+    for (let i = 0; i < Math.max(expLinesBeforeU.length, expLinesAfterU.length); i++) if (expLinesBeforeU[i] !== expLinesAfterU[i]) expDiffLinesU++;
+    ok('U2 只改了该字段所在行', expDiffLinesU === 1, '差异行 ' + expDiffLinesU);
+    ok('U2 格式指纹不变（CRLF / 尾换行 / 行数）', expAfterU.includes('\r\n') && expAfterU.endsWith('\n') && expLinesAfterU.length === expLinesBeforeU.length, '');
+    ok('U2 新值已写回', expAfterU.indexOf('kills_per_level = ' + newKillsU) >= 0, expAfterU.split('\r\n').filter((l) => l.includes('kills_per_level')).join('|'));
+    ok('U2 其它字段未被破坏（PackedInt64Array / note）', expAfterU.indexOf('exp_to_next = PackedInt64Array(') >= 0 && expAfterU.indexOf('note = "200 级') >= 0, '');
+
+    // U3（TC-13-03）字面量形态保持：PackedInt64Array / 数组字典 / 注释块
+    const skFileU = path.join(PROJECT_PATH, 'resources/data/skill_progression.tres');
+    const skValU = JSON.parse(JSON.stringify(cfgByKeyU.skill_progression.value));
+    const putSkU = await j('PUT', '/api/configs/skill_progression', { value: { ...skValU, cultivation_req: [0, 50, 999] } });
+    ok('U3 改 skill_progression 保存成功', putSkU.success === true, JSON.stringify(putSkU).slice(0, 200));
+    const pubSkU = await j('POST', '/api/publish', { category: 'config', asset_ids: ['cfg:skill_progression'], include_prob: false });
+    ok('U3 发布成功', pubSkU.success === true && !!pubSkU.data.job_id, JSON.stringify(pubSkU).slice(0, 220));
+    const skAfterU = fs.readFileSync(skFileU, 'utf8');
+    ok('U3 cultivation_req 仍是 PackedInt64Array(...)', skAfterU.indexOf('cultivation_req = PackedInt64Array(0, 50, 999)') >= 0, skAfterU.split('\r\n').filter((l) => l.includes('cultivation_req')).join('|'));
+
+    const eqFileU = path.join(PROJECT_PATH, 'resources/data/equip_visual_config.tres');
+    const eqValU = JSON.parse(JSON.stringify(cfgByKeyU.equip_visual_config.value));
+    const eqNewU = { ...eqValU, slot_mappings: eqValU.slot_mappings.map((m, i) => (i === 0 ? { ...m, layer_id: 'weapon_probe' } : m)) };
+    const putEqU = await j('PUT', '/api/configs/equip_visual_config', { value: eqNewU });
+    ok('U3 改 equip_visual_config 保存成功', putEqU.success === true, JSON.stringify(putEqU).slice(0, 200));
+    const pubEqU = await j('POST', '/api/publish', { category: 'config', asset_ids: ['cfg:equip_visual_config'], include_prob: false });
+    ok('U3 发布成功', pubEqU.success === true && !!pubEqU.data.job_id, JSON.stringify(pubEqU).slice(0, 220));
+    const eqAfterU = fs.readFileSync(eqFileU, 'utf8');
+    ok('U3 slot_mappings 仍是数组字典形态', eqAfterU.indexOf('"layer_id": "weapon_probe"') >= 0 && eqAfterU.indexOf('slot_mappings = [') >= 0, '');
+    ok('U3 未改动的 layer_z 保持原样', eqAfterU.indexOf('layer_z = {') >= 0 && eqAfterU.indexOf('"helmet": 2') >= 0, '');
+    ok('U3 多行缩进保持（4 空格）', /^ {4}\{/m.test(eqAfterU), '');
+
+    const sbFileU = path.join(PROJECT_PATH, 'resources/data/set_bonuses.tres');
+    const sbValU = JSON.parse(JSON.stringify(cfgByKeyU.set_bonuses.value));
+    const putSbU = await j('PUT', '/api/configs/set_bonuses', { value: { ...sbValU, sets: [{ id: 'probe_set' }] } });
+    ok('U3 改 set_bonuses 保存成功', putSbU.success === true, JSON.stringify(putSbU).slice(0, 200));
+    const pubSbU = await j('POST', '/api/publish', { category: 'config', asset_ids: ['cfg:set_bonuses'], include_prob: false });
+    ok('U3 发布成功', pubSbU.success === true && !!pubSbU.data.job_id, JSON.stringify(pubSbU).slice(0, 220));
+    const sbAfterU = fs.readFileSync(sbFileU, 'utf8');
+    ok('U3 set_bonuses 注释块与脚本绑定未丢', sbAfterU.indexOf('# BAL-001-D') >= 0 && sbAfterU.indexOf('script = ExtResource("1_cfg")') >= 0, '');
+
+    // U4（TC-13-04）回滚：文件逐字节还原 + 库值同步还原 + 写前 .bak 存在
+    const jobsU = await j('GET', '/api/publish/jobs');
+    const expJobU = (jobsU.data || []).find((x) => x.scope && (x.scope.files || []).indexOf('resources/data/exp_table.tres') >= 0);
+    ok('U4 找到 exp_table 的发布记录', !!expJobU && expJobU.status === 'done', JSON.stringify(expJobU && expJobU.scope).slice(0, 200));
+    const fbRootU = path.join(PROJECT_PATH, '.asset-board', 'file_backups');
+    let expBackupDirU = null;
+    for (const d of (fs.existsSync(fbRootU) ? fs.readdirSync(fbRootU) : [])) {
+      const mf = path.join(fbRootU, d, 'manifest.json');
+      if (!fs.existsSync(mf)) continue;
+      try { const m = JSON.parse(fs.readFileSync(mf, 'utf8')); if (expJobU && m.job_id === expJobU.id) { expBackupDirU = d; break; } } catch { /* noop */ }
+    }
+    ok('U4 写前备份 .bak 存在', !!expBackupDirU && fs.readdirSync(path.join(fbRootU, expBackupDirU)).some((f) => f.indexOf('exp_table.tres.') === 0 && f.endsWith('.bak')), JSON.stringify(expBackupDirU));
+    const rbU = await j('POST', '/api/publish/' + expJobU.id + '/rollback', {});
+    ok('U4 回滚成功', rbU.success === true, JSON.stringify(rbU).slice(0, 220));
+    const expRolledU = fs.readFileSync(expFileU, 'utf8');
+    ok('U4 回滚后文件逐字节还原', expRolledU === expBeforeU, '');
+    const cfgAfterRbU = await j('GET', '/api/configs/exp_table');
+    ok('U4 回滚后台账值同步还原', Number(cfgAfterRbU.data.value.kills_per_level) === Number(expValU.kills_per_level), JSON.stringify(cfgAfterRbU.data.value).slice(0, 160));
+    const diffAfterRbU = await j('POST', '/api/publish/diff', { category: 'config', asset_ids: ['cfg:exp_table'] });
+    ok('U4 回滚后 exp_table 不再有待发布项', !(diffAfterRbU.data.files || []).some((f) => f.path === 'resources/data/exp_table.tres'), JSON.stringify(diffAfterRbU.data.files).slice(0, 200));
+
+    // U4 界面接线：配置页用后端口径判定可发布并区分 TRES 标签
+    const cfgViewSrcU = fs.readFileSync(path.join(ROOT, 'web/src/views/Configs.vue'), 'utf8');
+    ok('U4 配置页用后端 writable 口径并区分 TRES 标签', cfgViewSrcU.indexOf('row.writable === true') >= 0 && cfgViewSrcU.indexOf("endsWith('.tres')") >= 0, '');
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
   } finally {

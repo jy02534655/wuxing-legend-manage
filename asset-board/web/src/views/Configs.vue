@@ -28,7 +28,7 @@
         </el-table-column>
         <el-table-column label="可发布" width="80">
           <template #default="{ row }">
-            <el-tag v-if="isWritable(row)" size="small" type="info">JSON</el-tag>
+            <el-tag v-if="isWritable(row)" size="small" type="info">{{ sourceTag(row) }}</el-tag>
             <span v-else class="sub">—</span>
           </template>
         </el-table-column>
@@ -50,7 +50,7 @@
         <div class="actions">
           <el-button type="primary" :loading="busy" @click="save">保存（草稿）</el-button>
           <el-button @click="resetEdit">还原</el-button>
-          <span class="ver">保存后到「系统 → 发布回写」确认 diff 再写回源文件（balance / base_stat）</span>
+          <span class="ver">保存后到「系统 → 发布回写」确认 diff 再写回源文件（balance / base_stat / 5 张 .tres 数值表）</span>
         </div>
 
         <el-divider content-position="left">历史版本（config_history）</el-divider>
@@ -82,8 +82,9 @@ import { onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, qs } from '../api.js';
 
-const WRITABLE_FILES = ['resources/data/balance.json', 'resources/data/base_stat.json'];
-const isWritable = (row) => WRITABLE_FILES.includes(row.source_path);
+// 可发布口径由后端下发（JSON 配置源 + .tres 数值表），前端不再硬编码清单
+const isWritable = (row) => row.writable === true;
+const sourceTag = (row) => (String(row.source_path || '').endsWith('.tres') ? 'TRES' : 'JSON');
 
 const q = ref('');
 const group = ref('');
