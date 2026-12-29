@@ -1,0 +1,126 @@
+<template>
+  <div>
+    <el-card shadow="never" class="mb">
+      <div class="row">
+        <el-button type="primary" @click="load">刷新 diff</el-button>
+        <el-button type="success" :disabled="!diff || diff.total_changes === 0" :loading="publishing" @click="publishAll">发布全部（{{ diff ? diff.total_changes : 0 }} 处变更）</el-button>
+        <span class="hint">发布 = 备份原文件 → 原子替换 → 更新哈希 → 记 publish_job / change_log</span>
+      </div>
+      <el-alert v-if="diff && diff.blocked.length" type="warning" :closable="false" style="margin-top: 10px"
+        :title="`.tres 分类（${[...new Set(diff.blocked.map((b) => b.category))].join('、')}）P1 阶段禁止写回，已跳过`" show-icon />
+    </el-card>
+
+    <template v-for="f in (diff ? diff.files : [])" :key="f.path">
+    <el-card shadow="never" class="mb">
+      <template #header>
+        <div class="row">
+          <b>{{ f.path }}</b>
+          <el-tag size="small" type="warning">{{ f.changes.length }} 个资产有变更</el-tag>
+          <el-button size="small" type="primary" style="margin-left: auto" @click="publishOne(f.changes.map((c) => c.asset_id))">只发布本文件</el-button>
+        </div>
+      </template>
+      <el-table :data="f.changes" size="small">
+        <el-table-column label="资产" width="200">
+          <template #default="{ row }"><b>{{ row.name }}</b><div class="sub">{{ row.biz_key }}<span v-if="row.is_new">（新增）</span></div></template>
+        </el-table-column>
+        <el-table-column label="字段" width="150">
+          <template #default="{ row }"><span v-for="c in row.changes" :key="c.field" class="chg-field">{{ c.label }}</span></template>
+        </el-table-column>
+        <el-table-column label="旧值 → 新值">
+          <template #default="{ row }">
+            <div v-for="c in row.changes" :key="c.field" class="chg">
+              <span class="old">{{ fmt(c.old) }}</span><span class="arrow">→</span><span class="new">{{ fmt(c.new) }}</span>
+              <span class="sub" style="margin-left: 6px">({{ c.field }})</span>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+    </template>
+
+    <el-card v-if="diff && diff.total_changes === 0" shadow="never" class="mb">
+      <el-empty description="没有待发布的变更（改完数据后点「刷新 diff」）" />
+    </el-card>
+
+    <el-card shadow="never" header="发布记录 / 回滚">
+      <el-table :data="jobs" size="small" max-height="420">
+        <el-table-column prop="created_at" label="时间" width="190" />
+        <el-table-column prop="id" label="job" width="160" show-overflow-tooltip />
+        <el-table-column label="统计" min-width="180">
+          <template #default="{ row }">{{ row.stats.files || 0 }} 文件 / {{ row.stats.assets || 0 }} 资产 / {{ row.stats.changes || 0 }} 处变更</template>
+        </el-table-column>
+        <el-table-column prop="status" label="状态" width="110">
+          <template #default="{ row }"><el-tag :type="row.status === 'done' ? 'success' : row.status === 'rolled_back' ? 'warning' : 'info'" size="small">{{ row.status }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="操作" width="120">
+          <template #default="{ row }">
+            <el-button v-if="row.type === 'publish' && row.status === 'done'" size="small" type="warning" link @click="rollback(row)">回滚</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+  </div>
+</template>
+
+<script setup>
+import { onMounted, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { api } from '../api.js';
+
+const diff = ref(null);
+const jobs = ref([]);
+const publishing = ref(false);
+
+const fmt = (v) => {
+  if (v === null || v === undefined) return '（空）';
+  if (typeof v === 'string') return v.length > 60 ? v.slice(0, 60) + '…' : v;
+  const s = JSON.stringify(v);
+  return s && s.length > 60 ? s.slice(0, 60) + '…' : s;
+};
+
+async function load() {
+  try {
+    diff.value = await api('/publish/diff', { method: 'POST', body: {} });
+    jobs.value = await api('/publish/jobs');
+  } catch (e) { ElMessage.error(e.message); }
+}
+
+async function doPublish(scope, label) {
+  try {
+    await ElMessageBox.confirm(`${label}：共 ${diff.value.total_changes} 处变更将写回源文件（写前自动备份，可回滚）。确认发布？`, '发布确认', { type: 'warning', confirmButtonText: '确认发布', cancelButtonText: '取消' });
+  } catch { return; }
+  publishing.value = true;
+  try {
+    const r = await api('/publish', { method: 'POST', body: scope });
+    if (!r.job_id) ElMessage.warning(r.message || '没有可发布的变更');
+    else ElMessage.success(`发布成功：${r.stats.files} 个文件 / ${r.stats.changes} 处变更，job ${r.job_id}`);
+    await load();
+  } catch (e) { ElMessage.error(e.message); } finally { publishing.value = false; }
+}
+
+function publishAll() { return doPublish({}, '发布全部'); }
+function publishOne(ids) { return doPublish({ asset_ids: ids }, '发布本文件'); }
+
+async function rollback(row) {
+  try {
+    await ElMessageBox.confirm(`回滚到 ${row.created_at} 发布前的文件版本？`, '回滚确认', { type: 'warning' });
+    const r = await api(`/publish/${row.id}/rollback`, { method: 'POST', body: {} });
+    ElMessage.success(`已恢复 ${r.restored.length} 个文件`);
+    await load();
+  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message || String(e)); }
+}
+
+onMounted(load);
+</script>
+
+<style scoped>
+.mb { margin-bottom: 12px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.hint { color: #909399; font-size: 12px; }
+.sub { color: #909399; font-size: 11px; }
+.chg-field { display: block; font-size: 12px; color: #606266; }
+.chg { font-size: 12px; line-height: 18px; }
+.old { color: #f56c6c; text-decoration: line-through; }
+.arrow { margin: 0 4px; color: #909399; }
+.new { color: #67c23a; font-weight: 600; }
+</style>

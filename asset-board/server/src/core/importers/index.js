@@ -77,7 +77,8 @@ const LOADERS = {
   },
   spawn(ctx) {
     const rel = `${R}/spawn/town_density.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);
-    const entries = Object.entries(raw.regions || {}).map(([region, v]) => makeAsset('spawn', region, region, '', { region, ...v }, rel, h));
+    // data 就是 region 对象本身（与源文件一致，避免 diff 出现伪差异）
+    const entries = Object.entries(raw.regions || {}).map(([region, v]) => makeAsset('spawn', region, region, '', { ...v }, rel, h));
     return { entries };
   },
   map(ctx) {

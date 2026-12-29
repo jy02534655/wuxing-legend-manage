@@ -87,6 +87,14 @@ export function indexMedia(project, db) {
     }
   }
 
+  // 6) 道具图标 assets/ui/icons/item/<item_id>.png
+  const iconDir = path.join(root, 'ui', 'icons', 'item');
+  if (fs.existsSync(iconDir)) {
+    for (const f of fs.readdirSync(iconDir).filter((x) => x.endsWith('.png'))) {
+      rows.push({ kind: 'icon', path: rel(project.path, path.join(iconDir, f)), meta: { group: 'item_icon', name: f.replace(/\.png$/, '') } });
+    }
+  }
+
   const existing = new Map(db.prepare('SELECT id, path FROM media WHERE project_id = ?').all(project.id).map((r) => [r.path, r.id]));
   for (const r of rows) {
     const id = existing.get(r.path);

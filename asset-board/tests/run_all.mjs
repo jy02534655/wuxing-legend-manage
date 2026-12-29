@@ -12,7 +12,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'assetboard-test-'));
 const SOURCE_PROJECT = process.env.TEST_PROJECT || 'E:/游戏/我的传奇';
 
-// 测试隔离：临时项目目录 + 目录联接（junction）指向真实 resources/data 与 assets，
+// 测试隔离：临时项目目录；resources/data 复制一份（发布回写只改副本），assets 用目录联接（只读）。
 // 项目库落在临时目录里，不污染真实项目的 .asset-board。
 const TMP_PROJECT = path.join(DATA_DIR, 'proj');
 fs.mkdirSync(path.join(TMP_PROJECT, 'resources'), { recursive: true });
@@ -21,7 +21,7 @@ function linkDir(target, linkPath) {
 }
 const LINK_DATA = path.join(TMP_PROJECT, 'resources', 'data');
 const LINK_ASSETS = path.join(TMP_PROJECT, 'assets');
-linkDir(path.join(SOURCE_PROJECT, 'resources', 'data'), LINK_DATA);
+fs.cpSync(path.join(SOURCE_PROJECT, 'resources', 'data'), LINK_DATA, { recursive: true });
 linkDir(path.join(SOURCE_PROJECT, 'assets'), LINK_ASSETS);
 const PROJECT_PATH = TMP_PROJECT;
 
@@ -172,13 +172,95 @@ async function main() {
     const traversal = await fetch(BASE + '/api/media/file?path=' + encodeURIComponent('../../etc/passwd'));
     ok('目录穿越被拒', traversal.status === 400);
 
+    // ───────── P1：A 语义映射 / B 专用编辑器 / C 发布回写 / D 批量与筛选 / E 引用影响 / F 预览联动 ─────────
+    const itemEditor = (await j('GET', '/api/categories/item/editor')).data;
+    const flat = (m) => m.groups.flatMap((g) => g.fields);
+    const labelOfKey = (m, k) => (flat(m).find((f) => f.key === k) || {}).label;
+    ok('A 物品编辑器：中文标签（攻击下限/攻击上限/需要等级/外观代码）',
+      labelOfKey(itemEditor, 'min_dc') === '攻击下限' && labelOfKey(itemEditor, 'max_dc') === '攻击上限' && labelOfKey(itemEditor, 'learn_level') === '需要等级' && labelOfKey(itemEditor, 'weapon_shape') === '外观代码（武器）',
+      JSON.stringify([labelOfKey(itemEditor, 'min_dc'), labelOfKey(itemEditor, 'max_dc'), labelOfKey(itemEditor, 'learn_level'), labelOfKey(itemEditor, 'weapon_shape')]));
+    const monEditor = (await j('GET', '/api/categories/monster/editor')).data;
+    ok('A 怪物编辑器：HP/Exp/DC/Race 标签 + 未映射字段显式列出',
+      labelOfKey(monEditor, 'max_health') === '生命上限' && labelOfKey(monEditor, 'exp_reward') === '经验' && labelOfKey(monEditor, 'element') === '种族 / 元素' && monEditor.unmapped.some((u) => u.mir3 === 'Lvl'),
+      JSON.stringify([labelOfKey(monEditor, 'max_health'), labelOfKey(monEditor, 'exp_reward'), labelOfKey(monEditor, 'element')]));
+    ok('A 编辑器字段带分组与成对关系', flat(itemEditor).find((f) => f.key === 'min_dc').pair === 'max_dc' && itemEditor.groups.map((g) => g.name).includes('战斗'));
+
+    const swordDetail = (await j('GET', `/api/assets/${sword.id}`)).data;
+    ok('B 详情内嵌素材预览（图标）', swordDetail.preview && swordDetail.preview.kind === 'icon' && swordDetail.preview.path.endsWith('iron_sword.png'), JSON.stringify(swordDetail.preview));
+    ok('B 详情返回编辑器模型', !!swordDetail.editor && swordDetail.editor.groups.length > 0);
+    const nameDup = await j('GET', `/api/assets/check-name?category=item&name=${encodeURIComponent('铁剑')}&exclude_id=${sword.id}`);
+    ok('B 名称查重接口', nameDup.data && nameDup.data.exists === false);
+    const nameHit = await j('GET', `/api/assets/check-name?category=item&name=${encodeURIComponent('铁剑')}`);
+    ok('B 名称查重命中', nameHit.data && nameHit.data.exists === true);
+
+    // C：改值 → diff → 发布 → 文件变化 → 备份存在 → 回滚恢复
+    const itemsFile = path.join(PROJECT_PATH, 'resources', 'data', 'items', 'items.json');
+    const beforeText = fs.readFileSync(itemsFile, 'utf8');
+    const swordData = JSON.parse(JSON.stringify(swordDetail.data));
+    swordData.min_dc = (swordData.min_dc ?? 0) + 5;
+    const updSword = await j('PUT', `/api/assets/${sword.id}`, { data: swordData });
+    ok('C 修改后保存为草稿', updSword.success === true);
+    const diff1 = await j('POST', '/api/publish/diff', { asset_ids: [sword.id] });
+    const chg = diff1.data.files[0] && diff1.data.files[0].changes[0].changes;
+    ok('C diff 显示字段级变化（攻击下限 旧→新）', diff1.data.total_changes === 1 && chg[0].field === 'min_dc' && chg[0].label === '攻击下限' && chg[0].new === swordData.min_dc, JSON.stringify(diff1.data).slice(0, 300));
+    const pub = await j('POST', '/api/publish', { asset_ids: [sword.id] });
+    ok('C 发布成功', pub.success === true && !!pub.data.job_id && pub.data.stats.changes === 1, JSON.stringify(pub).slice(0, 200));
+    const afterText = fs.readFileSync(itemsFile, 'utf8');
+    const afterEntry = JSON.parse(afterText).entries.find((e) => e.item_id === 'iron_sword');
+    ok('C 源文件内容确实改变', afterEntry.min_dc === swordData.min_dc && afterText !== beforeText);
+    ok('C 备份目录存在发布前副本', fs.existsSync(path.join(PROJECT_PATH, pub.data.backup_dir, 'manifest.json')) && fs.readdirSync(path.join(PROJECT_PATH, pub.data.backup_dir)).some((f) => f.endsWith('.bak')));
+    const diff2 = await j('POST', '/api/publish/diff', { asset_ids: [sword.id] });
+    ok('C 发布后 diff 清空', diff2.data.total_changes === 0);
+    const rb = await j('POST', `/api/publish/${pub.data.job_id}/rollback`, {});
+    ok('C 回滚成功', rb.success === true && rb.data.restored.length === 1, JSON.stringify(rb).slice(0, 200));
+    const restored = JSON.parse(fs.readFileSync(itemsFile, 'utf8')).entries.find((e) => e.item_id === 'iron_sword');
+    ok('C 回滚后恢复原值', restored.min_dc === swordDetail.data.min_dc, `${restored.min_dc} vs ${swordDetail.data.min_dc}`);
+    const jobs = await j('GET', '/api/publish/jobs');
+    ok('C 发布记录含 rolled_back', jobs.data.some((x) => x.id === pub.data.job_id && x.status === 'rolled_back'));
+
+    // C：.tres 分类禁止写回
+    const mon = (await j('GET', '/api/assets?category=monster')).data.items[0];
+    const pubTres = await j('POST', '/api/publish', { asset_ids: [mon.id] });
+    ok('C .tres（monster）发布被拒绝并给出提示', pubTres.success === true && !pubTres.data.job_id && pubTres.data.blocked.length === 1 && /tres/.test(pubTres.data.blocked[0].reason), JSON.stringify(pubTres.data).slice(0, 200));
+
+    // D：批量修改 + 语义筛选
+    const weapons = (await j('GET', '/api/assets?category=item&filter=' + encodeURIComponent(JSON.stringify({ item_type: 'weapon' })) + '&range=' + encodeURIComponent(JSON.stringify({ price: { min: 1000 } })))).data.items;
+    ok('D 语义筛选（item_type=weapon & price>=1000）', weapons.length > 0 && weapons.every((w) => w.subtype === 'weapon'), String(weapons.length));
+    const batchIds = weapons.slice(0, 3).map((w) => w.id);
+    const batch = await j('POST', '/api/assets/batch', { ids: batchIds, op: 'mul', field: 'price', value: 1.2 });
+    ok('D 批量修改（price ×1.2）', batch.success === true && batch.data.updated === 3 && batch.data.preview.every((p) => p.new === Math.round(p.old * 1.2)), JSON.stringify(batch.data).slice(0, 200));
+    const batchDiff = await j('POST', '/api/publish/diff', { asset_ids: batchIds });
+    ok('D 批量修改进入发布 diff', batchDiff.data.total_changes === 3 && batchDiff.data.files[0].changes.every((c) => c.changes[0].field === 'price'));
+    const batchBad = await j('POST', '/api/assets/batch', { ids: batchIds, op: 'set', field: 'not_a_field', value: 1 });
+    ok('D 批量拒绝未知字段', batchBad.success === true && batchBad.data.updated === 0 && batchBad.data.skipped.length === 3);
+
+    // E：引用影响 + 改名级联
+    const impact = await j('GET', `/api/assets/${sword.id}/impact`);
+    ok('E 影响分析（掉落表引用）', impact.data.drops.length >= 1 && impact.data.total >= 1, JSON.stringify(impact.data).slice(0, 160));
+    const renamed = await j('PUT', `/api/assets/${sword.id}`, { biz_key: 'iron_sword_renamed', data: { ...swordDetail.data, item_id: 'iron_sword_renamed' } });
+    ok('E 改名未确认时返回 409 + 影响清单', renamed.status === 409 && renamed.impact && renamed.impact.total >= 1, JSON.stringify(renamed).slice(0, 200));
+    const renamed2 = await j('PUT', `/api/assets/${sword.id}`, { biz_key: 'iron_sword_renamed', data: { ...swordDetail.data, item_id: 'iron_sword_renamed' }, cascade: true });
+    ok('E 确认后级联更新引用', renamed2.success === true && renamed2.data.biz_key === 'iron_sword_renamed');
+    const probAfter = await j('GET', '/api/prob-tables/by-target?category=item&key=iron_sword_renamed');
+    ok('E 掉落表条目已改到新 key', probAfter.data.length >= 1);
+    // 改回去，避免影响后续
+    await j('PUT', `/api/assets/${sword.id}`, { biz_key: 'iron_sword', data: { ...swordDetail.data }, cascade: true });
+
+    // F：素材预览联动
+    const icons = await j('GET', '/api/media?kind=icon&group=item_icon&limit=5&page=1');
+    ok('F 素材卡片可匹配到资产（编辑属性入口）', icons.data.total >= 200 && icons.data.items.some((m) => m.asset && m.asset.category === 'item'), JSON.stringify(icons.data.items[0] && icons.data.items[0].asset));
+    const wolfMedia = await j('GET', '/api/media?kind=sprite_strip&group=enemy&q=wolf&limit=5&page=1');
+    ok('F 怪物序列帧匹配到 monster 资产', wolfMedia.data.items.some((m) => m.asset && m.asset.category === 'monster'), JSON.stringify(wolfMedia.data.items.map((m) => m.meta.name)));
+    const listMon = (await j('GET', '/api/assets?category=monster')).data.items[0];
+    ok('F 列表卡片带关键数值（HP/Exp/DC）', listMon.stats.some((s) => s.label === 'HP') && listMon.stats.some((s) => s.label === 'Exp'), JSON.stringify(listMon.stats));
+
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
   } finally {
     srv.kill('SIGTERM');
     await sleep(300);
     // 先摘掉 junction，再删临时目录，避免误删真实素材
-    for (const l of [LINK_DATA, LINK_ASSETS]) { try { fs.unlinkSync(l); } catch { try { fs.rmdirSync(l); } catch { /* noop */ } } }
+    try { fs.unlinkSync(LINK_ASSETS); } catch { try { fs.rmdirSync(LINK_ASSETS); } catch { /* noop */ } }
     if (!process.argv.includes('--keep')) { try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* noop */ } }
   }
 }

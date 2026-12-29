@@ -1,10 +1,13 @@
-// assets.js — 资产（asset）列表 / 详情 / 增删改 / 引用
+// assets.js — 资产（asset）列表 / 详情 / 增删改 / 批量 / 引用与影响（模块 B/D/E）
 import express from 'express';
 import { newId, nowIso, logChange } from '../core/db.js';
 import { withProject, badRequest } from './_ctx.js';
 import { validateAssetData, compileSchema } from '../core/fieldValidator.js';
+import { resolvePreview, statsOf, getEditorModel } from '../core/mir3.js';
+import { getImpact, cascadeRename } from '../core/publisher.js';
 
 const r = express.Router();
+const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function schemaOf(db, category) {
   const c = db.prepare('SELECT schema_json FROM category_def WHERE key = ?').get(category);
@@ -15,14 +18,35 @@ function searchText(name, bizKey, data) {
   return [name, bizKey, data.description || data.desc || data.title_key || ''].join(' ').toLowerCase();
 }
 
+function parseJsonParam(v) {
+  if (!v) return null;
+  if (typeof v === 'object') return v;
+  try { return JSON.parse(String(v)); } catch { return null; }
+}
+
 r.get('/', (req, res) => withProject(req, res, (project, db) => {
   const { category, subtype, status, q } = req.query;
+  const filter = parseJsonParam(req.query.filter);
+  const range = parseJsonParam(req.query.range);
   const where = ['project_id = ?'];
   const params = [project.id];
   if (category) { where.push('category = ?'); params.push(category); }
   if (subtype) { where.push('subtype = ?'); params.push(subtype); }
   if (status) { where.push('status = ?'); params.push(status); }
   if (q) { where.push('(search_text LIKE ? OR biz_key LIKE ? OR name LIKE ?)'); const like = `%${String(q).toLowerCase()}%`; params.push(like, like, like); }
+  if (filter && typeof filter === 'object') {
+    for (const [k, v] of Object.entries(filter)) {
+      if (!SAFE_KEY.test(k) || v === '' || v === null || v === undefined) continue;
+      where.push(`json_extract(data, '$.${k}') = ?`); params.push(typeof v === 'boolean' ? (v ? 1 : 0) : v);
+    }
+  }
+  if (range && typeof range === 'object') {
+    for (const [k, rv] of Object.entries(range)) {
+      if (!SAFE_KEY.test(k) || !rv || typeof rv !== 'object') continue;
+      if (rv.min !== undefined && rv.min !== '' && rv.min !== null) { where.push(`json_extract(data, '$.${k}') >= ?`); params.push(Number(rv.min)); }
+      if (rv.max !== undefined && rv.max !== '' && rv.max !== null) { where.push(`json_extract(data, '$.${k}') <= ?`); params.push(Number(rv.max)); }
+    }
+  }
   const w = where.join(' AND ');
   const total = db.prepare(`SELECT COUNT(*) c FROM asset WHERE ${w}`).get(...params).c;
 
@@ -32,20 +56,90 @@ r.get('/', (req, res) => withProject(req, res, (project, db) => {
     limit = Math.min(Number(req.query.limit || 50), 500);
     page = Math.max(Number(req.query.page || 1), 1);
   }
-  const sql = `SELECT id, category, biz_key, name, subtype, status, source_path, source_hash, source_kind, updated_at, created_at
+  const sql = `SELECT id, category, biz_key, name, subtype, status, source_path, source_hash, source_kind, updated_at, created_at, data
                FROM asset WHERE ${w} ORDER BY category, name, biz_key` + (hasPaging ? ' LIMIT ? OFFSET ?' : '');
   const rows = db.prepare(sql).all(...params, ...(hasPaging ? [limit, (page - 1) * limit] : []));
+  const withMeta = rows.map(({ data, ...rest }) => {
+    let d = {};
+    try { d = JSON.parse(data); } catch { /* noop */ }
+    const pv = resolvePreview(project.path, rest.category, d);
+    return { ...rest, stats: statsOf(rest.category, d), preview_path: pv ? pv.path : '' };
+  });
   return {
-    items: rows, total, page, limit,
+    items: withMeta, total, page, limit,
     paginated: hasPaging,
     has_more: hasPaging ? page * limit < total : false,
   };
 }));
 
+// 名称查重（模块 B 实时校验）
+r.get('/check-name', (req, res) => withProject(req, res, (project, db) => {
+  const { category, name, exclude_id: excludeId } = req.query;
+  if (!category || !name) return { exists: false };
+  const row = db.prepare('SELECT id, biz_key FROM asset WHERE project_id = ? AND category = ? AND name = ? AND id <> ?')
+    .get(project.id, String(category), String(name), String(excludeId || ''));
+  return { exists: !!row, conflict: row ? row.biz_key : null };
+}));
+
+// 批量修改（模块 D）：op = set | mul | add
+r.post('/batch', (req, res) => withProject(req, res, (project, db) => {
+  const { ids, op = 'set', field, value } = req.body || {};
+  if (!Array.isArray(ids) || !ids.length) return badRequest(res, [{ field: 'ids', message: 'ids 必填' }]);
+  if (!SAFE_KEY.test(String(field || ''))) return badRequest(res, [{ field: 'field', message: 'field 非法' }]);
+  if (!['set', 'mul', 'add'].includes(op)) return badRequest(res, [{ field: 'op', message: 'op 仅支持 set / mul / add' }]);
+
+  const updated = [];
+  const skipped = [];
+  for (const id of ids) {
+    const a = db.prepare('SELECT * FROM asset WHERE project_id = ? AND id = ?').get(project.id, id);
+    if (!a) { skipped.push({ id, reason: '不存在' }); continue; }
+    const schema = schemaOf(db, a.category);
+    const def = schema.find((f) => f.key === field);
+    if (!def) { skipped.push({ id, biz_key: a.biz_key, reason: `字段 ${field} 不在 ${a.category} 的字段定义中` }); continue; }
+    const data = JSON.parse(a.data);
+    const before = data[field];
+    let next = value;
+    if (op !== 'set') {
+      const cur = Number(before ?? 0);
+      const v = Number(value);
+      if (!Number.isFinite(cur) || !Number.isFinite(v)) { skipped.push({ id, biz_key: a.biz_key, reason: '原值或操作数不是数字' }); continue; }
+      next = op === 'mul' ? cur * v : cur + v;
+      if (def.type === 'int') next = Math.round(next);
+      next = Number(next.toFixed(6));
+    }
+    if (def.type === 'int' || def.type === 'float') {
+      if (typeof next !== 'number' || !Number.isFinite(next)) { skipped.push({ id, biz_key: a.biz_key, reason: '结果不是数字' }); continue; }
+      if (def.min !== undefined && next < def.min) { skipped.push({ id, biz_key: a.biz_key, reason: `结果 ${next} < 最小值 ${def.min}` }); continue; }
+      if (def.max !== undefined && next > def.max) { skipped.push({ id, biz_key: a.biz_key, reason: `结果 ${next} > 最大值 ${def.max}` }); continue; }
+      if (next > 2147483647) { skipped.push({ id, biz_key: a.biz_key, reason: '超出 32 位上限' }); continue; }
+    }
+    data[field] = next;
+    const errs = validateAssetData(data, schema, { mode: 'write' }).filter((e) => e.severity === 'error');
+    if (errs.length) { skipped.push({ id, biz_key: a.biz_key, reason: errs[0].message }); continue; }
+    db.prepare('UPDATE asset SET data=?, search_text=?, updated_at=?, status=? WHERE id=?')
+      .run(JSON.stringify(data), searchText(a.name, a.biz_key, data), nowIso(), 'draft', a.id);
+    updated.push({ id: a.id, biz_key: a.biz_key, name: a.name, old: before ?? null, new: next });
+  }
+  logChange(db, project.id, 'asset', 'batch', 'batch_update', { op, field, value, updated: updated.length, skipped: skipped.length }, 'user');
+  return { updated: updated.length, skipped, preview: updated };
+}));
+
 r.get('/:id', (req, res) => withProject(req, res, (project, db) => {
   const a = db.prepare('SELECT * FROM asset WHERE project_id = ? AND id = ?').get(project.id, req.params.id);
   if (!a) return undefined;
-  return { ...a, data: JSON.parse(a.data || '{}'), schema: schemaOf(db, a.category) };
+  const data = JSON.parse(a.data || '{}');
+  return {
+    ...a, data,
+    schema: schemaOf(db, a.category),
+    preview: resolvePreview(project.path, a.category, data),
+    editor: getEditorModel(db, a.category),
+  };
+}));
+
+r.get('/:id/impact', (req, res) => withProject(req, res, (project, db) => {
+  const a = db.prepare('SELECT * FROM asset WHERE project_id = ? AND id = ?').get(project.id, req.params.id);
+  if (!a) return undefined;
+  return getImpact(project, db, a);
 }));
 
 r.post('/', (req, res) => withProject(req, res, (project, db) => {
@@ -79,13 +173,29 @@ r.put('/:id', (req, res) => withProject(req, res, (project, db) => {
   const schema = cat ? compileSchema(a.category, cat.schema_json) : [];
   let data = body.data !== undefined ? body.data : JSON.parse(a.data || '{}');
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return badRequest(res, [{ field: 'data', message: 'data 必须是对象' }]);
+
+  // 改名（biz_key）影响分析（模块 E）
+  let newKey = a.biz_key;
+  if (body.biz_key !== undefined && String(body.biz_key) !== a.biz_key) {
+    newKey = String(body.biz_key);
+    if (!newKey) return badRequest(res, [{ field: 'biz_key', message: '业务主键不能为空' }]);
+    const impact = getImpact(project, db, a);
+    if (impact.total > 0 && !body.cascade) {
+      return res.status(409).json({ success: false, errors: [{ field: 'biz_key', message: `改主键会影响 ${impact.total} 处引用，需确认同步更新（cascade=true）` }], impact });
+    }
+    if (impact.total > 0) {
+      const cascaded = cascadeRename(project, db, a, newKey);
+      logChange(db, project.id, 'asset', a.id, 'rename_cascade', { from: a.biz_key, to: newKey, cascaded }, 'user');
+    }
+  }
+
   const errors = validateAssetData(data, schema, { mode: 'write' });
   if (errors.some((e) => e.severity === 'error')) return res.status(400).json({ success: false, errors });
-  const name = String(body.name ?? a.name);
+  const name = String(body.name ?? data[cat && cat.name_field ? cat.name_field : ''] ?? a.name) || a.name;
   const subtype = String(body.subtype ?? a.subtype);
-  db.prepare(`UPDATE asset SET name=?, subtype=?, data=?, search_text=?, status=?, updated_at=? WHERE id=?`)
-    .run(name, subtype, JSON.stringify(data), searchText(name, a.biz_key, data), body.status || a.status, nowIso(), a.id);
-  logChange(db, project.id, 'asset', a.id, 'update', { category: a.category, biz_key: a.biz_key }, 'user');
+  db.prepare(`UPDATE asset SET name=?, subtype=?, biz_key=?, data=?, search_text=?, status=?, updated_at=? WHERE id=?`)
+    .run(name, subtype, newKey, JSON.stringify(data), searchText(name, newKey, data), body.status || a.status, nowIso(), a.id);
+  logChange(db, project.id, 'asset', a.id, 'update', { category: a.category, biz_key: newKey }, 'user');
   return db.prepare('SELECT * FROM asset WHERE id = ?').get(a.id);
 }));
 
@@ -105,11 +215,10 @@ r.get('/:id/refs', (req, res) => withProject(req, res, (project, db) => {
   const inc = db.prepare('SELECT * FROM asset_relation WHERE project_id = ? AND to_id = ?').all(project.id, a.id);
   const prob = db.prepare('SELECT e.id, e.table_id, e.weight, e.min_qty, e.max_qty, e.cond, t.table_key, t.kind FROM prob_entry e JOIN prob_table t ON t.id = e.table_id WHERE e.project_id = ? AND e.target_category = ? AND e.target_key = ?')
     .all(project.id, a.category, a.biz_key);
-  // 文本引用（JSON 内含 biz_key 的其他资产）
   const like = `%"${a.biz_key}"%`;
   const textRefs = db.prepare(`SELECT id, category, biz_key, name FROM asset WHERE project_id = ? AND id <> ? AND category IN ('quest','shop','npc','treasure','monster','map') AND data LIKE ? LIMIT 50`)
     .all(project.id, a.id, like);
-  return { out, in: inc, prob, textRefs };
+  return { out, in: inc, prob, textRefs, impact: getImpact(project, db, a) };
 }));
 
 export default r;

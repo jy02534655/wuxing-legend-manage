@@ -7,6 +7,28 @@ import { indexMedia } from '../core/mediaIndex.js';
 
 const r = express.Router();
 
+// 素材 ↔ 资产 匹配（模块 F：预览卡片上的「编辑属性」入口）
+function matchAsset(db, projectId, m) {
+  const g = m.meta && m.meta.group;
+  const name = m.meta && m.meta.name;
+  if (!name) return null;
+  if (g === 'item_icon') {
+    return db.prepare(`SELECT id, category, biz_key, name FROM asset WHERE project_id = ? AND category = 'item' AND biz_key = ?`).get(projectId, name) || null;
+  }
+  if (g === 'map') {
+    return db.prepare(`SELECT id, category, biz_key, name FROM asset WHERE project_id = ? AND category = 'map' AND subtype = ?`).get(projectId, name) || null;
+  }
+  if (g === 'enemy') {
+    for (const row of db.prepare(`SELECT id, category, biz_key, name, data FROM asset WHERE project_id = ? AND category = 'monster'`).all(projectId)) {
+      let id = '';
+      try { id = JSON.parse(row.data).monster_id || ''; } catch { /* noop */ }
+      const guess = String(id).replace(/^mob_/, '').replace(/_\d+$/, '');
+      if (guess === name || id === name) return { id: row.id, category: row.category, biz_key: row.biz_key, name: row.name };
+    }
+  }
+  return null;
+}
+
 r.get('/', (req, res) => withProject(req, res, (project, db) => {
   const { kind, group, q } = req.query;
   const where = ['project_id = ?'];
@@ -14,6 +36,7 @@ r.get('/', (req, res) => withProject(req, res, (project, db) => {
   if (kind) { where.push('kind = ?'); params.push(kind); }
   const rows = db.prepare(`SELECT id, asset_id, kind, path, size, sha256, meta, created_at FROM media WHERE ${where.join(' AND ')} ORDER BY kind, path`).all(...params);
   let items = rows.map((x) => ({ ...x, meta: JSON.parse(x.meta || '{}') }));
+  items = items.map((x) => ({ ...x, asset: matchAsset(db, project.id, x) }));
   if (group) items = items.filter((x) => x.meta.group === group);
   if (q) {
     const s = String(q).toLowerCase();

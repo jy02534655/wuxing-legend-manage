@@ -9,6 +9,7 @@
         <el-menu-item index="/prob">概率表</el-menu-item>
         <el-menu-item index="/configs">配置项</el-menu-item>
         <el-menu-item index="/validate">校验中心</el-menu-item>
+        <el-menu-item index="/publish">发布回写</el-menu-item>
         <el-menu-item index="/import">导入与备份</el-menu-item>
         <el-menu-item index="/categories">分类与字段</el-menu-item>
       </el-menu>
@@ -16,7 +17,7 @@
     <el-container>
       <el-header class="head">
         <b>{{ $route.meta.title }}</b>
-        <span class="hint">本机 · 只读导入 · P0</span>
+        <span class="hint">本机 · P1 可编辑与发布</span>
       </el-header>
       <el-main class="main">
         <router-view />

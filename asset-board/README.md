@@ -17,7 +17,18 @@
 | 本地快照（WAL checkpoint → 复制 → 轮转）+ 全表 JSON 导出/导入 | ✅ |
 | 通用列表 / 详情 / 表单（网格与列表切换，schema 驱动） | ✅ |
 
-未做（后续分期）：发布回写（P1）、发布后回归钩子（P1）、MCP（P1）、专用编辑器（P2）、云同步（P3）。
+## P1 已做（本次）
+
+| 模块 | 内容 |
+|---|---|
+| A 传奇3 语义映射 | `core/mir3.js`：物品/装备（Idx/Name/StdMode/Shape/Weight/AC/AC2/DC/DC2/MC/MC2/SC/SC2/Need/NeedLevel/DuraMax/Quality…）与怪物（Name/HP/Exp/DC/DC2/AC/AC2/Race/…）映射到源 key；中文标签、分组、成对上下限、只读、枚举引用；源数据没有的传奇3字段显式列出（`unmapped`） |
+| B 专用编辑器 | `SemanticEditor.vue`：分组表单 + 成对输入（下限≤上限）+ 实时校验（范围/32 位上限/必填/重名查重）+ 内嵌素材预览 + 引用影响面板 |
+| C 发布回写 | `POST /api/publish/diff` → `POST /api/publish`（备份 → 原子替换 → 哈希 → publish_job/change_log）→ `POST /api/publish/:id/rollback`；`.tres`（map/monster）拒绝写回并提示 |
+| D 批量与筛选 | `POST /api/assets/batch`（set/mul/add）；`filter` / `range` 语义筛选（StdMode、NeedLevel、Lv/Exp/HP 区间）；名称搜索高亮 |
+| E 引用与影响 | `GET /api/assets/:id/impact`（掉落表/商店/任务/刷怪）；改主键时 409 + 影响清单，`cascade=true` 级联更新引用 |
+| F 预览联动 | 素材卡片「编辑属性」直达专用编辑器；列表/网格卡片带图标与关键数值（HP/Exp/DC） |
+
+未做（后续分期）：发布后回归钩子（`run_sim.py`，P1 余项）、MCP（P1）、云同步（P3）。
 
 ## 启动
 

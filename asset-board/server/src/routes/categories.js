@@ -1,6 +1,7 @@
 // categories.js — 分类定义（category_def）与字段定义（field_def）
 import express from 'express';
 import { withProject, badRequest } from './_ctx.js';
+import { getEditorModel } from '../core/mir3.js';
 
 const r = express.Router();
 
@@ -21,6 +22,9 @@ r.get('/:key', (req, res) => withProject(req, res, (project, db) => {
   const assetCount = db.prepare('SELECT COUNT(*) c FROM asset WHERE project_id = ? AND category = ?').get(project.id, c.key).c;
   return { ...parseCat(c), subtypes: subtypeRows, asset_count: assetCount };
 }));
+
+// 传奇3 语义编辑器模型（模块 A/B）：分组 + 中文标签 + 成对上下限 + 枚举 + 未映射字段
+r.get('/:key/editor', (req, res) => withProject(req, res, (project, db) => getEditorModel(db, req.params.key)));
 
 r.put('/:key', (req, res) => withProject(req, res, (project, db) => {
   const c = db.prepare('SELECT * FROM category_def WHERE key = ?').get(req.params.key);
