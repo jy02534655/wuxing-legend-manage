@@ -7,6 +7,7 @@ import { inferSchema, defaultListColumns } from '../schemaGen.js';
 import { nowIso, newId, sha256, logChange } from '../db.js';
 import { JSON_SOURCE_MAP, entryHash } from '../sourceIndex.js';
 import { flattenItem } from '../originalItems.js';
+import { groupRows } from '../originalMonsters.js';
 import { computeDerivedEntries } from '../derivedSources.js';
 import { ensureRegressionConfig } from '../regression.js';
 import { rebuildRelations } from '../relations.js';
@@ -16,8 +17,12 @@ const R = 'resources/data';
 // 分类元配置（§4.3.1）；schema 由真实数据推断（§4.3.5）
 export const CATEGORIES = [
   { key: 'item', name: '道具', group_name: '素材', id_prefix: 'ITEM', key_field: 'item_id', editor: 'generic', source_glob: `${R}/items/items.json`, sort: 10, name_field: 'display_name', subtype_field: 'item_type' },
-  // A1：原版装备库（original/items.json，map 根 + stats 嵌套；台账按平铺条目存）
+  // A1：原版装备库。items 是 map（key = 数字 original_item_id），台账存平铺条目（stats.* 升格）。
   { key: 'original_item', name: '原版装备', group_name: '素材', id_prefix: 'ORIGI', key_field: 'original_item_id', editor: 'generic', source_glob: `${R}/original/items.json`, sort: 11, name_field: 'display_name', subtype_field: 'item_type' },
+  // A2：原版怪物库（map + stats 嵌套 → 平铺）
+  { key: 'original_monster', name: '原版怪物', group_name: '素材', id_prefix: 'ORIGM', key_field: 'original_monster_id', editor: 'generic', source_glob: `${R}/original/monsters.json`, sort: 12, name_field: 'display_name', subtype_field: 'is_boss' },
+  // A2：原版掉落组（按 original_monster_id + drop_set 分组，一个组一条资产）
+  { key: 'original_drop', name: '原版掉落', group_name: '玩法', id_prefix: 'ORIGD', key_field: 'drop_group', editor: 'drop_group', source_glob: `${R}/original/monsters.json`, sort: 13, name_field: 'monster_name', subtype_field: 'drop_set' },
   { key: 'card', name: '卡牌', group_name: '玩法', id_prefix: 'CARD', key_field: 'card_id', editor: 'card', source_glob: `${R}/cards/cards.json`, sort: 20, name_field: 'name', subtype_field: 'quality' },
   { key: 'quest', name: '任务', group_name: '玩法', id_prefix: 'QUEST', key_field: 'quest_id', editor: 'quest', source_glob: `${R}/quests/quests.json`, sort: 30, name_field: 'title_key', subtype_field: 'quest_type' },
   { key: 'npc', name: 'NPC', group_name: '素材', id_prefix: 'NPC', key_field: 'npc_id', editor: 'generic', source_glob: `${R}/npcs/npcs.json`, sort: 40, name_field: 'display_name', subtype_field: 'category' },
@@ -118,6 +123,36 @@ const LOADERS = {
     const items = raw.items || {};
     return {
       entries: Object.entries(items).map(([k, e]) => makeAsset('original_item', k, e.display_name, e.item_type, flattenItem(e), rel, h, false, e)),
+    };
+  },
+  // A2：原版怪物库。monsters 是 map（key = 数字 original_monster_id），台账存平铺条目。
+  original_monster(ctx) {
+    const rel = `${R}/original/monsters.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);
+    const monsters = raw.monsters || {};
+    return {
+      entries: Object.entries(monsters).map(([k, e]) => makeAsset('original_monster', k, e.display_name, e.is_boss, flattenItem(e), rel, h, false, e)),
+    };
+  },
+  // A2：原版掉落组。drops 扁平数组按 (original_monster_id, drop_set) 分组，组内按 drop_index 排序；
+  // 一个组 = 一条 original_drop 资产（biz_key = `${monster_id}#${drop_set}`）。
+  original_drop(ctx) {
+    const rel = `${R}/original/monsters.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);
+    const monsters = raw.monsters || {};
+    const drops = Array.isArray(raw.drops) ? raw.drops : [];
+    const groups = new Map();
+    for (const d of drops) {
+      if (!d || d.original_monster_id === undefined) continue; // orphan_drops 不进组
+      const mk = `${d.original_monster_id}#${d.drop_set}`;
+      if (!groups.has(mk)) groups.set(mk, { monster_id: d.original_monster_id, drop_set: d.drop_set, rows: [] });
+      groups.get(mk).rows.push(d);
+    }
+    return {
+      entries: [...groups.values()].map((g) => {
+        const monster = monsters[g.monster_id] || {};
+        const rows = groupRows(drops, g.monster_id, g.drop_set);
+        return makeAsset('original_drop', `${g.monster_id}#${g.drop_set}`, `${monster.display_name || g.monster_id} #${g.drop_set}`, g.drop_set,
+          { original_monster_id: g.monster_id, drop_set: g.drop_set, monster_name: monster.display_name || '', drops: rows }, rel, h);
+      }),
     };
   },
   card(ctx) {

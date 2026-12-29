@@ -139,6 +139,102 @@ export const EDITORS = {
     ],
   },
 
+  original_monster: {
+    title: '原版怪物属性',
+    preview: null,
+    nameField: 'display_name',
+    quick: ['基础', '战斗'],
+    groups: [
+      { name: '基础', fields: [
+        { key: 'original_monster_id', mir3: 'OrigIdx', label: '原版编号', readonly: true },
+        { key: 'display_name', mir3: 'Name', label: '名称', required: true, unique: true },
+        { key: 'name', mir3: 'NameOrig', label: '原版名' },
+        { key: 'level', mir3: 'Lvl', label: '等级', min: 0, max: 999 },
+        { key: 'experience', mir3: 'Exp', label: '经验', min: 0, max: 2147483647, filter: true },
+        { key: 'view_range', mir3: 'ViewRange', label: '视野', min: 0, max: 100 },
+        { key: 'cool_eye', mir3: 'CoolEye', label: '痴身', min: 0, max: 100 },
+        { key: 'attack_delay', mir3: 'AttackSPD', label: '攻击间隔(ms)', min: 0, max: 2147483647 },
+        { key: 'move_delay', mir3: 'MoveSPD', label: '移动间隔(ms)', min: 0, max: 2147483647 },
+        { key: 'is_boss', mir3: 'Boss', label: 'BOSS' },
+        { key: 'undead', mir3: 'Undead', label: '亡灵' },
+        { key: 'can_push', mir3: 'CanPush', label: '可推' },
+        { key: 'can_tame', mir3: 'CanTame', label: '可驯' },
+        { key: 'defense', mir3: 'Defense', label: '防御', min: 0, max: 2147483647 },
+        { key: 'mr', mir3: 'MR', label: '魔御', min: 0, max: 2147483647 },
+        { key: 'flag', mir3: 'Flag', label: '标记' },
+      ] },
+      { name: '战斗', fields: [
+        { key: 'stats.max_health', mir3: 'HP', label: '生命上限', min: 0, max: 2147483647 },
+        { key: 'stats.min_dc', mir3: 'DC', label: '攻击下限', pair: 'stats.max_dc', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.max_dc', mir3: 'DC2', label: '攻击上限', pair: 'stats.min_dc', min: 0, max: 2147483647 },
+        { key: 'stats.min_mc', mir3: 'MC', label: '魔法下限', pair: 'stats.max_mc', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.max_mc', mir3: 'MC2', label: '魔法上限', pair: 'stats.min_mc', min: 0, max: 2147483647 },
+        { key: 'stats.min_sc', mir3: 'SC', label: '道术下限', pair: 'stats.max_sc', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.max_sc', mir3: 'SC2', label: '道术上限', pair: 'stats.min_sc', min: 0, max: 2147483647 },
+        { key: 'stats.ac_min', mir3: 'AC', label: '防御下限', pair: 'stats.ac_max', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.ac_max', mir3: 'AC2', label: '防御上限', pair: 'stats.ac_min', min: 0, max: 2147483647 },
+        { key: 'stats.mac_min', mir3: 'MAC', label: '魔防下限', pair: 'stats.mac_max', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.mac_max', mir3: 'MAC2', label: '魔防上限', pair: 'stats.mac_min', min: 0, max: 2147483647 },
+        { key: 'stats.accuracy', mir3: 'Accuracy', label: '准确', min: 0, max: 65535 },
+        { key: 'stats.agility', mir3: 'Agility', label: '敏捷', min: 0, max: 65535 },
+        { key: 'stats.luck', mir3: 'Luck', label: '幸运', min: -10, max: 10 },
+      ] },
+    ],
+    unmapped: [],
+    filters: [
+      { key: 'experience', label: 'Exp 区间', kind: 'range' },
+      { key: 'level', label: '等级区间', kind: 'range' },
+    ],
+  },
+
+  original_monster: {
+    title: '原版怪物属性',
+    preview: null,
+    nameField: 'display_name',
+    quick: ['基础', '战斗'],
+    groups: [
+      { name: '基础', fields: [
+        { key: 'original_monster_id', mir3: 'OrigIdx', label: '原版编号', readonly: true },
+        { key: 'display_name', mir3: 'Name', label: '名称', required: true, unique: true },
+        { key: 'name', mir3: 'NameOrig', label: '原版名' },
+        { key: 'level', mir3: 'Lvl', label: '等级', min: 0, max: 999 },
+        { key: 'experience', mir3: 'Exp', label: '经验', min: 0, max: 2147483647, filter: true },
+        { key: 'view_range', mir3: 'ViewRange', label: '视野', min: 0, max: 100 },
+        { key: 'cool_eye', mir3: 'CoolEye', label: '痴身', min: 0, max: 100 },
+        { key: 'attack_delay', mir3: 'AttackSPD', label: '攻击间隔(ms)', min: 0, max: 2147483647 },
+        { key: 'move_delay', mir3: 'MoveSPD', label: '移动间隔(ms)', min: 0, max: 2147483647 },
+        { key: 'is_boss', mir3: 'Boss', label: 'BOSS' },
+        { key: 'undead', mir3: 'Undead', label: '亡灵' },
+        { key: 'can_push', mir3: 'CanPush', label: '可推' },
+        { key: 'can_tame', mir3: 'CanTame', label: '可驯' },
+        { key: 'defense', mir3: 'Defense', label: '防御', min: 0, max: 2147483647 },
+        { key: 'mr', mir3: 'MR', label: '魔御', min: 0, max: 2147483647 },
+        { key: 'flag', mir3: 'Flag', label: '标记' },
+      ] },
+      { name: '战斗', fields: [
+        { key: 'stats.max_health', mir3: 'HP', label: '生命上限', min: 0, max: 2147483647 },
+        { key: 'stats.min_dc', mir3: 'DC', label: '攻击下限', pair: 'stats.max_dc', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.max_dc', mir3: 'DC2', label: '攻击上限', pair: 'stats.min_dc', min: 0, max: 2147483647 },
+        { key: 'stats.min_mc', mir3: 'MC', label: '魔法下限', pair: 'stats.max_mc', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.max_mc', mir3: 'MC2', label: '魔法上限', pair: 'stats.min_mc', min: 0, max: 2147483647 },
+        { key: 'stats.min_sc', mir3: 'SC', label: '道术下限', pair: 'stats.max_sc', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.max_sc', mir3: 'SC2', label: '道术上限', pair: 'stats.min_sc', min: 0, max: 2147483647 },
+        { key: 'stats.ac_min', mir3: 'AC', label: '防御下限', pair: 'stats.ac_max', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.ac_max', mir3: 'AC2', label: '防御上限', pair: 'stats.ac_min', min: 0, max: 2147483647 },
+        { key: 'stats.mac_min', mir3: 'MAC', label: '魔防下限', pair: 'stats.mac_max', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.mac_max', mir3: 'MAC2', label: '魔防上限', pair: 'stats.mac_min', min: 0, max: 2147483647 },
+        { key: 'stats.accuracy', mir3: 'Accuracy', label: '准确', min: 0, max: 65535 },
+        { key: 'stats.agility', mir3: 'Agility', label: '敏捷', min: 0, max: 65535 },
+        { key: 'stats.luck', mir3: 'Luck', label: '幸运', min: -10, max: 10 },
+      ] },
+    ],
+    unmapped: [],
+    filters: [
+      { key: 'experience', label: 'Exp 区间', kind: 'range' },
+      { key: 'level', label: '等级区间', kind: 'range' },
+    ],
+  },
+
   monster: {
     title: '怪物属性',
     preview: 'sprite',
@@ -450,6 +546,14 @@ export function statsOf(category, data) {
     if (data['stats.min_dc'] !== undefined || data['stats.max_dc'] !== undefined) out.push({ label: 'DC', value: `${data['stats.min_dc'] ?? 0}–${data['stats.max_dc'] ?? 0}` });
     if (data['stats.ac_min'] !== undefined || data['stats.ac_max'] !== undefined) out.push({ label: 'AC', value: `${data['stats.ac_min'] ?? 0}–${data['stats.ac_max'] ?? 0}` });
     if (data.price !== undefined) out.push({ label: '价', value: data.price });
+    return out;
+  }
+  if (category === 'original_monster') {
+    // 台账里 stats.* 是平铺字段
+    const out = [];
+    if (data['stats.max_health'] !== undefined) out.push({ label: 'HP', value: data['stats.max_health'] });
+    if (data.experience !== undefined) out.push({ label: 'Exp', value: data.experience });
+    if (data['stats.min_dc'] !== undefined || data['stats.max_dc'] !== undefined) out.push({ label: 'DC', value: `${data['stats.min_dc'] ?? 0}–${data['stats.max_dc'] ?? 0}` });
     return out;
   }
   if (category === 'map') {

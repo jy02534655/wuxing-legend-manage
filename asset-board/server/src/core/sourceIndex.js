@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sha256 } from './db.js';
 import { flattenItem, unflattenItem } from './originalItems.js';
+import { flattenMonster, unflattenMonster } from './originalMonsters.js';
 
 /** 分类 → JSON 源文件条目定位（与发布白名单保持同一份定义） */
 export const JSON_SOURCE_MAP = {
@@ -18,6 +19,8 @@ export const JSON_SOURCE_MAP = {
   // A1：原版装备库。items 是 map（key = 数字 original_item_id），stats 嵌套 → 平铺。
   // forward/reverse：台账存平铺形态、文件是嵌套形态，diff 与写回都要换形再比较/写回。
   original_item: { file: 'resources/data/original/items.json', root: 'items', key: 'original_item_id', map: true, forward: flattenItem, reverse: unflattenItem },
+  // A2：原版怪物库。同样的 map + stats 嵌套结构；掉落组（original_drop）在 publisher 侧单独处理。
+  original_monster: { file: 'resources/data/original/monsters.json', root: 'monsters', key: 'original_monster_id', map: true, forward: flattenMonster, reverse: unflattenMonster },
   card: { file: 'resources/data/cards/cards.json', root: 'cards', key: 'card_id' },
   quest: { file: 'resources/data/quests/quests.json', root: 'entries', key: 'quest_id' },
   npc: { file: 'resources/data/npcs/npcs.json', root: 'entries', key: 'npc_id' },

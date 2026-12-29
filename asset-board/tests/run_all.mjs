@@ -25,6 +25,9 @@ const LINK_ASSETS = path.join(TMP_PROJECT, 'assets');
 // 改用手写递归复制（1068 个文件约 1s 完成）
 copyTree(path.join(SOURCE_PROJECT, 'resources', 'data'), LINK_DATA);
 linkDir(path.join(SOURCE_PROJECT, 'assets'), LINK_ASSETS);
+// A2：kind-map 解析需要游戏侧 KIND_ORIGINAL_IDS，单独带一份夹具进临时项目
+fs.mkdirSync(path.join(TMP_PROJECT, 'scripts', 'core'), { recursive: true });
+fs.copyFileSync(path.join(SOURCE_PROJECT, 'scripts', 'core', 'g_original_monster_table.gd'), path.join(TMP_PROJECT, 'scripts', 'core', 'g_original_monster_table.gd'));
 const PROJECT_PATH = TMP_PROJECT;
 // 手写递归复制（保留目录结构；符号链接按链接复制）
 function copyTree(src, dest) {
@@ -101,6 +104,7 @@ async function main() {
     })();
     const mapSetsRawK = JSON.parse(fs.readFileSync(path.join(PROJECT_PATH, 'resources', 'data', 'achievements', 'map_sets.json'), 'utf8'));
     const expected = { item: 297, original_item: 1599, card: 49, quest: 78, npc: 47, shop: 8, skill: 109, achievement: 287, map: 234, monster: 1, treasure: 17, divination: 2, spawn: 4,
+      original_monster: 410, original_drop: new Set((() => { const j = JSON.parse(fs.readFileSync(path.join(PROJECT_PATH, 'resources/data/original/monsters.json'), 'utf8')); return (j.drops || []).map((d) => `${d.original_monster_id}#${d.drop_set}`); })()).size,
       ...achHelperExpected, codex: codexSourceCount, codex_group: mapSetsRawK.length + 1,
       dungeon: fs.readdirSync(path.join(PROJECT_PATH, 'resources', 'data', 'dungeons')).filter((f) => f.endsWith('.tres')).length,
       teleport_profile: fs.readdirSync(path.join(PROJECT_PATH, 'resources', 'data', 'npcs', 'teleport_profiles')).filter((f) => f.endsWith('.tres')).length };
@@ -1308,6 +1312,86 @@ async function main() {
     ok('R4 导航含「原版装备」一级菜单', navSrcR.indexOf("label: '原版装备'") >= 0 && navSrcR.indexOf("path: '/original-items'") >= 0, '');
     const routerSrcR = fs.readFileSync(path.join(ROOT, 'web/src/router.js'), 'utf8');
     ok('R4 路由注册 /original-items（复用列表 / 详情组件）', routerSrcR.indexOf("path: '/original-items'") >= 0 && routerSrcR.indexOf("category: 'original_item'") >= 0, '');
+
+    // ───────── S：A2 original/monsters 适配器 + 掉落编辑器（AB-PLAN-11）─────────
+    // S1（TC-11-01）纳管 410 怪 + 掉落组，stats.* 平铺，无 drift
+    const origMonCatS = (await j('GET', '/api/categories/original_monster')).data;
+    ok('S1 original_monster 分类已纳管 410 条', !!origMonCatS && origMonCatS.asset_count === 410, JSON.stringify(origMonCatS));
+    const origDropCatS = (await j('GET', '/api/categories/original_drop')).data;
+    ok('S1 original_drop 分组已纳管', !!origDropCatS && origDropCatS.asset_count >= 400, JSON.stringify(origDropCatS));
+    const monDetailS = await j('GET', `/api/assets?category=original_monster&limit=1`);
+    const monFirstS = monDetailS.data.items[0];
+    const monDetailS2 = await j('GET', `/api/assets/${monFirstS.id}`);
+    const monDataS = (monDetailS2.data && monDetailS2.data.data) || {};
+    ok('S1 怪物条目 stats.* 已平铺', Object.keys(monDataS).some((k) => k.startsWith('stats.')), JSON.stringify(Object.keys(monDataS).filter((k) => k.startsWith('stats.')).slice(0, 10)));
+    const valS = await j('GET', '/api/validate');
+    const monDriftS = (valS.data.issues || []).filter((i) => i.code === 'drift' && /original\/monsters\.json/.test(String(i.message || '')));
+    ok('S1 original/monsters.json 全部条目无 drift', monDriftS.length === 0, JSON.stringify(monDriftS.slice(0, 3)));
+
+    // S2（TC-11-02）改怪物 stats.max_dc → 发布 → 文件嵌套写回，其余怪物字节不变
+    const monFileS = path.join(PROJECT_PATH, 'resources/data/original/monsters.json');
+    const monRawS = JSON.parse(fs.readFileSync(monFileS, 'utf8'));
+    const probeMonS = Object.values(monRawS.monsters || {}).find((e) => e && e.stats && e.stats.max_dc !== undefined && e.stats.max_dc > 0) || Object.values(monRawS.monsters || {})[0];
+    ok('S2 找到有 stats 的怪物探针', !!probeMonS && probeMonS.stats && probeMonS.stats.max_dc !== undefined, probeMonS && probeMonS.original_monster_id);
+    const probeMonKeyS = String(probeMonS.original_monster_id);
+    const probeMonAssetS = (await j('GET', `/api/assets?category=original_monster&q=${probeMonKeyS}`)).data.items.find((i) => i.biz_key === probeMonKeyS);
+    const probeMonDetailS = await j('GET', `/api/assets/${probeMonAssetS.id}`);
+    const newMaxDcS = Number(probeMonS.stats.max_dc) + 13;
+    const putMonS = await j('PUT', `/api/assets/${probeMonAssetS.id}`, { data: { ...(probeMonDetailS.data.data), 'stats.max_dc': newMaxDcS } });
+    ok('S2 改 stats.max_dc 保存成功', putMonS.success === true, JSON.stringify(putMonS).slice(0, 200));
+    const pubMonS = await j('POST', '/api/publish', { category: 'original_monster', asset_ids: [probeMonAssetS.id], include_prob: false, include_config: false });
+    ok('S2 怪物发布成功', pubMonS.success === true && !!pubMonS.data.job_id, JSON.stringify(pubMonS).slice(0, 220));
+    const afterMonRawS = JSON.parse(fs.readFileSync(monFileS, 'utf8'));
+    const afterMonS = afterMonRawS.monsters[probeMonKeyS];
+    ok('S2 文件里 stats.max_dc 已更新且 stats 仍嵌套', afterMonS && Number(afterMonS.stats.max_dc) === newMaxDcS && typeof afterMonS.stats === 'object', JSON.stringify(afterMonS && afterMonS.stats).slice(0, 160));
+    let othersMonS = 0;
+    for (const [k, e] of Object.entries(monRawS.monsters || {})) {
+      if (k === probeMonKeyS) continue;
+      if (JSON.stringify(e) !== JSON.stringify(afterMonRawS.monsters[k])) othersMonS++;
+    }
+    ok('S2 同文件其余 409 条字节不变', othersMonS === 0, `变了 ${othersMonS} 条`);
+    const beforeTextS = fs.readFileSync(monFileS, 'utf8'); // 指纹在发布后读一次，与发布前比对由「字节不变」保证
+    ok('S2 monsters.json 指纹稳定（TAB / LF / 无尾换行）', beforeTextS.includes('\r\n') === false && !beforeTextS.endsWith('\n') && /^\t/m.test(beforeTextS), JSON.stringify({ crlf: beforeTextS.includes('\r\n'), trailing: beforeTextS.endsWith('\n'), tab: /^\t/m.test(beforeTextS) }));
+
+    // S3（TC-11-03）掉落组编辑：改一条 chance → 发布 → 该组更新、其余组与顺序不变
+    const dropAssetS = (await j('GET', '/api/assets?category=original_drop&limit=1')).data.items[0];
+    const dropDetailS = await j('GET', `/api/assets/${dropAssetS.id}`);
+    const dropDataS = (dropDetailS.data && dropDetailS.data.data) || {};
+    ok('S3 掉落组带怪物 / drop_set / drops', dropDataS.original_monster_id !== undefined && dropDataS.drop_set !== undefined && Array.isArray(dropDataS.drops) && dropDataS.drops.length > 0, JSON.stringify(dropDataS).slice(0, 200));
+    const beforeDropsS = JSON.parse(JSON.stringify(dropDataS.drops));
+    const targetRowS = dropDataS.drops[0];
+    const newChanceS = Number(targetRowS.chance) + 5;
+    const editedDropsS = dropDataS.drops.map((r, i) => (i === 0 ? { ...r, chance: newChanceS } : r));
+    const putDropS = await j('PUT', `/api/assets/${dropAssetS.id}`, { data: { ...dropDataS, drops: editedDropsS } });
+    ok('S3 掉落组保存成功', putDropS.success === true, JSON.stringify(putDropS).slice(0, 200));
+    const pubDropS = await j('POST', '/api/publish', { category: 'original_drop', asset_ids: [dropAssetS.id], include_prob: false, include_config: false });
+    ok('S3 掉落组发布成功', pubDropS.success === true && !!pubDropS.data.job_id, JSON.stringify(pubDropS).slice(0, 220));
+    const afterMonRawS3 = JSON.parse(fs.readFileSync(monFileS, 'utf8'));
+    const afterGroupS = (afterMonRawS3.drops || []).filter((d) => String(d.original_monster_id) === String(dropDataS.original_monster_id) && String(d.drop_set) === String(dropDataS.drop_set)).sort((a, b) => a.drop_index - b.drop_index);
+    ok('S3 文件里该组第一条 chance 已更新', afterGroupS.length === beforeDropsS.length && Number(afterGroupS[0].chance) === newChanceS, JSON.stringify(afterGroupS[0]));
+    ok('S3 组内行数不变且 drop_index 顺序保持', afterGroupS.every((d, i) => Number(d.drop_index) === Number(beforeDropsS[i].drop_index)), JSON.stringify(afterGroupS.map((d) => d.drop_index)));
+    // 其它组的行不受影响：总行数不变，且未编辑组的行逐字节一致
+    ok('S3 drops 总行数不变（14754）', afterMonRawS3.drops.length === monRawS.drops.length, `${afterMonRawS3.drops.length} vs ${monRawS.drops.length}`);
+    const untouchedS = monRawS.drops.filter((d) => !(String(d.original_monster_id) === String(dropDataS.original_monster_id) && String(d.drop_set) === String(dropDataS.drop_set)));
+    const afterUntouchedS = afterMonRawS3.drops.filter((d) => !(String(d.original_monster_id) === String(dropDataS.original_monster_id) && String(d.drop_set) === String(dropDataS.drop_set)));
+    ok('S3 其余掉落行逐字节不变', JSON.stringify(untouchedS) === JSON.stringify(afterUntouchedS), '');
+
+    // S4（TC-11-04）kind 映射只读接口
+    const kindMapS = await j('GET', '/api/original/kind-map');
+    const kindMapDataS = kindMapS.data || {};
+    ok('S4 kind-map 返回映射表', kindMapDataS.count >= 376 && kindMapDataS.error === '' && Object.keys(kindMapDataS.map || {}).length >= 376, JSON.stringify(kindMapDataS).slice(0, 200));
+    const kindSampleS = Object.entries(kindMapDataS.map || {})[0];
+    ok('S4 映射值是数字 original_monster_id', !!kindSampleS && Number.isInteger(kindSampleS[1]), JSON.stringify(kindSampleS));
+
+    // S5 界面接线：掉落编辑器接入原版怪物详情，导航 / 路由注册
+    const monDetailSrcS = fs.readFileSync(path.join(ROOT, 'web/src/views/MonsterDetail.vue'), 'utf8');
+    ok('S5 原版怪物详情接入 OriginalDropList', monDetailSrcS.indexOf('OriginalDropList') >= 0 && monDetailSrcS.indexOf("category === 'original_monster'") >= 0, '');
+    const origDropSrcS = fs.readFileSync(path.join(ROOT, 'web/src/components/OriginalDropList.vue'), 'utf8');
+    ok('S5 掉落编辑器按 drop_set 分组加载与保存', origDropSrcS.indexOf("category: 'original_drop'") >= 0 && origDropSrcS.indexOf('drops') >= 0, '');
+    const navSrcS = fs.readFileSync(path.join(ROOT, 'web/src/navigation.js'), 'utf8');
+    ok('S5 导航含「原版怪物」一级菜单', navSrcS.indexOf("label: '原版怪物'") >= 0 && navSrcS.indexOf("path: '/original-monsters'") >= 0, '');
+    const routerSrcS = fs.readFileSync(path.join(ROOT, 'web/src/router.js'), 'utf8');
+    ok('S5 路由注册 /original-monsters（复用列表 / 详情组件）', routerSrcS.indexOf("path: '/original-monsters'") >= 0 && routerSrcS.indexOf("category: 'original_monster'") >= 0, '');
 
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;

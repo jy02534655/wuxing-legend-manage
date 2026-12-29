@@ -1,13 +1,14 @@
 // navigation.js — 导航菜单单一来源（App.vue 侧边栏共用此配置）
 // 增删菜单项只改这里，避免多处独立清单不同步。
 import { markRaw } from 'vue';
-import { Odometer, Box, Warning, Picture, MapLocation, Promotion, Download, CircleCheck, Histogram, Setting, Files, Document, Coin } from '@element-plus/icons-vue';
+import { Odometer, Box, Warning, Picture, MapLocation, Promotion, Download, CircleCheck, Histogram, Setting, Files, Document, Coin, TrendCharts } from '@element-plus/icons-vue';
 
 export const ALL_NAV_ITEMS = {
   overview:   { route: 'overview',   path: '/overview',          icon: markRaw(Odometer),   label: '总览' },
   items:      { route: 'items',      path: '/items',             icon: markRaw(Box),        label: '道具 / 装备' },
   originalItems: { route: 'original-items', path: '/original-items', icon: markRaw(Coin),   label: '原版装备' },
   monsters:  { route: 'monsters',   path: '/monsters',          icon: markRaw(Warning),    label: '怪物' },
+  originalMonsters: { route: 'original-monsters', path: '/original-monsters', icon: markRaw(TrendCharts), label: '原版怪物' },
   media:     { route: 'media',      path: '/media',             icon: markRaw(Picture),    label: '素材' },
   maps:      { route: 'maps',       path: '/maps',              icon: markRaw(MapLocation), label: '地图 / 刷怪' },
 
@@ -22,9 +23,9 @@ export const ALL_NAV_ITEMS = {
 
 // 一级导航展示顺序（业务对象 → 系统）
 export const NAV_ORDER = [
-  'overview', 'items', 'originalItems', 'monsters', 'media', 'maps',
+  'overview', 'items', 'originalItems', 'monsters', 'originalMonsters', 'media', 'maps',
   'publish', 'import', 'validate', 'prob', 'configs', 'categories', 'logs',
 ];
 
 // 已有独立一级菜单的分类，不重复出现在「其他分类」动态区
-export const DEDICATED = new Set(['item', 'original_item', 'monster', 'map', 'spawn']);
+export const DEDICATED = new Set(['item', 'original_item', 'monster', 'original_monster', 'original_drop', 'map', 'spawn']);

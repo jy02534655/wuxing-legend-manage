@@ -7,10 +7,13 @@ import { labelOf } from './mir3.js';
 import { detectFingerprint, serializeWithFingerprint, describeFingerprint } from './formatFingerprint.js';
 import { JSON_SOURCE_MAP, locateEntry, entryHash, rootEntries } from './sourceIndex.js';
 import { collectEdges, rewriteReferences, monsterKind } from './relations.js';
+import { groupRows, replaceDropGroup } from './originalMonsters.js';
 
 // JSON 可写回的分类：文件、根节点、主键
 // 与 sourceIndex.JSON_SOURCE_MAP 同一份定义：漂移判定与发布写回必须用同一套定位规则
 export const WRITABLE = { ...JSON_SOURCE_MAP };
+// A2：原版掉落组 —— 同一个文件（monsters.json）的 drops 数组，按 (original_monster_id, drop_set) 定位
+export const DROP_GROUP_WRITABLE = { file: 'resources/data/original/monsters.json', root: 'drops', kind: 'drop_group' };
 export const READONLY_CATEGORIES = ['map', 'monster']; // .tres 源文件，P1 禁止写回
 // 只读浏览域：台账可查、不可写回（提示语要指向真正的修改入口，避免用户改错地方）
 export const READONLY_BROWSE = {
@@ -116,6 +119,27 @@ export function computePublishDiff(project, db, opts = {}) {
   let totalChanges = 0;
 
   for (const a of rows) {
+    // A2：原版掉落组 —— 同一文件 drops 数组的组级 diff
+    if (a.category === 'original_drop') {
+      const w = DROP_GROUP_WRITABLE;
+      if (!files.has(w.file)) {
+        const abs = path.join(project.path, w.file);
+        const text = fs.readFileSync(abs, 'utf8');
+        files.set(w.file, { path: w.file, json: JSON.parse(text.replace(/^\uFEFF/, '')), sha: sha256(text), changes: [] });
+      }
+      const f = files.get(w.file);
+      const data = JSON.parse(a.data);
+      const cur = groupRows(f.json.drops || [], data.original_monster_id, data.drop_set);
+      if (JSON.stringify(cur) !== JSON.stringify(data.drops)) {
+        f.changes.push({
+          asset_id: a.id, category: a.category, biz_key: a.biz_key, name: a.name, is_new: cur.length === 0 && data.drops.length > 0,
+          changes: [{ field: 'drops', label: '掉落条目', old: cur, new: data.drops }],
+          data: a.data,
+        });
+        totalChanges += 1;
+      }
+      continue;
+    }
     const w = WRITABLE[a.category];
     if (!w) {
       const why = READONLY_BROWSE[a.category] || (a.category + ' 的源文件是 .tres，P1 阶段禁止写回（需 Godot 侧模板 + 回归测试，留待 P3）');
@@ -211,6 +235,12 @@ function applyToJson(json, w, changes) {
   // 根节点定位统一走 sourceIndex.rootEntries：兼容 { root: 'x' } 与「根就是数组」两种形态
   const entries = w ? rootEntries(json, w) : undefined;
   for (const c of changes) {
+    if (c.category === 'original_drop') {
+      // A2：掉落组 —— 替换 drops 数组里同组旧行，保留其它行位置
+      const d = JSON.parse(c.data);
+      json.drops = replaceDropGroup(json.drops || [], d.original_monster_id, d.drop_set, d.drops);
+      continue;
+    }
     if (String(c.asset_id).startsWith('cfg:')) {
       const d = JSON.parse(c.data);
       setPath(json, d.path, d.value);
@@ -249,7 +279,8 @@ function applyToJson(json, w, changes) {
 // 写回定位规则：路径 → 资产 / 概率表 / 配置项
 const writableOf = (file) => Object.values(WRITABLE).find((x) => x.file === file)
   || Object.values(PROB_WRITABLE).find((x) => x.file === file)
-  || configWritableOf(file);
+  || configWritableOf(file)
+  || (DROP_GROUP_WRITABLE.file === file ? DROP_GROUP_WRITABLE : null);
 
 // 用内存里的原文把文件还原（发布中途失败时回滚已写文件）
 function restoreFile(p) {
@@ -459,6 +490,14 @@ export function rollbackPublish(project, db, jobId) {
       } else {
         // 资产：库里的 data 一起还原成文件里的内容，否则「文件已回滚、库还是新值」的不一致会被掩盖（R2）
         const asset = db.prepare('SELECT id, category, biz_key, data FROM asset WHERE id=?').get(id);
+        if (asset && asset.category === 'original_drop') {
+          // A2：掉落组从回滚后的文件重取组内行
+          const d = JSON.parse(asset.data);
+          const entry = groupRows(restoredJson.drops || [], d.original_monster_id, d.drop_set);
+          db.prepare('UPDATE asset SET data=?, status=?, source_hash=?, entry_hash=?, updated_at=? WHERE id=?')
+            .run(JSON.stringify({ ...d, drops: entry }), 'draft', hash, entryHash({ ...d, drops: entry }), nowIso(), id);
+          continue;
+        }
         const entry = asset && w && (w.root || w.arrayRoot) ? locateEntry(restoredJson, w, asset.biz_key) : undefined;
         if (entry !== undefined) {
           reverted.push({ id, category: asset.category, biz_key: asset.biz_key, data: asset.data });
