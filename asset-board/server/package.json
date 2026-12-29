@@ -1,0 +1,14 @@
+{
+  "name": "asset-board-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "asset-board — 素材（数据）管理系统服务端（P0）",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node ../tests/run_all.mjs"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
