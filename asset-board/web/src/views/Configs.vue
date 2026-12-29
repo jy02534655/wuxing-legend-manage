@@ -176,10 +176,10 @@ onMounted(load);
 <style scoped>
 .bar { margin-bottom: 12px; }
 .row { display: flex; gap: 10px; align-items: center; }
-.total { margin-left: auto; color: #909399; font-size: 12px; }
-.sub { color: #909399; font-size: 12px; font-weight: 400; }
-.desc { color: #606266; font-size: 13px; margin: 0 0 10px; }
+.total { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
+.sub { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.desc { color: var(--text-secondary); font-size: 13px; margin: 0 0 10px; }
 .actions { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
-.ver { color: #909399; font-size: 12px; }
+.ver { color: var(--text-secondary); font-size: 12px; }
 .mono :deep(textarea) { font-family: Consolas, monospace; font-size: 12px; }
 </style>

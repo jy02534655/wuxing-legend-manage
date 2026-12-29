@@ -180,14 +180,14 @@ onMounted(load);
 <style scoped>
 .mb { margin-bottom: 12px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.hint { color: #909399; font-size: 12px; }
-.sub { color: #909399; font-size: 11px; }
-.chg-field { display: block; font-size: 12px; color: #606266; }
+.hint { color: var(--text-secondary); font-size: 12px; }
+.sub { color: var(--text-secondary); font-size: 11px; }
+.chg-field { display: block; font-size: 12px; color: var(--text-secondary); }
 .chg { font-size: 12px; line-height: 18px; }
-.old { color: #f56c6c; text-decoration: line-through; }
-.arrow { margin: 0 4px; color: #909399; }
-.new { color: #67c23a; font-weight: 600; }
-.rep { padding: 4px 12px 8px 48px; font-size: 12px; color: #606266; }
+.old { color: var(--danger); text-decoration: line-through; }
+.arrow { margin: 0 4px; color: var(--text-secondary); }
+.new { color: var(--success); font-weight: 600; }
+.rep { padding: 4px 12px 8px 48px; font-size: 12px; color: var(--text-secondary); }
 .rep .row { margin: 3px 0; }
 .rep code { font-size: 12px; }
 .tail { background: #1f2329; color: #d4d4d4; padding: 8px; border-radius: 4px; max-height: 200px; overflow: auto; font-size: 11px; white-space: pre-wrap; margin: 6px 0 0; }

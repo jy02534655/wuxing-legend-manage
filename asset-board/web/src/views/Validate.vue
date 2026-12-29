@@ -65,10 +65,10 @@ onMounted(load);
 <style scoped>
 .stat { text-align: center; }
 .num { font-size: 24px; font-weight: 700; }
-.num.err { color: #f56c6c; }
-.num.warn { color: #e6a23c; }
-.lbl { color: #909399; font-size: 12px; }
+.num.err { color: var(--danger); }
+.num.warn { color: var(--warning); }
+.lbl { color: var(--text-secondary); font-size: 12px; }
 .bar { margin-bottom: 12px; }
 .row { display: flex; gap: 10px; align-items: center; }
-.total { color: #909399; font-size: 12px; }
+.total { color: var(--text-secondary); font-size: 12px; }
 </style>

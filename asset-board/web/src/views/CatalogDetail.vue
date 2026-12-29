@@ -84,13 +84,13 @@ watch(() => route.params.id, load, { immediate: true });
 
 <style scoped>
 .crumbs { margin-bottom: 8px; display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.crumbs .sep { color: #c0c4cc; }
-.crumbs .cur { color: #606266; }
+.crumbs .sep { color: var(--text-secondary); }
+.crumbs .cur { color: var(--text-secondary); }
 .head-card { margin-bottom: 12px; }
 .head { display: flex; gap: 14px; align-items: center; }
 .info { flex: 1; min-width: 0; }
 .title { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.meta { margin-top: 4px; color: #a8abb2; font-size: 12px; }
+.meta { margin-top: 4px; color: var(--text-secondary); font-size: 12px; }
 .actions { flex: none; }
-.raw { font-size: 12px; background: #f5f7fa; padding: 10px; border-radius: 4px; max-height: 420px; overflow: auto; margin: 0; }
+.raw { font-size: 12px; background: var(--bg-tertiary); padding: 10px; border-radius: 4px; max-height: 420px; overflow: auto; margin: 0; }
 </style>

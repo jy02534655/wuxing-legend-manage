@@ -220,5 +220,5 @@ watch(() => route.query.table, pickByQuery);
 <style scoped>
 .hd { display: flex; align-items: center; justify-content: space-between; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.hint { color: #909399; font-size: 12px; margin-top: 6px; }
+.hint { color: var(--text-secondary); font-size: 12px; margin-top: 6px; }
 </style>

@@ -94,8 +94,8 @@ watch(() => [props.assetId, props.refresh], load, { immediate: true });
 .body { min-height: 60px; }
 .sec { margin-bottom: 14px; }
 .sec-title { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
-.n { color: #909399; font-weight: 400; font-size: 12px; margin-left: 4px; }
+.n { color: var(--text-secondary); font-weight: 400; font-size: 12px; margin-left: 4px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips .el-button { margin-left: 0; }
-.sub { color: #909399; font-size: 11px; }
+.sub { color: var(--text-secondary); font-size: 11px; }
 </style>

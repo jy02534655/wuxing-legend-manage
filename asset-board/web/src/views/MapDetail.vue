@@ -233,24 +233,24 @@ api('/assets?category=map&limit=500&columns=map_pack_id').then((d) => {
 
 <style scoped>
 .crumbs { margin-bottom: 8px; display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.crumbs .sep { color: #c0c4cc; }
-.crumbs .cur { color: #606266; }
+.crumbs .sep { color: var(--text-secondary); }
+.crumbs .cur { color: var(--text-secondary); }
 .head-card { margin-bottom: 12px; }
 .head { display: flex; gap: 14px; align-items: center; }
 .info { flex: 1; min-width: 0; }
 .title { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.stats { margin-top: 6px; display: flex; gap: 16px; font-size: 13px; color: #303133; }
-.stats b { color: #909399; font-weight: 400; margin-right: 2px; }
-.meta { margin-top: 4px; color: #a8abb2; font-size: 12px; }
+.stats { margin-top: 6px; display: flex; gap: 16px; font-size: 13px; color: var(--text-primary); }
+.stats b { color: var(--text-secondary); font-weight: 400; margin-right: 2px; }
+.meta { margin-top: 4px; color: var(--text-secondary); font-size: 12px; }
 .actions { flex: none; }
 .hd { display: flex; align-items: center; justify-content: space-between; }
-.sub { color: #909399; font-size: 12px; font-weight: 400; margin-left: 4px; }
+.sub { color: var(--text-secondary); font-size: 12px; font-weight: 400; margin-left: 4px; }
 .hot-wrap { display: flex; gap: 14px; align-items: flex-start; }
 .atlas { width: 200px; flex: none; text-align: center; }
-.atlas img { max-width: 200px; max-height: 200px; background: #f5f7fa; border-radius: 4px; image-rendering: pixelated; }
-.atlas .none { display: inline-block; width: 200px; height: 120px; line-height: 120px; background: #f5f7fa; color: #c0c4cc; font-size: 12px; border-radius: 4px; }
+.atlas img { max-width: 200px; max-height: 200px; background: var(--bg-tertiary); border-radius: 4px; image-rendering: pixelated; }
+.atlas .none { display: inline-block; width: 200px; height: 120px; line-height: 120px; background: var(--bg-tertiary); color: var(--text-secondary); font-size: 12px; border-radius: 4px; }
 .hot { flex: 1; min-width: 0; }
 .hot-svg { width: 100%; height: 320px; border-radius: 4px; display: block; }
-.legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; font-size: 12px; color: #606266; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
 </style>

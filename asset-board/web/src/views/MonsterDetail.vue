@@ -85,17 +85,17 @@ watch(() => route.params.id, load, { immediate: true });
 
 <style scoped>
 .crumbs { margin-bottom: 8px; display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.crumbs .sep { color: #c0c4cc; }
-.crumbs .cur { color: #606266; }
+.crumbs .sep { color: var(--text-secondary); }
+.crumbs .cur { color: var(--text-secondary); }
 .head-card { margin-bottom: 12px; }
 .head { display: flex; gap: 14px; align-items: center; }
 .thumb { width: 96px; height: 96px; background: #1f2329; border-radius: 6px; display: flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }
 .thumb img { max-width: 96px; max-height: 96px; image-rendering: pixelated; }
-.thumb .none { color: #909399; font-size: 12px; }
+.thumb .none { color: var(--text-secondary); font-size: 12px; }
 .info { flex: 1; min-width: 0; }
 .title { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.stats { margin-top: 6px; display: flex; gap: 16px; font-size: 13px; color: #303133; }
-.stats b { color: #909399; font-weight: 400; margin-right: 2px; }
-.meta { margin-top: 4px; color: #a8abb2; font-size: 12px; }
+.stats { margin-top: 6px; display: flex; gap: 16px; font-size: 13px; color: var(--text-primary); }
+.stats b { color: var(--text-secondary); font-weight: 400; margin-right: 2px; }
+.meta { margin-top: 4px; color: var(--text-secondary); font-size: 12px; }
 .actions { flex: none; }
 </style>

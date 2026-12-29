@@ -112,20 +112,20 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #fff; padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
+.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--bg-card); padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
 .mb { margin-bottom: 10px; }
 .ch { margin-bottom: 12px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
-.q { border: 1px solid #ebeef5; border-radius: 6px; padding: 8px 10px; cursor: pointer; background: #fafbfc; }
-.q:hover { border-color: #409eff; }
-.q.bad { border-color: #f56c6c; background: #fef0f0; }
+.q { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; cursor: pointer; background: var(--bg-tertiary); }
+.q:hover { border-color: var(--accent); }
+.q.bad { border-color: var(--danger); background: var(--bg-tertiary); }
 .q.retired { opacity: 0.65; }
 .q-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
-.q-id { color: #909399; font-weight: 400; font-size: 11px; margin-left: 4px; }
-.q-meta { color: #606266; font-size: 12px; margin: 4px 0; }
+.q-id { color: var(--text-secondary); font-weight: 400; font-size: 11px; margin-left: 4px; }
+.q-meta { color: var(--text-secondary); font-size: 12px; margin: 4px 0; }
 .q-pre { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; margin-top: 3px; }
-.lbl { color: #909399; }
-.sub { color: #909399; font-size: 12px; }
+.lbl { color: var(--text-secondary); }
+.sub { color: var(--text-secondary); font-size: 12px; }
 .issue { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-size: 12px; }
 .clickable { cursor: pointer; }
 </style>

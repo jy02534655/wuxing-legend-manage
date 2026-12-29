@@ -156,19 +156,19 @@ onMounted(load);
 <style scoped>
 .bar { margin-bottom: 12px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.total { color: #909399; font-size: 12px; }
+.total { color: var(--text-secondary); font-size: 12px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .cell { cursor: pointer; }
-.thumb { height: 120px; display: flex; align-items: center; justify-content: center; background: #f5f7fa; border-radius: 4px; overflow: hidden; }
+.thumb { height: 120px; display: flex; align-items: center; justify-content: center; background: var(--bg-tertiary); border-radius: 4px; overflow: hidden; }
 .thumb img { max-width: 100%; max-height: 120px; image-rendering: pixelated; }
 .name { margin-top: 6px; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sub { color: #909399; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub { color: var(--text-secondary); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .actions { height: 22px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .preview { display: flex; gap: 16px; align-items: flex-start; }
 .stage { display: flex; flex-direction: column; align-items: center; min-width: 300px; }
-.preview img { max-width: 320px; max-height: 380px; background: #f5f7fa; image-rendering: pixelated; }
+.preview img { max-width: 320px; max-height: 380px; background: var(--bg-tertiary); image-rendering: pixelated; }
 .anim-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; margin-top: 8px; }
-.sub { color: #909399; font-size: 12px; }
-.meta { flex: 1; font-size: 12px; background: #f5f7fa; padding: 10px; border-radius: 4px; overflow: auto; max-height: 420px; margin: 0; }
+.sub { color: var(--text-secondary); font-size: 12px; }
+.meta { flex: 1; font-size: 12px; background: var(--bg-tertiary); padding: 10px; border-radius: 4px; overflow: auto; max-height: 420px; margin: 0; }
 </style>

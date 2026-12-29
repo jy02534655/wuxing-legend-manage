@@ -185,7 +185,7 @@ onMounted(async () => {
 <style scoped>
 .hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ops { display: flex; gap: 6px; align-items: center; }
-.sub { color: #909399; font-size: 12px; font-weight: 400; }
-.sum { color: #909399; font-size: 12px; margin-bottom: 6px; }
+.sub { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.sum { color: var(--text-secondary); font-size: 12px; margin-bottom: 6px; }
 .pair { display: flex; align-items: center; gap: 8px; }
 </style>
