@@ -138,7 +138,9 @@ export function computePublishDiff(project, db, opts = {}) {
       });
       continue;
     }
-    const changes = diffFields(cur || {}, data, a.category);
+    // 台账存平铺形态（如 original_item 的 stats.*），文件是嵌套形态：比较前先换形
+    const curFlat = w.forward ? w.forward(cur || {}) : (cur || {});
+    const changes = diffFields(curFlat, data, a.category);
     if (changes.length) {
       f.changes.push({ asset_id: a.id, category: a.category, biz_key: a.biz_key, name: a.name, is_new: cur === undefined, changes, data: a.data });
       totalChanges += changes.length;
@@ -230,7 +232,8 @@ function applyToJson(json, w, changes) {
     }
     const data = JSON.parse(c.data);
     if (w.map) {
-      entries[c.biz_key] = data;
+      // 平铺台账 → 嵌套文件（如 original_item 的 stats.* 收回 stats 对象）
+      entries[c.biz_key] = w.reverse ? w.reverse(data) : data;
     } else {
       const idx = (entries || []).findIndex((e) => String(e[w.key]) === String(c.biz_key));
       if (idx >= 0) entries[idx] = data;

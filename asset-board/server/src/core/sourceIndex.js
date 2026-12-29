@@ -10,10 +10,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { sha256 } from './db.js';
+import { flattenItem, unflattenItem } from './originalItems.js';
 
 /** 分类 → JSON 源文件条目定位（与发布白名单保持同一份定义） */
 export const JSON_SOURCE_MAP = {
   item: { file: 'resources/data/items/items.json', root: 'entries', key: 'item_id' },
+  // A1：原版装备库。items 是 map（key = 数字 original_item_id），stats 嵌套 → 平铺。
+  // forward/reverse：台账存平铺形态、文件是嵌套形态，diff 与写回都要换形再比较/写回。
+  original_item: { file: 'resources/data/original/items.json', root: 'items', key: 'original_item_id', map: true, forward: flattenItem, reverse: unflattenItem },
   card: { file: 'resources/data/cards/cards.json', root: 'cards', key: 'card_id' },
   quest: { file: 'resources/data/quests/quests.json', root: 'entries', key: 'quest_id' },
   npc: { file: 'resources/data/npcs/npcs.json', root: 'entries', key: 'npc_id' },

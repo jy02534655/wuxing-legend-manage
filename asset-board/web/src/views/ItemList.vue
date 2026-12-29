@@ -13,7 +13,7 @@
       <span class="dash">–</span>
       <el-input-number v-model="lvMax" :controls="false" :min="0" placeholder="最大" style="width: 80px" @change="reload" />
       <el-button type="primary" @click="reload">查询</el-button>
-      <el-button type="success" @click="createOpen = true">新建道具</el-button>
+      <el-button type="success" @click="createOpen = true">新建{{ category === 'original_item' ? '原版装备' : '道具' }}</el-button>
       <span class="total">共 {{ total }} 条</span>
     </div>
 
@@ -76,7 +76,7 @@
       <el-pagination v-model:current-page="page" :page-size="limit" :total="total" layout="prev, pager, next, jumper" @current-change="load" />
     </div>
 
-    <AssetCreateDialog v-model="createOpen" category="item" @created="onCreated" />
+    <AssetCreateDialog v-model="createOpen" :category="category" @created="onCreated" />
 
     <el-dialog v-model="batchOpen" title="批量修改结果" width="620px">
       <div class="hint">已修改 {{ batchResult.updated }} 条，跳过 {{ batchResult.skipped.length }} 条（只改库内草稿，需到「系统 → 发布回写」确认 diff 后才会写回源文件）</div>
@@ -103,6 +103,9 @@ import AssetCreateDialog from '../components/AssetCreateDialog.vue';
 const router = useRouter();
 const createOpen = ref(false);
 const route = useRoute();
+// A1：列表 / 详情组件被 /items 与 /original-items 共用，分类与返回路径由路由 meta 决定
+const category = String(route.meta.category || 'item');
+const listPath = route.meta.listPath || '/items';
 const rows = ref([]);
 const total = ref(0);
 const page = ref(1);
@@ -145,7 +148,7 @@ async function load() {
     if (lvMin.value !== undefined && lvMin.value !== null) range.required_amount = { ...(range.required_amount || {}), min: lvMin.value };
     if (lvMax.value !== undefined && lvMax.value !== null) range.required_amount = { ...(range.required_amount || {}), max: lvMax.value };
     const d = await api('/assets' + qs({
-      category: 'item', subtype: tab.value, q: q.value, page: page.value, limit: limit.value, columns: COLS,
+      category, subtype: tab.value, q: q.value, page: page.value, limit: limit.value, columns: COLS,
       filter: stdMode.value ? JSON.stringify({ item_type: stdMode.value }) : '',
       range: Object.keys(range).length ? JSON.stringify(range) : '',
     }));
@@ -154,10 +157,10 @@ async function load() {
   } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
 }
 function reload() { page.value = 1; load(); }
-function go(row) { router.push(`/items/${row.id}`); }
+function go(row) { router.push(`${listPath}/${row.id}`); }
 function onCreated(asset) {
   reload();
-  router.push(`/items/${asset.id}`);
+  router.push(`${listPath}/${asset.id}`);
 }
 
 const batch = reactive({ field: '', op: 'set', value: undefined });
@@ -180,13 +183,13 @@ watch(() => route.query.q, (v) => { if (v !== undefined && String(v) !== q.value
 onMounted(async () => {
   try {
     const cats = await api('/categories');
-    const item = cats.find((c) => c.key === 'item');
+    const item = cats.find((c) => c.key === category);
     if (item) {
       const schema = JSON.parse(item.schema_json || '[]');
       const it = schema.find((f) => f.key === 'item_type');
       stdModes.value = (it && it.options) || [];
     }
-    const ed = await api('/categories/item/editor');
+    const ed = await api(`/categories/${category}/editor`);
     batchFields.value = ed.groups.flatMap((g) => g.fields)
       .filter((f) => !f.readonly && ['int', 'float'].includes(f.type) && !(f.pair && !f.pairLead))
       .map((f) => ({ key: f.key, label: `${f.label}（${f.key}）` }));

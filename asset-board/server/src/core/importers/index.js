@@ -6,6 +6,7 @@ import { parseTres } from '../tres.js';
 import { inferSchema, defaultListColumns } from '../schemaGen.js';
 import { nowIso, newId, sha256, logChange } from '../db.js';
 import { JSON_SOURCE_MAP, entryHash } from '../sourceIndex.js';
+import { flattenItem } from '../originalItems.js';
 import { computeDerivedEntries } from '../derivedSources.js';
 import { ensureRegressionConfig } from '../regression.js';
 import { rebuildRelations } from '../relations.js';
@@ -15,6 +16,8 @@ const R = 'resources/data';
 // 分类元配置（§4.3.1）；schema 由真实数据推断（§4.3.5）
 export const CATEGORIES = [
   { key: 'item', name: '道具', group_name: '素材', id_prefix: 'ITEM', key_field: 'item_id', editor: 'generic', source_glob: `${R}/items/items.json`, sort: 10, name_field: 'display_name', subtype_field: 'item_type' },
+  // A1：原版装备库（original/items.json，map 根 + stats 嵌套；台账按平铺条目存）
+  { key: 'original_item', name: '原版装备', group_name: '素材', id_prefix: 'ORIGI', key_field: 'original_item_id', editor: 'generic', source_glob: `${R}/original/items.json`, sort: 11, name_field: 'display_name', subtype_field: 'item_type' },
   { key: 'card', name: '卡牌', group_name: '玩法', id_prefix: 'CARD', key_field: 'card_id', editor: 'card', source_glob: `${R}/cards/cards.json`, sort: 20, name_field: 'name', subtype_field: 'quality' },
   { key: 'quest', name: '任务', group_name: '玩法', id_prefix: 'QUEST', key_field: 'quest_id', editor: 'quest', source_glob: `${R}/quests/quests.json`, sort: 30, name_field: 'title_key', subtype_field: 'quest_type' },
   { key: 'npc', name: 'NPC', group_name: '素材', id_prefix: 'NPC', key_field: 'npc_id', editor: 'generic', source_glob: `${R}/npcs/npcs.json`, sort: 40, name_field: 'display_name', subtype_field: 'category' },
@@ -49,9 +52,10 @@ function readJson(projectPath, rel) {
 function fileHash(projectPath, rel) {
   try { return sha256(readText(projectPath, rel)); } catch { return ''; }
 }
-function makeAsset(cat, bizKey, name, subtype, data, sourcePath, sourceHash, derived = false) {
+function makeAsset(cat, bizKey, name, subtype, data, sourcePath, sourceHash, derived = false, rawForHash) {
   // 条目级哈希：JSON 源文件按条目定位；派生域按「重新派生后的条目」定位；.tres 源保持文件级哈希
-  const eHash = (JSON_SOURCE_MAP[cat] || derived) ? entryHash(data) : '';
+  // rawForHash：台账 data 是平铺形态（如 original_item 的 stats.* 升格），哈希要按文件里的原始条目算
+  const eHash = (JSON_SOURCE_MAP[cat] || derived) ? entryHash(rawForHash !== undefined ? rawForHash : data) : '';
   return { category: cat, biz_key: String(bizKey), name: String(name ?? ''), subtype: String(subtype ?? ''), data, source_path: sourcePath, source_hash: sourceHash, entry_hash: eHash };
 }
 
@@ -107,6 +111,14 @@ const LOADERS = {
   item(ctx) {
     const rel = `${R}/items/items.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);
     return { entries: (raw.entries || []).map((e) => makeAsset('item', e.item_id, e.display_name, e.item_type, e, rel, h)) };
+  },
+  // A1：原版装备库。items 是 map（key = 数字 original_item_id），台账存平铺条目（stats.* 升格）。
+  original_item(ctx) {
+    const rel = `${R}/original/items.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);
+    const items = raw.items || {};
+    return {
+      entries: Object.entries(items).map(([k, e]) => makeAsset('original_item', k, e.display_name, e.item_type, flattenItem(e), rel, h, false, e)),
+    };
   },
   card(ctx) {
     const rel = `${R}/cards/cards.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);

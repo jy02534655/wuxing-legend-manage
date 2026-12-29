@@ -100,7 +100,7 @@ async function main() {
       return n;
     })();
     const mapSetsRawK = JSON.parse(fs.readFileSync(path.join(PROJECT_PATH, 'resources', 'data', 'achievements', 'map_sets.json'), 'utf8'));
-    const expected = { item: 297, card: 49, quest: 78, npc: 47, shop: 8, skill: 109, achievement: 287, map: 234, monster: 1, treasure: 17, divination: 2, spawn: 4,
+    const expected = { item: 297, original_item: 1599, card: 49, quest: 78, npc: 47, shop: 8, skill: 109, achievement: 287, map: 234, monster: 1, treasure: 17, divination: 2, spawn: 4,
       ...achHelperExpected, codex: codexSourceCount, codex_group: mapSetsRawK.length + 1,
       dungeon: fs.readdirSync(path.join(PROJECT_PATH, 'resources', 'data', 'dungeons')).filter((f) => f.endsWith('.tres')).length,
       teleport_profile: fs.readdirSync(path.join(PROJECT_PATH, 'resources', 'data', 'npcs', 'teleport_profiles')).filter((f) => f.endsWith('.tres')).length };
@@ -1236,6 +1236,79 @@ async function main() {
     ok('Q5 删除组件接入了清理结果文案', qDelSrcQ.indexOf('formatDeleteResult') >= 0, '');
     const qPubSrcQ = fs.readFileSync(path.join(ROOT, 'web/src/views/Publish.vue'), 'utf8');
     ok('Q5 发布页接入了 allow_restore 开关与范围构造', qPubSrcQ.indexOf('allowRestore') >= 0 && qPubSrcQ.indexOf('buildPublishScope') >= 0 && qPubSrcQ.indexOf('removed_in_source') >= 0, '');
+    // ───────── R：A1 original/items 适配器（AB-PLAN-10）─────────
+    // R1（TC-10-01）导入纳管 1599 条，stats.* 平铺入台账，条目级哈希无 drift
+    const origCatR = (await j('GET', '/api/categories/original_item')).data;
+    ok('R1 original_item 分类已纳管 1599 条', !!origCatR && origCatR.asset_count === 1599, JSON.stringify(origCatR));
+    const origFirstR = (await j('GET', '/api/assets?category=original_item&limit=1')).data.items[0];
+    ok('R1 原版装备列表可浏览', !!origFirstR, '');
+    const valR = await j('GET', '/api/validate');
+    const origDriftR = (valR.data.issues || []).filter((i) => i.code === 'drift' && /original\/items\.json/.test(String(i.message || '')));
+    ok('R1 original/items.json 全部条目无 drift（条目级哈希一致）', origDriftR.length === 0, JSON.stringify(origDriftR.slice(0, 3)));
+
+    // 找一条有 stats 与 price 的原版装备做发布探针（先于编辑断言确定探针）
+    const origFileR = path.join(PROJECT_PATH, 'resources/data/original/items.json');
+    const origRawR = JSON.parse(fs.readFileSync(origFileR, 'utf8'));
+    const probeR = Object.values(origRawR.items || {}).find((e) => e && e.stats && e.stats.max_dc !== undefined && typeof e.price === 'number' && e.price > 0) || Object.values(origRawR.items || {})[0];
+    ok('R1 找到有 stats / price 的探针条目', !!probeR && probeR.stats && probeR.stats.max_dc !== undefined, probeR && probeR.original_item_id);
+    const probeKeyR = String(probeR.original_item_id);
+    const probeAssetR = (await j('GET', `/api/assets?category=original_item&q=${probeKeyR}`)).data.items.find((i) => i.biz_key === probeKeyR);
+    ok('R1 探针条目在台账里', !!probeAssetR, probeKeyR);
+    const probeDetailR = await j('GET', `/api/assets/${probeAssetR.id}`);
+    const probeDataR = (probeDetailR.data && probeDetailR.data.data) || {};
+    ok('R1 台账条目 stats.* 已平铺', Object.keys(probeDataR).some((k) => k.startsWith('stats.')), JSON.stringify(Object.keys(probeDataR).filter((k) => k.startsWith('stats.')).slice(0, 10)));
+
+    // R2（TC-10-02）改 price → 发布 → 文件只改该条目，格式指纹不变
+    const beforeTextR = fs.readFileSync(origFileR, 'utf8');
+    const fmtBeforeR = { crlf: beforeTextR.includes('\r\n'), trailing: beforeTextR.endsWith('\n'), indent2: /^ {2}\S/m.test(beforeTextR) };
+    const newPriceR = probeR.price + 111;
+    const putR = await j('PUT', `/api/assets/${probeAssetR.id}`, { data: { ...probeDataR, price: newPriceR } });
+    ok('R2 改 price 保存成功（草稿）', putR.success === true, JSON.stringify(putR).slice(0, 200));
+    const diffR = await j('POST', '/api/publish/diff', { category: 'original_item', asset_ids: [probeAssetR.id], include_prob: false, include_config: false });
+    const priceChangeR = (diffR.data.files || []).flatMap((f) => f.changes || []).find((c) => (c.changes || []).some((x) => x.field === 'price'));
+    ok('R2 diff 报出 price 变更', !!priceChangeR && priceChangeR.changes[0].old === probeR.price && priceChangeR.changes[0].new === newPriceR, JSON.stringify(priceChangeR || {}).slice(0, 240));
+    const pubR = await j('POST', '/api/publish', { category: 'original_item', asset_ids: [probeAssetR.id], include_prob: false, include_config: false });
+    ok('R2 原始装备发布成功', pubR.success === true && !!pubR.data.job_id, JSON.stringify(pubR).slice(0, 220));
+    const afterRawR = JSON.parse(fs.readFileSync(origFileR, 'utf8'));
+    const afterProbeR = afterRawR.items[probeKeyR];
+    ok('R2 文件里该条目 price 已更新', afterProbeR && Number(afterProbeR.price) === newPriceR, JSON.stringify(afterProbeR && afterProbeR.price));
+    ok('R2 stats 仍是嵌套对象', afterProbeR && typeof afterProbeR.stats === 'object' && !Array.isArray(afterProbeR.stats) && Number(afterProbeR.stats.max_dc) === Number(probeR.stats.max_dc), JSON.stringify(afterProbeR && afterProbeR.stats).slice(0, 160));
+    let othersChangedR = 0;
+    for (const [k, e] of Object.entries(origRawR.items || {})) {
+      if (k === probeKeyR) continue;
+      if (JSON.stringify(e) !== JSON.stringify(afterRawR.items[k])) othersChangedR++;
+    }
+    ok('R2 同文件其余 1598 条字节不变', othersChangedR === 0, `变了 ${othersChangedR} 条`);
+    const afterTextR = fs.readFileSync(origFileR, 'utf8');
+    ok('R2 格式指纹保留（缩进 / 换行 / 尾换行）',
+      afterTextR.includes('\r\n') === fmtBeforeR.crlf && afterTextR.endsWith('\n') === fmtBeforeR.trailing && /^ {2}\S/m.test(afterTextR) === fmtBeforeR.indent2,
+      JSON.stringify({ before: fmtBeforeR, after: { crlf: afterTextR.includes('\r\n'), trailing: afterTextR.endsWith('\n'), indent2: /^ {2}\S/m.test(afterTextR) } }));
+    const valR2 = await j('GET', '/api/validate');
+    const origDriftR2 = (valR2.data.issues || []).filter((i) => i.code === 'drift' && /original\/items\.json/.test(String(i.message || '')));
+    ok('R2 发布后无 drift', origDriftR2.length === 0, JSON.stringify(origDriftR2.slice(0, 3)));
+
+    // R3（TC-10-03）stats.max_dc 平铺字段编辑 → 写回嵌套 stats
+    const newMaxDcR = Number(probeR.stats.max_dc) + 7;
+    const probeDetailR3 = await j('GET', `/api/assets/${probeAssetR.id}`);
+    const flatDataR = JSON.parse(JSON.stringify((probeDetailR3.data && probeDetailR3.data.data) || {}));
+    flatDataR['stats.max_dc'] = newMaxDcR;
+    const putR3 = await j('PUT', `/api/assets/${probeAssetR.id}`, { data: flatDataR });
+    ok('R3 改 stats.max_dc 保存成功', putR3.success === true, JSON.stringify(putR3).slice(0, 200));
+    const pubR3 = await j('POST', '/api/publish', { category: 'original_item', asset_ids: [probeAssetR.id], include_prob: false, include_config: false });
+    ok('R3 stats 字段发布成功', pubR3.success === true, JSON.stringify(pubR3).slice(0, 200));
+    const afterRawR3 = JSON.parse(fs.readFileSync(origFileR, 'utf8'));
+    const afterProbeR3 = afterRawR3.items[probeKeyR];
+    ok('R3 文件里 stats.max_dc 已更新且仍是嵌套对象', afterProbeR3 && Number(afterProbeR3.stats.max_dc) === newMaxDcR && typeof afterProbeR3.stats === 'object', JSON.stringify(afterProbeR3 && afterProbeR3.stats).slice(0, 160));
+    ok('R3 price 未被二次发布破坏', Number(afterProbeR3.price) === newPriceR, String(afterProbeR3 && afterProbeR3.price));
+
+    // R4（TC-10-04）live item 详情页关联入口 + 导航接线（源码级断言，防逻辑写了没接）
+    const itemDetailSrcR = fs.readFileSync(path.join(ROOT, 'web/src/views/ItemDetail.vue'), 'utf8');
+    ok('R4 item 详情页接入原版装备关联入口', itemDetailSrcR.indexOf('查看对应原版装备') >= 0 && itemDetailSrcR.indexOf('/original-items/') >= 0, '');
+    const navSrcR = fs.readFileSync(path.join(ROOT, 'web/src/navigation.js'), 'utf8');
+    ok('R4 导航含「原版装备」一级菜单', navSrcR.indexOf("label: '原版装备'") >= 0 && navSrcR.indexOf("path: '/original-items'") >= 0, '');
+    const routerSrcR = fs.readFileSync(path.join(ROOT, 'web/src/router.js'), 'utf8');
+    ok('R4 路由注册 /original-items（复用列表 / 详情组件）', routerSrcR.indexOf("path: '/original-items'") >= 0 && routerSrcR.indexOf("category: 'original_item'") >= 0, '');
+
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
   } finally {

@@ -26,8 +26,11 @@ export default createRouter({
     { path: '/', redirect: '/overview' },
     { path: '/overview', component: Overview, meta: { title: '总览', menu: '/overview' } },
 
-    { path: '/items', component: ItemList, meta: { title: '道具 / 装备', menu: '/items' } },
-    { path: '/items/:id', component: ItemDetail, meta: { title: '道具详情', menu: '/items' } },
+    { path: '/items', component: ItemList, meta: { title: '道具 / 装备', menu: '/items', category: 'item', listPath: '/items' } },
+    { path: '/items/:id', component: ItemDetail, meta: { title: '道具详情', menu: '/items', category: 'item', listPath: '/items' } },
+    // A1：原版装备库（original/items.json）复用道具列表 / 详情组件，按 meta.category 切分类
+    { path: '/original-items', component: ItemList, meta: { title: '原版装备', menu: '/original-items', category: 'original_item', listPath: '/original-items' } },
+    { path: '/original-items/:id', component: ItemDetail, meta: { title: '原版装备详情', menu: '/original-items', category: 'original_item', listPath: '/original-items' } },
     { path: '/monsters', component: MonsterList, meta: { title: '怪物', menu: '/monsters' } },
     { path: '/monsters/:id', component: MonsterDetail, meta: { title: '怪物详情', menu: '/monsters' } },
     { path: '/maps', component: MapList, meta: { title: '地图 / 刷怪', menu: '/maps' } },

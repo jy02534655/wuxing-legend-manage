@@ -85,6 +85,60 @@ export const EDITORS = {
     ],
   },
 
+  original_item: {
+    title: '原版装备属性',
+    preview: null,
+    nameField: 'display_name',
+    quick: ['基础', '战斗'],
+    groups: [
+      { name: '基础', fields: [
+        { key: 'original_item_id', mir3: 'OrigIdx', label: '原版编号', readonly: true },
+        { key: 'display_name', mir3: 'Name', label: '名称', required: true, unique: true },
+        { key: 'item_id', mir3: 'LiveIdx', label: '活道具编号', readonly: true },
+        { key: 'item_type', mir3: 'StdMode', label: '物品类型', filter: true },
+        { key: 'original_item_type', mir3: 'StdModeOrig', label: '原版类型' },
+        { key: 'weight', mir3: 'Weight', label: '重量', min: 0, max: 65535 },
+        { key: 'price', mir3: 'Price', label: '价格', min: 0, max: 2147483647 },
+        { key: 'sell_rate', mir3: 'SellRate', label: '出售率', min: 0, max: 100 },
+        { key: 'max_stack', mir3: 'MaxStack', label: '堆叠上限', min: 1, max: 9999999 },
+        { key: 'stackable', mir3: 'Stackable', label: '可堆叠' },
+        { key: 'max_durability', mir3: 'DuraMax', label: '最大耐久', min: 0, max: 2147483647 },
+        { key: 'rarity', mir3: 'Quality', label: '品质', min: 0, max: 10, filter: true },
+        { key: 'required_class', mir3: 'Need', label: '需要职业' },
+        { key: 'required_gender', mir3: 'NeedGender', label: '需要性别' },
+        { key: 'required_type', mir3: 'NeedType', label: '需要类型' },
+        { key: 'required_amount', mir3: 'NeedLevel', label: '需要等级 / 数量', min: 0, max: 99999 },
+        { key: 'equip_slot', mir3: 'EquipSlot', label: '装备槽' },
+        { key: 'shape', mir3: 'Shape', label: '外观代码', min: 0, max: 65535 },
+        { key: 'image', mir3: 'Image', label: '图片编号', min: 0, max: 2147483647 },
+        { key: 'description', mir3: 'Desc', label: '描述' },
+        { key: 'set_id', mir3: 'SuitIdx', label: '套装编号', min: 0, max: 2147483647 },
+      ] },
+      { name: '战斗', fields: [
+        { key: 'stats.min_dc', mir3: 'DC', label: '攻击下限', pair: 'stats.max_dc', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.max_dc', mir3: 'DC2', label: '攻击上限', pair: 'stats.min_dc', min: 0, max: 2147483647 },
+        { key: 'stats.min_mc', mir3: 'MC', label: '魔法下限', pair: 'stats.max_mc', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.max_mc', mir3: 'MC2', label: '魔法上限', pair: 'stats.min_mc', min: 0, max: 2147483647 },
+        { key: 'stats.min_sc', mir3: 'SC', label: '道术下限', pair: 'stats.max_sc', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.max_sc', mir3: 'SC2', label: '道术上限', pair: 'stats.min_sc', min: 0, max: 2147483647 },
+        { key: 'stats.ac_min', mir3: 'AC', label: '防御下限', pair: 'stats.ac_max', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.ac_max', mir3: 'AC2', label: '防御上限', pair: 'stats.ac_min', min: 0, max: 2147483647 },
+        { key: 'stats.mac_min', mir3: 'MAC', label: '魔防下限', pair: 'stats.mac_max', pairLead: true, min: 0, max: 2147483647 },
+        { key: 'stats.mac_max', mir3: 'MAC2', label: '魔防上限', pair: 'stats.mac_min', min: 0, max: 2147483647 },
+        { key: 'stats.max_health', mir3: 'HP', label: '生命上限', min: 0, max: 2147483647 },
+        { key: 'stats.accuracy', mir3: 'Accuracy', label: '准确', min: 0, max: 65535 },
+        { key: 'stats.agility', mir3: 'Agility', label: '敏捷', min: 0, max: 65535 },
+        { key: 'stats.luck', mir3: 'Luck', label: '幸运', min: -10, max: 10 },
+      ] },
+    ],
+    unmapped: [],
+    filters: [
+      { key: 'item_type', label: 'StdMode 类型', kind: 'enum' },
+      { key: 'rarity', label: '品质 Quality', kind: 'range' },
+      { key: 'price', label: '价格区间', kind: 'range' },
+    ],
+  },
+
   monster: {
     title: '怪物属性',
     preview: 'sprite',
@@ -387,6 +441,14 @@ export function statsOf(category, data) {
     const out = [];
     if (data.min_dc !== undefined || data.max_dc !== undefined) out.push({ label: 'DC', value: `${data.min_dc ?? 0}–${data.max_dc ?? 0}` });
     if (data.ac_min !== undefined || data.ac_max !== undefined) out.push({ label: 'AC', value: `${data.ac_min ?? 0}–${data.ac_max ?? 0}` });
+    if (data.price !== undefined) out.push({ label: '价', value: data.price });
+    return out;
+  }
+  if (category === 'original_item') {
+    // 台账里 stats.* 是平铺字段
+    const out = [];
+    if (data['stats.min_dc'] !== undefined || data['stats.max_dc'] !== undefined) out.push({ label: 'DC', value: `${data['stats.min_dc'] ?? 0}–${data['stats.max_dc'] ?? 0}` });
+    if (data['stats.ac_min'] !== undefined || data['stats.ac_max'] !== undefined) out.push({ label: 'AC', value: `${data['stats.ac_min'] ?? 0}–${data['stats.ac_max'] ?? 0}` });
     if (data.price !== undefined) out.push({ label: '价', value: data.price });
     return out;
   }
