@@ -22,6 +22,7 @@
             </div>
           </div>
           <div class="actions">
+            <DeleteAsset :asset="asset" :list-path="`/catalog/${category}`" style="margin-right: 8px" />
             <el-button @click="$router.push(`/catalog/${category}`)">返回列表</el-button>
           </div>
         </div>
@@ -59,6 +60,7 @@ import { ElMessage } from 'element-plus';
 import { api } from '../api.js';
 import ObjectEditor from '../components/ObjectEditor.vue';
 import RefPanel from '../components/RefPanel.vue';
+import DeleteAsset from '../components/DeleteAsset.vue';
 
 const route = useRoute();
 const category = computed(() => route.params.category);

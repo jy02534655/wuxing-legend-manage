@@ -208,13 +208,24 @@ r.put('/:id', (req, res) => withProject(req, res, (project, db) => {
   return db.prepare('SELECT * FROM asset WHERE id = ?').get(a.id);
 }));
 
+// 删除：被引用（掉落表 / 商店 / 任务 / 刷怪 / 关系表）时默认拦截并返回影响清单，force=true 才强制删除（模块 E / P2）
 r.delete('/:id', (req, res) => withProject(req, res, (project, db) => {
   const a = db.prepare('SELECT * FROM asset WHERE project_id = ? AND id = ?').get(project.id, req.params.id);
   if (!a) return undefined;
   const rels = db.prepare('SELECT COUNT(*) c FROM asset_relation WHERE project_id = ? AND (from_id = ? OR to_id = ?)').get(project.id, a.id, a.id).c;
+  const impact = getImpact(project, db, a);
+  const refs = (impact.total || 0) + rels;
+  const force = req.query.force === '1' || req.query.force === 'true' || (req.body && req.body.force === true);
+  if (!force && refs > 0) {
+    return res.status(409).json({
+      success: false,
+      errors: [{ field: '', message: `${a.biz_key} 被 ${refs} 处引用，已拦截删除；请先解除引用，或确认后强制删除（force=true）` }],
+      impact: { ...impact, relations: rels },
+    });
+  }
   db.prepare('DELETE FROM asset WHERE id = ?').run(a.id);
-  logChange(db, project.id, 'asset', a.id, 'delete', { category: a.category, biz_key: a.biz_key, relations: rels }, 'user');
-  return { deleted: a.id, relations: rels };
+  logChange(db, project.id, 'asset', a.id, 'delete', { category: a.category, biz_key: a.biz_key, relations: rels, refs, force: !!force }, 'user');
+  return { deleted: a.id, relations: rels, refs, forced: !!force };
 }));
 
 r.get('/:id/refs', (req, res) => withProject(req, res, (project, db) => {

@@ -6,7 +6,10 @@ export async function api(path, opts = {}) {
   try { j = await r.json(); } catch { throw new Error(`HTTP ${r.status}`); }
   if (!j.success) {
     const e = (j.errors && j.errors[0]) || {};
-    throw new Error(e.message || j.message || '请求失败');
+    const err = new Error(e.message || j.message || '请求失败');
+    err.status = r.status;
+    err.payload = j; // 保留原始响应（如删除被拦截时的 impact 清单）
+    throw err;
   }
   return j.data;
 }

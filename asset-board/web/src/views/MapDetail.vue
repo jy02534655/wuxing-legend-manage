@@ -31,6 +31,50 @@
         </div>
       </el-card>
 
+      <el-card shadow="never" class="head-card">
+        <template #header>
+          <div class="hd">
+            <span>图集缩略图 + 热点示意</span>
+            <span class="sub">网格 {{ grid.w }}×{{ grid.h }} · 点 = 出生点 / 出入口 / 刷怪点</span>
+          </div>
+        </template>
+        <div class="hot-wrap">
+          <div class="atlas">
+            <img v-if="asset.preview" :src="mediaUrl(asset.preview.path)" :alt="asset.name" />
+            <span v-else class="none">无瓦片图集</span>
+            <div class="sub" v-if="asset.preview">瓦片图集首图 assets/maps/{{ asset.data?.map_pack_id }}</div>
+          </div>
+          <div class="hot">
+            <svg :viewBox="`0 0 ${grid.w} ${grid.h}`" preserveAspectRatio="xMidYMid meet" class="hot-svg">
+              <rect :width="grid.w" :height="grid.h" fill="#1f2329" />
+              <rect v-if="safe" :x="safe[0]" :y="safe[1]" :width="safe[2]" :height="safe[3]" fill="rgba(103,194,58,0.22)" stroke="#67c23a" :stroke-width="grid.w / 400" />
+              <circle v-for="(p, i) in spawnPts" :key="'s' + i" :cx="p.x" :cy="p.y" :r="p.r" :fill="p.boss ? '#f56c6c' : '#e6a23c'" fill-opacity="0.85">
+                <title>{{ p.tip }}</title>
+              </circle>
+              <circle v-for="(e, i) in entries" :key="'e' + i" :cx="e.x" :cy="e.y" :r="grid.w / 90" fill="#409eff">
+                <title>{{ e.tip }}</title>
+              </circle>
+              <circle v-for="(l, i) in exits" :key="'x' + i" :cx="l.x" :cy="l.y" :r="grid.w / 90" fill="#e6a23c" stroke="#fff" :stroke-width="grid.w / 600">
+                <title>{{ l.tip }}</title>
+              </circle>
+              <rect v-if="player" :x="player.x - grid.w / 120" :y="player.y - grid.w / 120" :width="grid.w / 60" :height="grid.w / 60" fill="#67c23a">
+                <title>玩家出生点 {{ player.tip }}</title>
+              </rect>
+              <circle v-if="bossAltar" :cx="bossAltar.x" :cy="bossAltar.y" :r="grid.w / 70" fill="#f56c6c" stroke="#fff" :stroke-width="grid.w / 600">
+                <title>BOSS 祭坛 {{ bossAltar.tip }}</title>
+              </circle>
+            </svg>
+            <div class="legend">
+              <span><i class="dot" style="background: #67c23a"></i>玩家出生 / 安全区</span>
+              <span><i class="dot" style="background: #409eff"></i>入口点 {{ entries.length }}</span>
+              <span><i class="dot" style="background: #e6a23c"></i>出入口 {{ exits.length }}</span>
+              <span><i class="dot" style="background: #e6a23c; opacity: 0.6"></i>刷怪点 {{ spawnPts.length }}</span>
+              <span><i class="dot" style="background: #f56c6c"></i>BOSS / 祭坛</span>
+            </div>
+          </div>
+        </div>
+      </el-card>
+
       <el-row :gutter="12">
         <el-col :span="14">
           <el-card shadow="never" header="属性（常改组默认展开，其余折叠）">
@@ -91,7 +135,7 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { api } from '../api.js';
+import { api, mediaUrl } from '../api.js';
 import ObjectEditor from '../components/ObjectEditor.vue';
 
 const route = useRoute();
@@ -133,6 +177,39 @@ const filteredSpawn = computed(() => {
 });
 const links = computed(() => (asset.value?.data?.external_links || []).map((l) => ({ ...l, mapAsset: mapByKey.value[l.target_map] || null })));
 
+// ── 热点示意（按网格坐标画 SVG）：出生点 / 入口 / 出入口 / 刷怪点 / 安全区 / BOSS 祭坛 ──
+const grid = computed(() => {
+  const d = asset.value?.data || {};
+  return { w: Number(d.grid_w) || 100, h: Number(d.grid_h) || 100 };
+});
+const safe = computed(() => {
+  const r = asset.value?.data?.local_safe_rect;
+  return Array.isArray(r) && r.length === 4 ? r : null;
+});
+const player = computed(() => {
+  const g = asset.value?.data?.player_spawn_grid;
+  return Array.isArray(g) ? { x: g[0], y: g[1], tip: g.join(',') } : null;
+});
+const entries = computed(() => Object.entries(asset.value?.data?.entry_spawns || {})
+  .filter(([, v]) => v && Array.isArray(v.grid))
+  .map(([k, v]) => ({ x: v.grid[0], y: v.grid[1], tip: `${v.label || k}（${k}）` })));
+const exits = computed(() => (asset.value?.data?.external_links || [])
+  .filter((l) => Array.isArray(l.grid))
+  .map((l) => ({ x: l.grid[0], y: l.grid[1], tip: `${l.label || ''} → ${l.target_map}` })));
+const bossAltar = computed(() => {
+  const g = asset.value?.data?.boss_altar_grid;
+  return Array.isArray(g) ? { x: g[0], y: g[1], tip: g.join(',') } : null;
+});
+const spawnPts = computed(() => (asset.value?.data?.spawn_points || [])
+  .filter((p) => Array.isArray(p.grid_pos))
+  .map((p) => ({
+    x: p.grid_pos[0],
+    y: p.grid_pos[1],
+    r: Math.max(grid.value.w / 160, 1.5),
+    boss: !!p.is_boss,
+    tip: `${p.region_id || ''} 刷怪点：${(p.kinds || []).map((k) => k.kind).join(',') || '?'} ×${p.count ?? '?'} Lv${p.level_min ?? '?'}–${p.level_max ?? '?'}`,
+  })));
+
 function onSaved() { load(); }
 
 watch(() => route.params.id, load, { immediate: true });
@@ -168,4 +245,12 @@ api('/assets?category=map&limit=500&columns=map_pack_id').then((d) => {
 .actions { flex: none; }
 .hd { display: flex; align-items: center; justify-content: space-between; }
 .sub { color: #909399; font-size: 12px; font-weight: 400; margin-left: 4px; }
+.hot-wrap { display: flex; gap: 14px; align-items: flex-start; }
+.atlas { width: 200px; flex: none; text-align: center; }
+.atlas img { max-width: 200px; max-height: 200px; background: #f5f7fa; border-radius: 4px; image-rendering: pixelated; }
+.atlas .none { display: inline-block; width: 200px; height: 120px; line-height: 120px; background: #f5f7fa; color: #c0c4cc; font-size: 12px; border-radius: 4px; }
+.hot { flex: 1; min-width: 0; }
+.hot-svg { width: 100%; height: 320px; border-radius: 4px; display: block; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; font-size: 12px; color: #606266; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
 </style>

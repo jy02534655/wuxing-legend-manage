@@ -3,6 +3,7 @@
     <div class="bar">
       <b class="cat">{{ editor?.title || category }}</b>
       <el-tag v-if="editor && editor.mapped === false" size="small" type="info">通用分组（按字段 label）</el-tag>
+      <el-button v-if="category === 'quest'" size="small" type="primary" plain @click="$router.push('/quests/chain')">任务链视图</el-button>
       <el-input v-model="q" placeholder="按名称 / 编号搜索" clearable style="width: 220px" @keyup.enter="reload" @clear="reload" />
       <el-select v-for="f in filters" :key="f.key" v-model="filterVals[f.key]" :placeholder="f.label" clearable filterable style="width: 150px" @change="reload">
         <el-option v-for="o in f.options || []" :key="String(o)" :label="String(o)" :value="o" />

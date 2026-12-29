@@ -190,10 +190,10 @@ async function main() {
     ok('A 物品编辑器：常改组含 基础/需求/战斗', ['基础', '需求', '战斗'].every((g) => itemEditor.quick.includes(g)));
     const mapEditor = (await j('GET', '/api/categories/map/editor')).data;
     ok('A 地图编辑器：基础组为常改组', !!mapEditor && mapEditor.mapped === true && mapEditor.quick.includes('基础') && mapEditor.groups.some((g) => g.name === '基础'), JSON.stringify(mapEditor && mapEditor.quick));
-    const questEditor = (await j('GET', '/api/categories/quest/editor')).data;
+    const npcEditor = (await j('GET', '/api/categories/npc/editor')).data;
     ok('A 通用编辑器：无专用映射的分类按 schema label/group 分组',
-      !!questEditor && questEditor.mapped === false && questEditor.groups.length > 1 && flat(questEditor).every((f) => !!f.label) && flat(questEditor).some((f) => f.key === 'objectives'),
-      JSON.stringify(questEditor && questEditor.groups.map((g) => g.name)));
+      !!npcEditor && npcEditor.mapped === false && npcEditor.groups.length > 1 && flat(npcEditor).every((f) => !!f.label) && flat(npcEditor).some((f) => f.key === 'dialog_lines'),
+      JSON.stringify(npcEditor && npcEditor.groups.map((g) => g.name)));
 
     const swordDetail = (await j('GET', `/api/assets/${sword.id}`)).data;
     ok('B 详情内嵌素材预览（图标）', swordDetail.preview && swordDetail.preview.kind === 'icon' && swordDetail.preview.path.endsWith('iron_sword.png'), JSON.stringify(swordDetail.preview));
@@ -415,6 +415,83 @@ async function main() {
     ok('I NPC 编辑器含 dialog_lines（string[]，逐行编辑）与 services（array）', flatNpc.some((f) => f.key === 'dialog_lines' && f.type === 'string[]') && flatNpc.some((f) => f.key === 'services' && f.type === 'array'));
 
 
+    // ───────── J：P2 玩法模块与素材（删除拦截 / 任务链 / 任务与卡牌专用编辑器 / 地图热点 / 序列帧）─────────
+    // J1 删除被引用资产被拦截
+    const delBlocked = await j('DELETE', `/api/assets/${sword.id}`);
+    ok('J 删除被引用资产被拦截（409 + 影响清单）', delBlocked.status === 409 && delBlocked.success === false && delBlocked.impact && delBlocked.impact.total > 0 && /引用/.test(delBlocked.errors[0].message),
+      JSON.stringify(delBlocked).slice(0, 200));
+    const delNew = await j('POST', '/api/assets', { category: 'item', data: { item_id: 'zz_del_item', display_name: 'ZZ删除测试', item_type: 'nothing', price: 1 } });
+    ok('J 新建临时物品', delNew.success === true, JSON.stringify(delNew).slice(0, 200));
+    const delTmpId = delNew.data && delNew.data.id;
+    const wt = (await j('GET', '/api/prob-tables/by-key/wolf')).data;
+    const tmpEntry = await j('POST', `/api/prob-tables/${wt.id}/entries`, { target_key: 'zz_del_item', weight: 1, min_qty: 1, max_qty: 1 });
+    ok('J 临时物品被掉落表引用', tmpEntry.success === true, JSON.stringify(tmpEntry).slice(0, 200));
+    const delBlocked2 = await j('DELETE', `/api/assets/${delTmpId}`);
+    ok('J 被掉落表引用时删除被拦截', delBlocked2.status === 409 && delBlocked2.impact && delBlocked2.impact.drops.length === 1, JSON.stringify(delBlocked2).slice(0, 200));
+    const delForce = await j('DELETE', `/api/assets/${delTmpId}?force=1`);
+    ok('J force=true 可强制删除', delForce.success === true && delForce.data.forced === true, JSON.stringify(delForce).slice(0, 200));
+    await j('DELETE', `/api/prob-entries/${tmpEntry.data.id}`);
+
+    // J2 任务链视图 + 断链 / 循环
+    const chain = await j('GET', '/api/quests/chain');
+    ok('J 任务链接口返回任务 / 章节 / 汇总', chain.success === true && chain.data.quests.length > 0 && chain.data.chapters.length > 0 && chain.data.summary.quests === chain.data.quests.length,
+      JSON.stringify(chain.data && chain.data.summary));
+    ok('J 任务节点带前置与后续依赖', chain.data.quests.every((q) => Array.isArray(q.prerequisites) && Array.isArray(q.dependents)) && chain.data.quests.some((q) => q.prerequisites.length > 0) && chain.data.quests.some((q) => q.dependents.length > 0));
+    const qa = await j('POST', '/api/assets', { category: 'quest', data: { quest_id: 'zz_chain_a', title_key: 'ZZ链A', quest_type: 1, chapter: 99, min_level: 1, max_level: 10, prerequisites: ['zz_chain_b'], objectives: [], rewards: { gold: 0, xp: 0 } } });
+    const qb = await j('POST', '/api/assets', { category: 'quest', data: { quest_id: 'zz_chain_b', title_key: 'ZZ链B', quest_type: 1, chapter: 99, min_level: 1, max_level: 10, prerequisites: ['zz_chain_a'], objectives: [], rewards: { gold: 0, xp: 0 } } });
+    ok('J 新建两个互相前置的任务', qa.success === true && qb.success === true, JSON.stringify([qa, qb]).slice(0, 300));
+    const chain2 = await j('GET', '/api/quests/chain');
+    const cyc = chain2.data.issues.find((i) => i.code === 'cycle' && i.cycle.includes('zz_chain_a') && i.cycle.includes('zz_chain_b'));
+    ok('J 任务链标出循环（A ↔ B）', !!cyc, JSON.stringify(chain2.data.issues.slice(0, 3)));
+    const valCyc = await j('GET', '/api/validate?code=quest_chain_cycle');
+    ok('J 校验中心含 quest_chain_cycle 规则', valCyc.success === true && valCyc.data.issues.some((i) => i.biz_key === 'zz_chain_a' || i.biz_key === 'zz_chain_b') && valCyc.data.summary.by_code.quest_chain_cycle >= 1,
+      JSON.stringify(valCyc.data && valCyc.data.issues.slice(0, 2)));
+    const chainMissing = await j('PUT', `/api/assets/${qa.data.id}`, { data: { ...JSON.parse(qa.data.data), prerequisites: ['zz_no_such_quest'] } });
+    const chain3 = await j('GET', '/api/quests/chain');
+    ok('J 任务链标出断链（前置不存在）', chainMissing.success === true && chain3.data.issues.some((i) => i.code === 'missing' && i.quest === 'zz_chain_a' && i.target === 'zz_no_such_quest'),
+      JSON.stringify(chain3.data.issues.filter((i) => i.quest === 'zz_chain_a')));
+    const valMissing = await j('GET', '/api/validate?category=quest&code=dangling_ref');
+    ok('J 校验中心标出任务前置悬挂引用', valMissing.success === true && valMissing.data.issues.some((i) => i.biz_key === 'zz_chain_a' && i.field === 'prerequisites'));
+    await j('DELETE', `/api/assets/${qa.data.id}?force=1`);
+    await j('DELETE', `/api/assets/${qb.data.id}?force=1`);
+
+    // J3 任务 / 卡牌专用编辑器
+    const qEd = (await j('GET', '/api/categories/quest/editor')).data;
+    const qf = qEd.groups.flatMap((g) => g.fields);
+    ok('J 任务专用编辑器：常改组 + 结构化子编辑器', qEd.mapped === true && qEd.quick.includes('基础') && qEd.quick.includes('目标与奖励') && qf.some((f) => f.key === 'objectives' && f.widget === 'objectives') && qf.some((f) => f.key === 'rewards' && f.widget === 'rewards') && qf.some((f) => f.key === 'prerequisites' && f.widget === 'prereq'),
+      JSON.stringify(qf.filter((f) => f.widget).map((f) => f.key)));
+    const cEd = (await j('GET', '/api/categories/card/editor')).data;
+    const cf = cEd.groups.flatMap((g) => g.fields);
+    ok('J 卡牌专用编辑器：效果列表为结构化子编辑器', cEd.mapped === true && cEd.quick.includes('基础') && cEd.quick.includes('效果') && cf.some((f) => f.key === 'effects' && f.widget === 'effects'),
+      JSON.stringify(cf.filter((f) => f.widget).map((f) => f.key)));
+    const qAsset = (await j('GET', '/api/assets?category=quest&q=q_boss_prep')).data.items[0];
+    const qDet = (await j('GET', `/api/assets/${qAsset.id}`)).data;
+    const qData = JSON.parse(JSON.stringify(qDet.data));
+    qData.rewards = { ...(qData.rewards || {}), gold: (qData.rewards && qData.rewards.gold || 0) + 5 };
+    const qPut = await j('PUT', `/api/assets/${qAsset.id}`, { data: qData });
+    ok('J 任务奖励可编辑并通过校验', qPut.success === true && JSON.parse(qPut.data.data).rewards.gold === qData.rewards.gold, JSON.stringify(qPut).slice(0, 200));
+    const qDiff = await j('POST', '/api/publish/diff', {});
+    ok('J 任务改动进入发布 diff（quests.json）', qDiff.success === true && qDiff.data.files.some((f) => f.path.endsWith('quests.json') && f.changes.some((c) => c.biz_key === 'q_boss_prep' && c.changes.some((x) => x.field === 'rewards'))),
+      JSON.stringify(qDiff.data && qDiff.data.files.map((f) => f.path)));
+    const cAsset = (await j('GET', '/api/assets?category=card')).data.items[0];
+    const cDet = (await j('GET', `/api/assets/${cAsset.id}`)).data;
+    const cData = JSON.parse(JSON.stringify(cDet.data));
+    cData.effects = Array.isArray(cData.effects) && cData.effects.length ? cData.effects.map((e, i) => (i === 0 ? { ...e, base: (e.base || 0) + 1 } : e)) : [{ stat: 'max_dc', base: 1, is_percent: false, scale_with_level: false }];
+    const cPut = await j('PUT', `/api/assets/${cAsset.id}`, { data: cData });
+    ok('J 卡牌效果可编辑并通过校验', cPut.success === true, JSON.stringify(cPut).slice(0, 200));
+
+    // J4 地图缩略图 + 热点数据
+    const mapRow = (await j('GET', '/api/assets?category=map&q=town')).data.items[0];
+    const mapDet = (await j('GET', `/api/assets/${mapRow.id}`)).data;
+    ok('J 地图详情带图集缩略图（map_atlas）', !!mapDet.preview && mapDet.preview.kind === 'map_atlas' && mapDet.preview.path.endsWith('.png'), JSON.stringify(mapDet.preview));
+    ok('J 地图热点数据可用（出生点 / 入口 / 刷怪点）', Array.isArray(mapDet.data.player_spawn_grid) && Object.keys(mapDet.data.entry_spawns || {}).length > 0 && Array.isArray(mapDet.data.spawn_points) && mapDet.data.spawn_points.some((p) => Array.isArray(p.grid_pos)));
+
+    // J5 序列帧播放
+    const frames = await j('GET', '/api/media/frames?path=' + encodeURIComponent('assets/enemy/wolf/strips/idle/idle_d00.png'));
+    ok('J 序列帧接口：当前动作帧 + 其它动作', frames.success === true && frames.data.frames.length === 8 && frames.data.default_action === 'idle' && ['attack', 'death', 'hurt', 'idle', 'walk'].every((a) => frames.data.actions.some((x) => x.action === a && x.frames.length > 1)),
+      JSON.stringify(frames.data && { n: frames.data.frames.length, actions: frames.data.actions.map((a) => a.action) }));
+    const framesBad = await j('GET', '/api/media/frames?path=' + encodeURIComponent('../../etc/passwd'));
+    ok('J 序列帧接口拒绝目录穿越', framesBad.success === false && framesBad.status === 400, JSON.stringify(framesBad).slice(0, 160));
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;
   } finally {

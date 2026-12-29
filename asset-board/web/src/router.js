@@ -8,6 +8,7 @@ import MapList from './views/MapList.vue';
 import MapDetail from './views/MapDetail.vue';
 import CatalogList from './views/CatalogList.vue';
 import CatalogDetail from './views/CatalogDetail.vue';
+import QuestChain from './views/QuestChain.vue';
 import Media from './views/Media.vue';
 import Logs from './views/Logs.vue';
 import Prob from './views/Prob.vue';
@@ -34,6 +35,7 @@ export default createRouter({
     { path: '/media', component: Media, meta: { title: '素材', menu: '/media' } },
 
     // 其余分类（任务 / NPC / 商店 / 卡牌 / 技能 / 成就 / 挖宝点 / 卜卦 / 刷怪密度）：通用列表 + 通用详情
+    { path: '/quests/chain', component: QuestChain, meta: { title: '任务链', menu: '/catalog/quest' } },
     { path: '/catalog/:category', component: CatalogList, meta: { title: '分类列表', menu: (to) => `/catalog/${to.params.category}` } },
     { path: '/catalog/:category/:id', component: CatalogDetail, meta: { title: '记录详情', menu: (to) => `/catalog/${to.params.category}` } },
 

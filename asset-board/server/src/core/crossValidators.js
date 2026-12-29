@@ -156,6 +156,34 @@ export function validateProject(project, db, opts = {}) {
     }
   }
 
+  // 6) 任务链：前置成环（循环依赖）→ error quest_chain_cycle；断链（前置不存在）由 4) 的 dangling_ref 报
+  if (!opts.category || opts.category === 'quest') {
+    const quests = [...(byCat.get('quest') || new Map()).values()];
+    const qmap = new Map(quests.map((q) => [q.biz_key, q]));
+    const state = new Map(); // 1=访问中 2=已完成
+    const reported = new Set();
+    const visit = (key, stack) => {
+      if (state.get(key) === 2) return;
+      if (state.get(key) === 1) {
+        const cycle = stack.slice(stack.indexOf(key)).concat(key);
+        const sig = [...new Set(cycle)].sort().join('|');
+        if (!reported.has(sig)) {
+          reported.add(sig);
+          const q = qmap.get(key);
+          add('error', 'quest_chain_cycle', 'quest', q ? q.id : '', key, 'prerequisites', `任务前置成环：${cycle.join(' → ')}`);
+        }
+        return;
+      }
+      state.set(key, 1);
+      const d = dataOf(qmap.get(key));
+      for (const p of Array.isArray(d.prerequisites) ? d.prerequisites : []) {
+        if (qmap.has(String(p))) visit(String(p), stack.concat(key));
+      }
+      state.set(key, 2);
+    };
+    for (const q of quests) if (!state.has(q.biz_key)) visit(q.biz_key, []);
+  }
+
   // 汇总
   const summary = { total: issues.length, error: 0, warn: 0, info: 0, by_code: {} };
   for (const i of issues) {

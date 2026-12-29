@@ -27,12 +27,62 @@
               <el-input-number v-else-if="f.type === 'int' || f.type === 'float'" v-model="form[f.key]" :controls="false" :min="f.min" :max="f.max" style="width: 100%" @change="touch" />
               <el-switch v-else-if="f.type === 'bool'" v-model="form[f.key]" @change="touch" />
               <el-input v-else-if="f.type === 'text'" v-model="form[f.key]" type="textarea" :rows="3" @input="touch" />
+              <el-input v-else-if="f.multiline" v-model="form[f.key]" type="textarea" :rows="2" @input="touch" />
               <div v-else-if="isListField(f)" class="list-edit">
                 <div v-for="(_, i) in form[f.key]" :key="i" class="list-row">
                   <el-input v-model="form[f.key][i]" size="small" @input="touch" />
                   <el-button link type="danger" size="small" @click="form[f.key].splice(i, 1)">删除</el-button>
                 </div>
                 <el-button link type="primary" size="small" @click="form[f.key].push('')">+ 添加一行</el-button>
+              </div>
+              <!-- 任务目标：kind / target_id / required / optional -->
+              <div v-else-if="f.widget === 'objectives'" class="sub-edit">
+                <div v-for="(o, i) in form[f.key]" :key="i" class="sub-row">
+                  <el-select v-model="o.kind" size="small" style="width: 108px" @change="touch">
+                    <el-option v-for="k in OBJ_KINDS" :key="k" :label="k" :value="k" />
+                  </el-select>
+                  <el-input v-model="o.target_id" size="small" placeholder="目标 id / 刷怪 kind" style="width: 170px" @input="touch" />
+                  <el-input-number v-model="o.required" size="small" :controls="false" :min="0" style="width: 66px" @change="touch" />
+                  <el-checkbox v-model="o.optional" size="small">可选</el-checkbox>
+                  <el-button link type="danger" size="small" @click="form[f.key].splice(i, 1)">删除</el-button>
+                </div>
+                <el-button link type="primary" size="small" @click="addObjective(f.key)">+ 添加目标</el-button>
+              </div>
+              <!-- 任务奖励：gold / xp / items[] -->
+              <div v-else-if="f.widget === 'rewards'" class="sub-edit">
+                <div class="sub-row">
+                  <span class="sub-lbl">金币</span>
+                  <el-input-number v-model="form[f.key].gold" size="small" :controls="false" :min="0" style="width: 100px" @change="touch" />
+                  <span class="sub-lbl">经验</span>
+                  <el-input-number v-model="form[f.key].xp" size="small" :controls="false" :min="0" style="width: 100px" @change="touch" />
+                </div>
+                <div v-for="(it, i) in form[f.key].items" :key="i" class="sub-row">
+                  <span class="sub-lbl">物品</span>
+                  <el-input v-model="it.item_id" size="small" placeholder="物品 id，如 health_potion" style="width: 200px" @input="touch" />
+                  <span class="sub-lbl">数量</span>
+                  <el-input-number v-model="it.count" size="small" :controls="false" :min="1" style="width: 70px" @change="touch" />
+                  <el-button link type="danger" size="small" @click="form[f.key].items.splice(i, 1)">删除</el-button>
+                </div>
+                <el-button link type="primary" size="small" @click="addRewardItem(f.key)">+ 添加奖励物品</el-button>
+              </div>
+              <!-- 卡牌效果：stat / base / is_percent / scale_with_level -->
+              <div v-else-if="f.widget === 'effects'" class="sub-edit">
+                <div v-for="(e, i) in form[f.key]" :key="i" class="sub-row">
+                  <el-input v-model="e.stat" size="small" placeholder="stat，如 max_dc" style="width: 150px" @input="touch" />
+                  <el-input-number v-model="e.base" size="small" :controls="false" style="width: 76px" @change="touch" />
+                  <el-checkbox v-model="e.is_percent" size="small">百分比</el-checkbox>
+                  <el-checkbox v-model="e.scale_with_level" size="small">随等级</el-checkbox>
+                  <el-button link type="danger" size="small" @click="form[f.key].splice(i, 1)">删除</el-button>
+                </div>
+                <el-button link type="primary" size="small" @click="addEffect(f.key)">+ 添加效果</el-button>
+              </div>
+              <!-- 前置任务：任务 id 列表 -->
+              <div v-else-if="f.widget === 'prereq'" class="list-edit">
+                <div v-for="(_, i) in form[f.key]" :key="i" class="list-row">
+                  <el-input v-model="form[f.key][i]" size="small" placeholder="前置任务 id" @input="touch" />
+                  <el-button link type="danger" size="small" @click="form[f.key].splice(i, 1)">删除</el-button>
+                </div>
+                <el-button link type="primary" size="small" @click="form[f.key].push('')">+ 添加前置</el-button>
               </div>
               <el-input v-else-if="['object', 'array', 'json', 'string[]'].includes(f.type)" v-model="jsonText[f.key]" type="textarea" :rows="5" class="mono" />
               <el-input v-else v-model="form[f.key]" :disabled="!!f.required && f.key === editor.key_field" @input="touch" />
@@ -95,14 +145,28 @@ const displayGroups = computed(() => {
 // 字符串数组（如 NPC 台词 dialog_lines、商店 stock_template）用逐行编辑，而不是整块 JSON
 const isStrList = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const isListField = (f) => (f.type === 'array' || f.type === 'string[]') && (isStrList(form[f.key]) || form[f.key] === undefined || form[f.key] === null);
+const isWidgetField = (f) => !!f.widget;
+
+const OBJ_KINDS = ['kill', 'collect', 'talk', 'explore', 'learn_skill', 'skill_train', 'equip_count'];
+function addObjective(key) { if (!Array.isArray(form[key])) form[key] = []; form[key].push({ kind: 'kill', target_id: '', required: 1, optional: false }); }
+function addRewardItem(key) { if (!form[key] || typeof form[key] !== 'object') form[key] = {}; if (!Array.isArray(form[key].items)) form[key].items = []; form[key].items.push({ item_id: '', count: 1 }); }
+function addEffect(key) { if (!Array.isArray(form[key])) form[key] = []; form[key].push({ stat: '', base: 0, is_percent: false, scale_with_level: false }); }
 
 function reset() {
   for (const k of Object.keys(form)) delete form[k];
   for (const k of Object.keys(jsonText)) delete jsonText[k];
   Object.assign(form, JSON.parse(JSON.stringify(props.asset.data || {})));
   for (const f of allFields.value) {
-    if (['object', 'array', 'json', 'string[]'].includes(f.type) && !isListField(f)) jsonText[f.key] = JSON.stringify(form[f.key] ?? (f.type === 'array' ? [] : {}), null, 2);
+    if (['object', 'array', 'json', 'string[]'].includes(f.type) && !isListField(f) && !isWidgetField(f)) jsonText[f.key] = JSON.stringify(form[f.key] ?? (f.type === 'array' ? [] : {}), null, 2);
     if (isListField(f) && !Array.isArray(form[f.key])) form[f.key] = [];
+    // 结构化子编辑器：保证数组 / 对象形态，缺省补空
+    if (f.widget === 'objectives' || f.widget === 'effects' || f.widget === 'prereq') { if (!Array.isArray(form[f.key])) form[f.key] = []; }
+    if (f.widget === 'rewards') {
+      if (!form[f.key] || typeof form[f.key] !== 'object' || Array.isArray(form[f.key])) form[f.key] = {};
+      if (!Array.isArray(form[f.key].items)) form[f.key].items = [];
+      if (form[f.key].gold === undefined) form[f.key].gold = 0;
+      if (form[f.key].xp === undefined) form[f.key].xp = 0;
+    }
   }
   nameConflict.value = false;
   saveError.value = '';
@@ -195,4 +259,7 @@ async function save() {
 .mono :deep(textarea) { font-family: Consolas, monospace; font-size: 12px; }
 .list-edit { width: 100%; }
 .list-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.sub-edit { width: 100%; }
+.sub-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
+.sub-lbl { color: #909399; font-size: 12px; }
 </style>

@@ -62,6 +62,42 @@ r.get('/file', (req, res) => {
   res.sendFile(abs);
 });
 
+// 序列帧：返回当前帧目录的全部帧 + 同 strips 下的其它动作（供前端播放 / 动作切换）
+r.get('/frames', (req, res) => {
+  const project = req.project;
+  if (!project) return res.status(400).json({ success: false, errors: [{ field: '', message: '缺少项目' }] });
+  const rel = String(req.query.path || '');
+  const abs = path.resolve(project.path, rel);
+  const root = path.resolve(project.path);
+  if (!abs.startsWith(root + path.sep)) return res.status(400).json({ success: false, errors: [{ field: 'path', message: '非法路径' }] });
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return res.status(404).json({ success: false, errors: [{ field: 'path', message: '文件不存在' }] });
+  const relOf = (p) => path.relative(project.path, p).replace(/\\/g, '/');
+  const framesIn = (d) => fs.readdirSync(d).filter((f) => /\.png$/i.test(f))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .map((f) => relOf(path.join(d, f)));
+  const actionDir = path.dirname(abs);       // .../strips/<action>
+  const stripsDir = path.dirname(actionDir); // .../strips
+  const actions = [];
+  if (fs.existsSync(stripsDir) && fs.statSync(stripsDir).isDirectory()) {
+    for (const name of fs.readdirSync(stripsDir).sort()) {
+      const d = path.join(stripsDir, name);
+      if (!fs.statSync(d).isDirectory()) continue;
+      const frames = framesIn(d);
+      if (frames.length) actions.push({ action: name, frames });
+    }
+  }
+  res.json({
+    success: true,
+    data: {
+      path: relOf(abs),
+      dir: relOf(actionDir),
+      default_action: path.basename(actionDir),
+      frames: framesIn(actionDir),
+      actions,
+    },
+  });
+});
+
 r.post('/index', (req, res) => withProject(req, res, (project, db) => indexMedia(project, db)));
 
 export default r;

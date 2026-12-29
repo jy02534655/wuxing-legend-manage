@@ -39,9 +39,27 @@
       <el-pagination v-model:current-page="page" :page-size="limit" :total="total" layout="prev, pager, next, jumper" @current-change="load" />
     </div>
 
-    <el-dialog v-model="previewOpen" :title="preview ? `${preview.meta.name || preview.path}` : ''" width="720px">
+    <el-dialog v-model="previewOpen" :title="preview ? `${preview.meta.name || preview.path}` : ''" width="840px" @closed="stopAnim">
       <div v-if="preview" class="preview">
-        <img :src="mediaUrl(preview.path)" :alt="preview.meta.name" />
+        <div class="stage">
+          <img :src="mediaUrl(animSrc)" :alt="preview.meta.name" />
+          <div v-if="anim.frames.length > 1" class="anim-bar">
+            <el-radio-group v-model="anim.action" size="small" @change="switchAction">
+              <el-radio-button v-for="a in anim.actions" :key="a.action" :label="a.action">{{ a.action }}</el-radio-button>
+            </el-radio-group>
+            <el-button size="small" type="primary" @click="togglePlay">{{ anim.playing ? '暂停' : '播放' }}</el-button>
+            <el-button size="small" @click="stepFrame(-1)">‹</el-button>
+            <el-button size="small" @click="stepFrame(1)">›</el-button>
+            <span class="sub">{{ anim.idx + 1 }} / {{ anim.frames.length }} 帧</span>
+            <el-select v-model="anim.fps" size="small" style="width: 92px" @change="restartTimer">
+              <el-option :value="4" label="4 fps" />
+              <el-option :value="6" label="6 fps" />
+              <el-option :value="8" label="8 fps" />
+              <el-option :value="12" label="12 fps" />
+            </el-select>
+          </div>
+          <div v-else class="sub" style="margin-top: 6px">静态图（非序列帧，或该动作只有 1 帧）</div>
+        </div>
         <pre class="meta">{{ JSON.stringify(preview.meta, null, 2) }}</pre>
       </div>
     </el-dialog>
@@ -49,7 +67,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref, computed, watch } from 'vue';
+import { onMounted, reactive, ref, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, qs, mediaUrl } from '../api.js';
@@ -67,6 +85,55 @@ const previewOpen = computed({
   get: () => !!preview.value,
   set: (v) => { if (!v) preview.value = null; },
 });
+
+// ── 序列帧播放（动作切换 × 逐帧 / 定时播放）──
+const anim = reactive({ action: '', actions: [], frames: [], idx: 0, playing: false, fps: 8 });
+let timer = null;
+const animSrc = computed(() => (anim.frames.length ? anim.frames[anim.idx] : (preview.value ? preview.value.path : '')));
+
+function restartTimer() {
+  clearInterval(timer);
+  timer = null;
+  if (anim.playing && anim.frames.length > 1) {
+    timer = setInterval(() => { anim.idx = (anim.idx + 1) % anim.frames.length; }, 1000 / anim.fps);
+  }
+}
+function stopAnim() { clearInterval(timer); timer = null; anim.playing = false; }
+function togglePlay() {
+  if (anim.frames.length < 2) return;
+  anim.playing = !anim.playing;
+  restartTimer();
+}
+function stepFrame(d) {
+  if (!anim.frames.length) return;
+  anim.playing = false;
+  restartTimer();
+  anim.idx = (anim.idx + d + anim.frames.length) % anim.frames.length;
+}
+function switchAction(name) {
+  const hit = anim.actions.find((a) => a.action === name);
+  if (!hit) return;
+  anim.frames = hit.frames;
+  anim.idx = 0;
+  restartTimer();
+}
+async function loadFrames(m) {
+  stopAnim();
+  anim.actions = [];
+  anim.frames = [];
+  anim.idx = 0;
+  if (!m || m.kind !== 'sprite_strip') return;
+  try {
+    const d = await api('/media/frames?path=' + encodeURIComponent(m.path));
+    anim.actions = d.actions || [];
+    const hit = anim.actions.find((a) => a.action === (d.default_action || 'idle')) || anim.actions[0];
+    anim.action = hit ? hit.action : '';
+    anim.frames = hit ? hit.frames : (d.frames || []);
+    anim.idx = 0;
+    if (anim.frames.length > 1) { anim.playing = true; restartTimer(); }
+  } catch { /* 取不到帧列表就退回静态图 */ }
+}
+watch(preview, (m) => { if (m) loadFrames(m); else stopAnim(); });
 
 async function load() {
   try {
@@ -99,6 +166,9 @@ onMounted(load);
 .actions { height: 22px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .preview { display: flex; gap: 16px; align-items: flex-start; }
-.preview img { max-width: 320px; max-height: 420px; background: #f5f7fa; image-rendering: pixelated; }
+.stage { display: flex; flex-direction: column; align-items: center; min-width: 300px; }
+.preview img { max-width: 320px; max-height: 380px; background: #f5f7fa; image-rendering: pixelated; }
+.anim-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; margin-top: 8px; }
+.sub { color: #909399; font-size: 12px; }
 .meta { flex: 1; font-size: 12px; background: #f5f7fa; padding: 10px; border-radius: 4px; overflow: auto; max-height: 420px; margin: 0; }
 </style>

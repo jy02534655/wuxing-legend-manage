@@ -29,6 +29,7 @@
             </div>
           </div>
           <div class="actions">
+            <DeleteAsset :asset="asset" list-path="/monsters" style="margin-right: 8px" />
             <el-button @click="$router.push('/monsters')">返回列表</el-button>
           </div>
         </div>
@@ -61,6 +62,7 @@ import { api, mediaUrl } from '../api.js';
 import ObjectEditor from '../components/ObjectEditor.vue';
 import DropList from '../components/DropList.vue';
 import RefPanel from '../components/RefPanel.vue';
+import DeleteAsset from '../components/DeleteAsset.vue';
 
 const route = useRoute();
 const asset = ref(null);

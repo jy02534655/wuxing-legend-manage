@@ -162,6 +162,94 @@ export const EDITORS = {
       { key: 'level_req', label: '等级要求区间', kind: 'range' },
     ],
   },
+
+  quest: {
+    title: '任务属性',
+    preview: null,
+    nameField: 'title_key',
+    quick: ['基础', '目标与奖励'],
+    groups: [
+      { name: '基础', fields: [
+        { key: 'quest_id', mir3: 'QuestId', label: '任务编号', readonly: true },
+        { key: 'title_key', mir3: 'Title', label: '标题', required: true, unique: true },
+        { key: 'quest_type', mir3: 'Type', label: '任务类型' },
+        { key: 'chapter', mir3: 'Chapter', label: '章节', min: 0, max: 999 },
+        { key: 'min_level', mir3: 'MinLevel', label: '最低等级', min: 0, max: 999 },
+        { key: 'max_level', mir3: 'MaxLevel', label: '最高等级', min: 0, max: 999 },
+        { key: 'giver_npc', mir3: 'Giver', label: '发布 NPC' },
+        { key: 'turn_in_npc', mir3: 'TurnIn', label: '交付 NPC' },
+        { key: 'repeatable', mir3: 'Repeatable', label: '可重复' },
+        { key: 'retired', mir3: 'Retired', label: '已停用' },
+      ] },
+      { name: '目标与奖励', fields: [
+        { key: 'objectives', mir3: 'Objectives', label: '任务目标', widget: 'objectives' },
+        { key: 'rewards', mir3: 'Rewards', label: '奖励', widget: 'rewards' },
+      ] },
+      { name: '前置与条件', fields: [
+        { key: 'prerequisites', mir3: 'Prerequisites', label: '前置任务', widget: 'prereq' },
+        { key: 'required_class', mir3: 'NeedClass', label: '限定职业' },
+        { key: 'daily_reset', mir3: 'DailyReset', label: '每日重置' },
+        { key: 'daily_slot', mir3: 'DailySlot', label: '每日槽位', min: 0, max: 99 },
+        { key: 'expire_after_sec', mir3: 'ExpireSec', label: '超时秒数', min: 0, max: 2147483647 },
+        { key: 'trigger', mir3: 'Trigger', label: '触发条件' },
+        { key: 'fail_conditions', mir3: 'FailConditions', label: '失败条件' },
+      ] },
+      { name: '文本', fields: [
+        { key: 'accept_text', mir3: 'AcceptText', label: '接取文本', multiline: true },
+        { key: 'progress_text', mir3: 'ProgressText', label: '进行中文本', multiline: true },
+        { key: 'completed_text', mir3: 'CompletedText', label: '完成文本', multiline: true },
+        { key: 'desc_key', mir3: 'Desc', label: '描述' },
+        { key: 'tracking_text_key', mir3: 'Tracking', label: '追踪文本' },
+      ] },
+    ],
+    unmapped: [],
+    filters: [
+      { key: 'quest_type', label: '任务类型', kind: 'enum' },
+      { key: 'chapter', label: '章节', kind: 'range' },
+      { key: 'min_level', label: '最低等级区间', kind: 'range' },
+    ],
+  },
+
+  card: {
+    title: '卡牌属性',
+    preview: null,
+    nameField: 'name',
+    quick: ['基础', '效果'],
+    groups: [
+      { name: '基础', fields: [
+        { key: 'card_id', mir3: 'CardId', label: '卡牌编号', readonly: true },
+        { key: 'name', mir3: 'Name', label: '名称', required: true, unique: true },
+        { key: 'quality', mir3: 'Quality', label: '品质' },
+        { key: 'card_kind', mir3: 'Kind', label: '卡牌类型' },
+        { key: 'effect_kind', mir3: 'EffectKind', label: '效果类型' },
+        { key: 'cost', mir3: 'Cost', label: '费用', min: 0, max: 99 },
+        { key: 'stack_max', mir3: 'StackMax', label: '堆叠上限', min: 1, max: 9999 },
+        { key: 'required_level', mir3: 'NeedLevel', label: '需要等级', min: 0, max: 999 },
+        { key: 'item_id', mir3: 'ItemId', label: '关联物品编号' },
+      ] },
+      { name: '效果', fields: [
+        { key: 'effects', mir3: 'Effects', label: '效果列表', widget: 'effects' },
+        { key: 'duration_sec', mir3: 'Duration', label: '持续秒数', min: 0, max: 86400 },
+        { key: 'max_active_group', mir3: 'MaxActiveGroup', label: '互斥组' },
+        { key: 'level_scale', mir3: 'LevelScale', label: '等级缩放' },
+      ] },
+      { name: '限制与来源', fields: [
+        { key: 'class_allow', mir3: 'ClassAllow', label: '可用职业' },
+        { key: 'usable_maps', mir3: 'UsableMaps', label: '可用地图' },
+        { key: 'skill_id', mir3: 'SkillId', label: '关联技能' },
+        { key: 'special', mir3: 'Special', label: '特殊卡' },
+        { key: 'source', mir3: 'Source', label: '来源' },
+        { key: 'icon', mir3: 'Icon', label: '图标' },
+        { key: 'desc', mir3: 'Desc', label: '描述', multiline: true },
+      ] },
+    ],
+    unmapped: [],
+    filters: [
+      { key: 'quality', label: '品质', kind: 'enum' },
+      { key: 'card_kind', label: '卡牌类型', kind: 'enum' },
+      { key: 'effect_kind', label: '效果类型', kind: 'enum' },
+    ],
+  },
 };
 
 
@@ -275,6 +363,13 @@ export function resolvePreview(projectPath, category, data) {
       if (name && fs.existsSync(path.join(projectPath, rel))) return { kind: 'sprite', path: rel, dir: `assets/enemy/${name}` };
     }
     return null;
+  }
+  if (category === 'map') {
+    // 地图没有拼好的整图：用瓦片图集首图做缩略图（前端另画热点示意）
+    const pack = String((data && data.map_pack_id) || '');
+    if (!pack) return null;
+    const rel = `assets/maps/${pack}/atlases/00_000.png`;
+    return fs.existsSync(path.join(projectPath, rel)) ? { kind: 'map_atlas', path: rel, dir: `assets/maps/${pack}` } : null;
   }
   return null;
 }

@@ -29,6 +29,7 @@
             </div>
           </div>
           <div class="actions">
+            <DeleteAsset :asset="asset" list-path="/items" style="margin-right: 8px" />
             <el-button @click="goList">返回列表</el-button>
           </div>
         </div>
@@ -59,6 +60,7 @@ import { ElMessage } from 'element-plus';
 import { api, mediaUrl } from '../api.js';
 import ObjectEditor from '../components/ObjectEditor.vue';
 import RefPanel from '../components/RefPanel.vue';
+import DeleteAsset from '../components/DeleteAsset.vue';
 
 const route = useRoute();
 const router = useRouter();

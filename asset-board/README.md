@@ -33,7 +33,19 @@
 | K 通用编辑器增强 | 字符串数组（NPC 台词 `dialog_lines`、商店 `stock_template` 等）改为逐行编辑（增 / 删行），其余数组 / 对象仍为 JSON 文本域 |
 | G 发布后回归钩子（§6.7） | 发布成功后异步跑 `python -B tools/sim/run_sim.py resources/data/sim/<场景>.json`：退出码 `0`→`passed`、`1`→`failed`、`2`（找不到 Godot 等环境错误）→`skipped` 不阻断、`124/125`→`failed`（超时）；场景按发布范围自动选（动到 drops/cards/shops → `town_smoke_chain`，只动 items/balance → `human_smoke`）；结果写 `publish_job.verify_status / verify_report / verify_cmd`；`POST /api/publish/:id/verify` 可重跑；发布页失败时红色横幅 + 一键回滚 |
 
-未做（后续分期）：MCP 工具（P1）、概率表/配置项专用编辑页增强、卡牌与任务专用编辑器（P2）、云同步（P3）、`.tres`（map/monster）写回（P3）。
+## P2 已做（玩法模块与素材）
+
+| 项 | 内容 |
+|---|---|
+| 删除引用拦截 | `DELETE /api/assets/:id` 被掉落表 / 商店 / 任务 / 刷怪 / 关系表引用时返回 **409 + 影响清单**，`?force=1` 才强制删除；道具 / 怪物 / 通用详情页头部有「删除」入口（拦截时弹出引用来源，可确认强制删除） |
+| 任务链视图 | `GET /api/quests/chain`：按 `chapter` 分章，节点带前置 / 后续依赖 / 等级 / 目标数 / 奖励；`issues` 标出**断链**（前置不存在）与**循环**（前置成环）；页面 `#/quests/chain`（任务列表顶部「任务链视图」进入），问题任务红框标出，可点进任务详情 |
+| 校验规则 | 跨表校验新增 `quest_chain_cycle`（error），断链沿用 `dangling_ref`（field=prerequisites） |
+| 任务专用编辑器 | `mir3` 新增 `EDITORS.quest`：常改 基础 / 目标与奖励（目标表：kind / target_id / 数量 / 可选；奖励：金币 / 经验 / 物品列表），折叠 前置与条件 / 文本；文本字段多行输入 |
+| 卡牌专用编辑器 | `mir3` 新增 `EDITORS.card`：常改 基础 / 效果（效果表：stat / base / 百分比 / 随等级），折叠 限制与来源 |
+| 地图缩略图与热点 | 地图详情顶部「图集缩略图 + 热点示意」：左侧瓦片图集首图（`assets/maps/<pack>/atlases/00_000.png`），右侧按网格坐标画 SVG（玩家出生点、安全区、入口点、出入口、刷怪点、BOSS 祭坛，悬停看详情）；`/api/assets/:id` 的 `preview.kind = map_atlas` |
+| 序列帧播放 | `GET /api/media/frames?path=` 返回当前动作全部帧 + 同 `strips/` 下其它动作；素材预览对话框支持动作切换（idle / walk / attack / death / hurt）、播放 / 暂停、逐帧、4/6/8/12 fps |
+
+未做（后续分期）：MCP 工具（P1）、NPC 条件台词子表 / 术语表校验、云同步（P3）、`.tres`（map/monster）写回（P3）。
 
 ## 信息架构（本次重构）
 
@@ -96,7 +108,7 @@ node start-all.mjs --dev
 
 ```bash
 cd asset-board
-node tests/run_all.mjs        # 111 项全链路断言（健康/登记/导入/列表/增删改/校验/概率/配置/备份/导出/媒体/语义映射/发布回写/引用/掉落清单/发布后回归/配置历史与回写/反查）
+node tests/run_all.mjs        # 132 项全链路断言（健康/登记/导入/列表/增删改/校验/概率/配置/备份/导出/媒体/语义映射/发布回写/引用/掉落清单/发布后回归/配置历史与回写/反查/删除拦截/任务链/任务与卡牌编辑器/地图热点/序列帧）
 ```
 
 ## 目录
@@ -107,12 +119,12 @@ asset-board/
 │   ├── core/   db.js（§4.1 表） fieldValidator.js（动态字段校验） crossValidators.js（跨表/漂移/缺口） regression.js（发布后回归钩子）
 │   │           schemaGen.js（从真实数据推断 field_def + 枚举 distinct） tres.js（.tres 解析）
 │   │           backup.js  mediaIndex.js  importers/index.js（12 个分类适配器）
-│   ├── routes/ project / categories / assets / prob / probEntries / configs / validate / import / backup / media / publish
+│   ├── routes/ project / categories / assets / prob / probEntries / quests / configs / validate / import / backup / media / publish
 │   └── index.js
 ├── web/        Vue3 + Element Plus
-│   ├── views/  ItemList ItemDetail / MonsterList MonsterDetail / MapList MapDetail / Media / CatalogList CatalogDetail /
+│   ├── views/  ItemList ItemDetail / MonsterList MonsterDetail / MapList MapDetail / Media / QuestChain / CatalogList CatalogDetail /
 │   │           Overview / Publish / ImportBackup / Validate / Prob / Configs / Categories / Logs
-│   └── components/ ObjectEditor（分组折叠编辑） RefPanel（被引用） DropList（掉落清单）
+│   └── components/ ObjectEditor（分组折叠编辑 + 结构化子编辑器） RefPanel（被引用） DropList（掉落清单） DeleteAsset（删除拦截）
 ├── tests/run_all.mjs
 └── start-all.mjs / start.bat
 ```
