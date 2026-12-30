@@ -93,4 +93,4 @@ newText = preserveSerialize(originalText, json, fp);
 
 ## 7. 提交
 
-- 主提交：`pending`（仅 `asset-board/server/src/core/literalPreserve.js`、`asset-board/tests/literal_preserve.test.mjs`、`docs/交接-P2-CO到C.md`；commit message 内联 `plan-109` / `AB-064`）；本文件哈希回填见后续 `plan-109` 文档提交。
+- 主提交：**`9074cbb`**（3 文件，1161 增；仅 `asset-board/server/src/core/literalPreserve.js`、`asset-board/tests/literal_preserve.test.mjs`、`docs/交接-P2-CO到C.md`；commit message 内联 `plan-109` / `AB-064` / `AB-REQ-113` / `A215`）；本文件哈希回填见后续 `plan-109` 文档提交（`git log --grep "plan-109"`）。
