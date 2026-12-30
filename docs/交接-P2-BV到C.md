@@ -37,7 +37,7 @@
 - 计划关联：`link_a49c22f7-6884-46e2-abda-0cd9de25cc08`（`POST /api/links`，source_type=plan → `plan_954384ea-10fc-4c88-bd7c-34363d0fb956`，relation_type=verify）。
 - test_run：`run_f4bbf230-e07e-4440-9244-215c7386b401`，经 `POST /api/test-runs/run/script_ede1e4d0-e840-4411-9063-c2376bd3e60b` 触发，**status=passed，exit_code=0，耗时 507ms**，本地直跑同结果 **通过 90 / 失败 0**。
 - 构建守卫：`vite build`（输出到 `temp/bv-build-check`，不污染 `web/dist`）exit 0；`@vue/compiler-sfc` 单独编译校验 `PlayerPreview.vue` / `PlayerBoard.vue` 通过（两文件尚未被 router 引用，需单独校验 SFC）。
-- 提交：仅 `git add` 本会话 5 个独占路径，commit message 带 `plan-90`（哈希回填见 git log）。
+- 提交：仅 `git add` 本会话 5 个独占路径，主提交 `3914626bbd0514737323433d3e31c9da82cf13d3`（message 带 `plan-90` / `AB-PLAN-90` / `AB-REQ-94` / `A196`）；本行哈希回填为后续文档提交。
 
 ## 4. 关键口径与限制
 
