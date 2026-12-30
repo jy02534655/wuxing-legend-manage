@@ -17,8 +17,15 @@
       <el-select v-for="f in filters" :key="f.key" v-model="filterVals[f.key]" :placeholder="f.label" clearable filterable style="width: 150px" @change="reload">
         <el-option v-for="o in f.options || []" :key="String(o)" :label="String(o)" :value="o" />
       </el-select>
+      <el-checkbox v-if="view === 'card'" v-model="missingOnly" @change="onMissingChange">只看缺图（{{ missingCount }}）</el-checkbox>
       <el-button type="primary" @click="reload">查询</el-button>
       <span class="total">共 {{ total }} 条</span>
+      <el-tag v-if="missingOnly && view === 'table'" size="small" type="warning">缺图筛选只作用于卡片视图</el-tag>
+    </div>
+
+    <!-- 缺图筛选口径：服务端分页未提供缺图筛选参数，筛选与计数都只作用于当前页，不跨页估算 -->
+    <div v-if="view === 'card'" class="missing-scope">
+      <span class="hint">计数口径：当前页缺图数（{{ missingCount }} / 本页 {{ rows.length }} 条）；缺图筛选只作用于当前页，分页总数（{{ total }} 条）不变。</span>
     </div>
 
     <!-- 只读分类提示（原因来自 /api/categories 的 read_only_reason，不硬编码清单） -->
@@ -170,6 +177,7 @@ import {
   resolveReadOnly,
   VIEW_STORAGE_KEY,
 } from '../lib/catalogCardModel.js';
+import { countMissing, filterMissing } from '../lib/missingFilter.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -184,6 +192,8 @@ const page = ref(Math.max(Number(route.query.page) || 1, 1));
 const limit = ref(50);
 const loading = ref(false);
 const q = ref(String(route.query.q || ''));
+// 缺图筛选（AB-PLAN-50）：卡片视图专用；计数口径 = 当前页（服务端分页未提供缺图筛选参数）
+const missingOnly = ref(route.query.missing === '1' || route.query.missing === 'true');
 const filterVals = reactive({});
 const achTabs = ref([]);
 
@@ -242,14 +252,22 @@ function catMetaOf(key) {
 // 只读判定：/api/categories 的 read_only 字段优先，缺失时回退到 /api/categories/:key/editor 的同名字段
 const readOnlyInfo = computed(() => resolveReadOnly(catMetaOf(activeCat.value), editor.value));
 
-const cards = computed(() => rows.value.map((r) => catalogCard(r, {
+const allCards = computed(() => rows.value.map((r) => catalogCard(r, {
   category: activeCat.value,
   columns: columns.value,
   toUrl: mediaUrl,
   readOnly: readOnlyInfo.value.readOnly,
 })));
+// 缺图计数口径：当前页（服务端分页未提供缺图筛选参数），不跨页估算
+const missingCount = computed(() => countMissing(allCards.value));
+const cards = computed(() => filterMissing(allCards.value, missingOnly.value));
 
-const empty = computed(() => catalogEmptyText({ q: q.value }));
+const empty = computed(() => {
+  if (missingOnly.value) {
+    return { title: '本页没有缺图卡片', hint: '缺图筛选只作用于当前页，可翻页查看其它页或取消「只看缺图」' };
+  }
+  return catalogEmptyText({ q: q.value });
+});
 const emptyText = computed(() => empty.value.title);
 const emptyHint = computed(() => empty.value.hint);
 
@@ -290,10 +308,9 @@ function listPath() {
   return isAchievement.value ? '/catalog/achievement' : `/catalog/${activeCat.value}`;
 }
 function applyUrl() {
-  router.replace({
-    path: listPath(),
-    query: catalogListQuery({ q: q.value, page: page.value, view: view.value, detail: dialogOpen.value ? detailId.value : '' }),
-  }).catch(() => {});
+  const query = catalogListQuery({ q: q.value, page: page.value, view: view.value, detail: dialogOpen.value ? detailId.value : '' });
+  if (missingOnly.value) query.missing = '1';
+  router.replace({ path: listPath(), query }).catch(() => {});
 }
 
 async function load() {
@@ -312,6 +329,8 @@ async function load() {
   } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
 }
 function reload() { page.value = 1; applyUrl(); load(); }
+// 缺图筛选变化：回到第 1 页重取当前页结果（计数口径 = 当前页）
+function onMissingChange() { reload(); }
 
 function onPageChange(p) {
   page.value = Number(p) || 1;
@@ -437,6 +456,7 @@ function openDetailFromQuery() {
 watch(() => route.params.category, async (cat) => {
   const c = String(cat || '');
   activeCat.value = c;
+  missingOnly.value = false;
   if (c === 'achievement') {
     await loadAchievementTabs();
     await init(true);
@@ -444,6 +464,12 @@ watch(() => route.params.category, async (cat) => {
     await init(true);
   }
   openDetailFromQuery();
+});
+
+// 缺图筛选深链：地址栏 missing=1 / 前进后退同步
+watch(() => route.query.missing, (v) => {
+  const next = v === '1' || v === 'true';
+  if (next !== missingOnly.value) missingOnly.value = next;
 });
 
 watch(() => route.query.detail, (v) => {
@@ -482,6 +508,7 @@ if (route.params.category === 'achievement') {
 .ro-group { margin-bottom: 8px; }
 .ro-count { margin-left: 8px; color: var(--text-secondary); font-size: 12px; }
 .hint { color: var(--text-secondary); font-size: 12px; }
+.missing-scope { margin-bottom: 8px; }
 .foot-hint { align-self: center; }
 .raw { font-size: 12px; background: var(--bg-tertiary); padding: 10px; border-radius: 4px; max-height: 60vh; overflow: auto; margin: 0; }
 .view-switch { flex: none; }

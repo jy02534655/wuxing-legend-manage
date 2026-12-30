@@ -47,8 +47,10 @@
         <el-option label="成员完整" value="complete" />
         <el-option label="缺成员" value="missing" />
       </el-select>
+      <el-checkbox v-model="missingOnly" @change="onFilterChange">只看缺图（{{ missingCount }}）</el-checkbox>
       <el-button size="small" :disabled="!filterActive" @click="resetFilters">重置筛选</el-button>
       <span class="hint" v-if="filterActive">筛选命中 {{ total }} / {{ records.length }} 套</span>
+      <span class="hint missing-scope">计数口径：当前搜索/筛选结果内的缺图套数（{{ missingCount }} 套）；套装已全量加载，不跨页估算；卡片 / 表格两视图共用同一筛选结果</span>
       <span class="hint" v-if="!rawLoaded">成员/加成明细加载中，加成属性筛选稍后可用…</span>
       <span class="hint" v-if="!itemsLoaded">原版道具索引加载中，成员完整性筛选稍后可用…</span>
     </div>
@@ -158,6 +160,7 @@ import DetailDialog from '../components/DetailDialog.vue';
 import PreviewImage from '../components/PreviewImage.vue';
 import SetDetailPanel from '../components/panels/SetDetailPanel.vue';
 import { buildBadges, emptyStateText } from '../lib/cardModels.js';
+import { countMissing, filterMissing } from '../lib/missingFilter.js';
 import {
   PAGE_SIZE,
   buildSetRecords,
@@ -180,6 +183,8 @@ const filters = ref(normalizeFilters({
   complete: route.query.complete,
 }));
 const page = ref(Math.max(Number(route.query.page) || 1, 1));
+// 缺图筛选（AB-PLAN-50）：与搜索 / 职业 / 部件数 / 加成 / 成员完整性筛选并存，URL 同步 missing=1
+const missingOnly = ref(route.query.missing === '1' || route.query.missing === 'true');
 
 const cards = ref([]);
 const rawByKey = ref(new Map());
@@ -289,14 +294,17 @@ async function loadItemIds() {
 // ── 记录 / 汇总 / 筛选 / 分页（全部本地复算，不硬编码） ──
 const records = computed(() => buildSetRecords(cards.value, rawByKey.value, itemIds.value));
 const overview = computed(() => summarizeSets(records.value));
-const filterActive = computed(() => isFilterActive(filters.value));
+const filterActive = computed(() => isFilterActive(filters.value) || missingOnly.value);
 // 明细/索引未就绪时，对应的筛选条件不参与过滤（避免把「未加载」误判成「无结果」）
 const effectiveFilters = computed(() => ({
   ...filters.value,
   stat: rawLoaded.value ? filters.value.stat : '',
   complete: itemsLoaded.value ? filters.value.complete : '',
 }));
-const filtered = computed(() => filterSets(records.value, effectiveFilters.value));
+// 缺图筛选口径：基于服务端返回的套装结果集（一次性全量加载），计数 = 当前搜索/筛选结果内的缺图套数
+const baseFiltered = computed(() => filterSets(records.value, effectiveFilters.value));
+const missingCount = computed(() => countMissing(baseFiltered.value));
+const filtered = computed(() => filterMissing(baseFiltered.value, missingOnly.value));
 const pageInfo = computed(() => paginateSets(filtered.value, page.value, PAGE_SIZE));
 const items = computed(() => pageInfo.value.items);
 const total = computed(() => filtered.value.length);
@@ -312,9 +320,18 @@ watch(
   },
 );
 
+// 缺图筛选深链：地址栏 missing=1 / 前进后退同步
+watch(() => route.query.missing, (v) => {
+  const next = v === '1' || v === 'true';
+  if (next !== missingOnly.value) {
+    missingOnly.value = next;
+    page.value = 1;
+  }
+});
+
 const empty = computed(() => {
   if (filterActive.value) {
-    return { title: '没有匹配的套装', hint: '可调整职业 / 部件数 / 加成属性 / 成员完整性筛选，或点击「重置筛选」' };
+    return { title: '没有匹配的套装', hint: '可调整职业 / 部件数 / 加成属性 / 成员完整性 / 只看缺图筛选，或点击「重置筛选」' };
   }
   return emptyStateText({ meta: meta.value, q: filters.value.q, group: '', total: total.value });
 });
@@ -332,6 +349,7 @@ function baseQuery() {
   if (f.parts !== '') out.parts = f.parts;
   if (f.stat) out.stat = f.stat;
   if (f.complete) out.complete = f.complete;
+  if (missingOnly.value) out.missing = '1';
   if (page.value > 1) out.page = String(page.value);
   if (dialogOpen.value && detailUid.value) out.detail = detailUid.value;
   return out;
@@ -343,6 +361,7 @@ function applyUrl() {
 function onFilterChange() { page.value = 1; applyUrl(); }
 function resetFilters() {
   filters.value = normalizeFilters({});
+  missingOnly.value = false;
   page.value = 1;
   applyUrl();
 }
