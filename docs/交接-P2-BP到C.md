@@ -70,4 +70,4 @@
 
 - `AB-PLAN-84`：`in_progress → done`（测试记录 `run_15e596dd-657b-4f58-9fae-3a7e559ad6a1` `passed` 后置 done）。
 - `AB-REQ-88`：由关联计划状态 + 测试记录派生；最近一次 `test_run` 为 `passed`。
-- 主提交：`见 git log --grep "plan-84"`（本文件随主提交入库；提交哈希由后续回填提交补记，message 同样带 `plan-84`）。
+- 主提交：`21f764e`（`feat(asset-board): BP 端到端业务操作演练与交付文档（AB-PLAN-84 / AB-REQ-88 / A190 / plan-84）`，仅含 `asset-board/tests/e2e_workflow_drill.test.mjs`、`docs/端到端操作演练-2026-12-30.md`、本文件）；本文件哈希回填说明见后续 `plan-84` 提交（`git log --grep "plan-84"`）。
