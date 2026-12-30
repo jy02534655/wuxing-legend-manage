@@ -78,4 +78,6 @@
 
 ## 6. 提交
 
-- 主提交：待提交后回填哈希（仅 `git add` 本会话独占/授权文件：`docs/文件权威源归属.md`、`asset-board/tests/ownership_guard.test.mjs`、`asset-board/tests/ownership_fingerprint_complete.test.mjs`、`docs/交接-P2-CV到C.md`；`tools/asset_manager/README.md` 位于游戏仓，不随管理台提交；commit message 内联 `plan-116` / `AB-068` / `AB-PLAN-116` / `AB-REQ-120` / `A222`）。
+- 主提交：`cd66c93`（`docs(ownership): CN-R7/R9 归属指纹列补齐与 asset_manager 只读口径`，仅 `git add` 本会话 4 个独占文件：`docs/文件权威源归属.md`、`asset-board/tests/ownership_guard.test.mjs`、`asset-board/tests/ownership_fingerprint_complete.test.mjs`、`docs/交接-P2-CV到C.md`；`tools/asset_manager/README.md` 位于游戏仓，未随管理台提交；commit message 内联 `plan-116` / `AB-068` / `AB-PLAN-116` / `AB-REQ-120` / `A222`）。
+- 回填提交：本交接文档回填哈希与台账状态（`docs(handoff): CV 交接回填主提交哈希 cd66c93（plan-116 / AB-068）`）。
+- dev-board 台账回填结果（真实记录，未直改库）：`[AB-068]` → `fixed`（`fix_info` 含 fix_date/commit/files/change/verify/plan_ref）；`AB-PLAN-116` → `done`（checklist 3 项 ☑，`test_run` passed 记录 `run_1de5e6ce-f85b-44ae-b5d8-5d1cc59d0ada`）；`A222` → `已验证（2026-12-30；run_1de5e6ce-… passed；AB-PLAN-116 / AB-REQ-120 / AB-068 fixed；registered=37 / unregistered=7(仅 .tres) / fingerprint_mismatch=0）`（dev-board 自动回写共享文件 `docs/验收清单.md`，不随本会话提交）。
