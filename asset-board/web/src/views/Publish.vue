@@ -81,17 +81,30 @@
     </el-card>
 
     <template v-for="f in (diff ? diff.files : [])" :key="f.path">
-    <el-card shadow="never" class="mb">
+    <el-card shadow="never" class="mb file-card">
       <template #header>
         <div class="row">
           <b>{{ f.path }}</b>
           <el-tag size="small" type="warning">{{ f.changes.length }} 个资产有变更</el-tag>
-          <el-tag size="small" type="success" effect="plain">格式指纹保持</el-tag>
+          <el-tag size="small" :type="fpView(f).ok ? 'success' : (fpView(f).legacy ? 'info' : 'danger')" effect="plain">{{ fpView(f).ok ? '格式指纹：写回保持原格式' : (fpView(f).legacy ? '格式指纹保持（旧版后端未回传逐文件值）' : '格式指纹不可用') }}</el-tag>
           <el-button size="small" type="primary" style="margin-left: auto" @click="publishOne(f.changes.map((c) => c.asset_id))">只发布本文件</el-button>
         </div>
       </template>
-      <div class="fp-line">写回保持源文件格式指纹：<b>缩进 / 换行（LF/CRLF）/ 尾换行 / BOM</b>；仅替换目标条目的字段值，不整份重排。</div>
-      <el-table :data="f.changes" size="small">
+      <div v-if="fpView(f).ok" class="fp-box">
+        <div class="fp-line">源文件真实格式指纹（实测自源文件；<b>写回保持原格式</b>，仅替换目标条目字段值，不整份重排）：</div>
+        <div class="row fp-chips">
+          <el-tag v-for="c in fpView(f).chips" :key="c.label" size="small" type="info" effect="plain">{{ c.label }}：<b>{{ c.value }}</b></el-tag>
+        </div>
+        <div class="fp-line">{{ FINGERPRINT_NOTE }}</div>
+      </div>
+      <div v-else-if="fpView(f).legacy" class="fp-box">
+        <div class="fp-line">{{ FINGERPRINT_NOTE }}</div>
+        <div class="fp-line">{{ fpView(f).reason }}</div>
+      </div>
+      <el-alert v-else type="warning" :closable="false" show-icon class="fp-alert"
+        :title="`无法读取该文件真实格式指纹：${fpView(f).reason}（不伪造指纹；写回仍以源文件实际格式为准）`" />
+      <div class="fp-line">变更摘要：{{ f.changes.length }} 个资产 · {{ fileFieldCount(f) }} 处字段变更（只显示摘要与逐字段差异，不渲染整包 JSON）</div>
+      <el-table :data="changeRows(f)" size="small">
         <el-table-column label="资产" width="200">
           <template #default="{ row }"><b>{{ row.name }}</b><div class="sub">{{ row.biz_key }}<span v-if="row.is_new">（新增）</span></div></template>
         </el-table-column>
@@ -105,6 +118,9 @@
           </template>
         </el-table-column>
       </el-table>
+      <div v-if="hiddenRows(f) > 0 || isExpanded(f.path)" class="row more-row">
+        <el-button size="small" link type="primary" @click="toggleExpand(f.path)">{{ isExpanded(f.path) ? '收起，只看前 ' + CHANGE_ROW_LIMIT + ' 条' : `展开其余 ${hiddenRows(f)} 条资产变更` }}</el-button>
+      </div>
     </el-card>
     </template>
 
@@ -167,6 +183,64 @@ import { formatJobStats } from '../lib/publishStats.js';
 
 // <pure-helpers>
 const FINGERPRINT_NOTE = '写回保持源文件格式指纹：缩进 / 换行（LF/CRLF）/ 尾换行 / BOM（逐字节保留，不整份重排）';
+// 单文件一次最多展示的资产变更行数（大文件只显示摘要，展开才看全部）
+const CHANGE_ROW_LIMIT = 20;
+
+// 缩进可读化：TAB / n 空格 / 无缩进 / 混合空白（不猜、不四舍五入）
+function describeIndent(indent) {
+  const s = String(indent === null || indent === undefined ? '' : indent);
+  if (!s) return '无缩进';
+  if (s === '\t') return 'TAB';
+  if (/^ +$/.test(s)) return s.length + ' 空格';
+  return '混合空白';
+}
+
+// 后端 files[].fingerprint（真实探测值）→ 可读标签；null/缺失时返回原因，不伪造指纹值
+function fingerprintChips(file) {
+  const has = !!file && Object.prototype.hasOwnProperty.call(file, 'fingerprint');
+  const fp = file && file.fingerprint;
+  if (!has) {
+    // 旧版后端（未重启的进程）不回传 fingerprint 字段：不伪造指纹，只保留「保持原格式」文案
+    return { ok: false, legacy: true, chips: [], text: '', reason: '后端未返回该文件指纹（旧版服务进程，重启后显示逐文件真实指纹）' };
+  }
+  if (!fp || typeof fp !== 'object') {
+    return { ok: false, legacy: false, chips: [], text: '', reason: String((file && file.fingerprint_reason) || '源文件不存在或非文本，未探测到指纹') };
+  }
+  const chips = [
+    { label: '缩进', value: describeIndent(fp.indent) },
+    { label: '换行', value: fp.eol === '\r\n' ? 'CRLF' : 'LF' },
+    { label: '尾换行', value: fp.trailingNewline ? '有' : '无' },
+    { label: 'BOM', value: fp.bom ? '有' : '无' },
+  ];
+  return { ok: true, legacy: false, chips, text: chips.map((c) => c.label + '=' + c.value).join(' · '), reason: '' };
+}
+
+// 确认框里的逐文件指纹行：真实指纹或不可用原因（不编造）
+function fingerprintConfirmLines(diff) {
+  const lines = [];
+  for (const f of (diff && diff.files) || []) {
+    const view = fingerprintChips(f);
+    lines.push(view.ok
+      ? `· 文件指纹：${f.path} ｜ ${view.text}（写回保持原格式）`
+      : `· 文件指纹：${f.path} ｜ 不可用：${view.reason}`);
+  }
+  return lines;
+}
+
+// 单文件字段变更总数（摘要用）
+function fileFieldCount(file) {
+  let n = 0;
+  for (const c of (file && file.changes) || []) n += ((c && c.changes) || []).length;
+  return n;
+}
+
+// 大文件摘要：默认只取前 limit 条资产变更，展开后才给全部（不渲染整包 JSON）
+function capChanges(changes, expanded = false, limit = CHANGE_ROW_LIMIT) {
+  const rows = Array.isArray(changes) ? changes : [];
+  const lim = Number(limit) > 0 ? Math.floor(Number(limit)) : CHANGE_ROW_LIMIT;
+  if (expanded || rows.length <= lim) return { rows, hidden: 0 };
+  return { rows: rows.slice(0, lim), hidden: rows.length - lim };
+}
 
 // blocked 列表按分类分组：每个分类给出真实原因与资产示例
 function groupBlocked(blocked) {
@@ -215,6 +289,7 @@ function buildPublishConfirmText(opts = {}) {
   const rows = flattenDiffFieldRows(opts.diff);
   const lines = [`${opts.label || '发布'}：共 ${Number((opts.diff && opts.diff.total_changes) || rows.length || 0)} 处变更将写回源文件（写前自动备份，可回滚）。`];
   lines.push(`格式指纹：${FINGERPRINT_NOTE}`);
+  for (const l of fingerprintConfirmLines(opts.diff)) lines.push(l);
   for (const r of rows.slice(0, 12)) {
     lines.push(`· ${r.asset}${r.biz_key ? ' (' + r.biz_key + ')' : ''} ｜ ${r.label}${r.label !== r.field ? ' (' + r.field + ')' : ''}：${fmtConfirmVal(r.old)} → ${fmtConfirmVal(r.new)}`);
   }
@@ -244,6 +319,23 @@ const verifying = ref('');
 
 const blockedGroups = computed(() => groupBlocked(diff.value ? diff.value.blocked : []));
 const blockedCount = computed(() => blockedGroups.value.reduce((n, g) => n + g.count, 0));
+
+// 逐文件真实格式指纹（来自后端 files[].fingerprint；null 时只显示原因，不伪造）
+const fpViews = computed(() => {
+  const m = {};
+  for (const f of (diff.value && diff.value.files) || []) m[f.path] = fingerprintChips(f);
+  return m;
+});
+const fpView = (f) => fpViews.value[f.path] || fingerprintChips(f);
+
+// 大文件只显示摘要：默认前 CHANGE_ROW_LIMIT 条资产变更，点开才展开全部
+const expandedPaths = ref([]);
+const isExpanded = (p) => expandedPaths.value.includes(p);
+function toggleExpand(p) {
+  expandedPaths.value = isExpanded(p) ? expandedPaths.value.filter((x) => x !== p) : [...expandedPaths.value, p];
+}
+const changeRows = (f) => capChanges(f && f.changes, isExpanded(f && f.path), CHANGE_ROW_LIMIT).rows;
+const hiddenRows = (f) => capChanges(f && f.changes, isExpanded(f && f.path), CHANGE_ROW_LIMIT).hidden;
 
 const scopeAssetRow = computed(() => {
   if (!assetScope.value || !diff.value) return null;
@@ -381,6 +473,12 @@ onMounted(load);
 .arrow { margin: 0 4px; color: var(--text-secondary); }
 .new { color: var(--success); font-weight: 600; }
 .fp-line { font-size: 12px; color: var(--text-secondary); margin: 0 0 8px; }
+.fp-box { border: 1px dashed var(--border-color, #dcdfe6); border-radius: 4px; padding: 8px 10px; margin-bottom: 8px; background: var(--fill-light, #fafafa); }
+.fp-box .fp-line:last-child { margin-bottom: 0; }
+.fp-chips { margin-bottom: 6px; }
+.fp-alert { margin-bottom: 8px; }
+.more-row { margin-top: 6px; }
+.file-card { border-left: 3px solid var(--success, #67c23a); }
 .reason-line { font-size: 12px; line-height: 18px; }
 .rep { padding: 4px 12px 8px 48px; font-size: 12px; color: var(--text-secondary); }
 .rep .row { margin: 3px 0; }

@@ -1,11 +1,74 @@
 // publish.js — 发布回写：diff / publish / jobs / rollback（模块 C）
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
 import { withProject, badRequest, findProject } from './_ctx.js';
 import { getDb } from '../core/db.js';
 import { computePublishDiff, publish, listPublishJobs, rollbackPublish } from '../core/publisher.js';
 import { runRegression } from '../core/regression.js';
+// AB-PLAN-32（N-1）：复用格式指纹口径（缩进 / 换行 / 尾换行 / BOM），只读探测，不改 publisher.js
+import { detectFingerprint, describeFingerprint } from '../core/formatFingerprint.js';
 
 const r = express.Router();
+
+// 指纹探测上限：超过视为过大，不读入内存（返回 null + 原因，不抛错）
+const FINGERPRINT_MAX_BYTES = 64 * 1024 * 1024;
+
+/**
+ * 只读探测单个源文件的真实格式指纹（AB-REQ-36 / A138）。
+ * 口径与 core/formatFingerprint.js（docs/文件权威源归属.md §3）一致；不写盘、不伪造、绝不抛错：
+ * 文件不存在 / 非普通文件 / 空文件 / 二进制（含 NUL）/ 非 UTF-8 / 越出项目目录 / 过大 → fingerprint=null + 原因。
+ * @returns {{exists: boolean, fingerprint: object|null, fingerprint_desc: string|null, fingerprint_reason: string|null}}
+ */
+export function probeFileFingerprint(projectPath, relPath) {
+  const none = (reason, exists = false) => ({ exists, fingerprint: null, fingerprint_desc: null, fingerprint_reason: reason });
+  try {
+    const rel = String(relPath || '');
+    if (!rel) return none('缺少源文件相对路径');
+    const root = path.resolve(String(projectPath || ''));
+    const abs = path.resolve(root, rel);
+    if (abs !== root && !abs.startsWith(root + path.sep)) return none('路径越出项目目录，拒绝探测：' + rel);
+    let st;
+    try { st = fs.statSync(abs); } catch (e) {
+      const code = e && e.code;
+      return none(code === 'ENOENT' ? '源文件不存在：' + rel : '源文件不可读（' + (code || (e && e.message) || e) + '）：' + rel);
+    }
+    if (!st.isFile()) return none('源路径不是普通文件：' + rel, true);
+    if (st.size === 0) return none('源文件为空（0 字节），无法探测格式指纹：' + rel, true);
+    if (st.size > FINGERPRINT_MAX_BYTES) return none('源文件过大（' + st.size + ' 字节 > ' + FINGERPRINT_MAX_BYTES + '），跳过指纹探测：' + rel, true);
+    const buf = fs.readFileSync(abs);
+    const nul = buf.indexOf(0);
+    if (nul >= 0) return none('非文本文件（第 ' + nul + ' 字节为 NUL，二进制），跳过指纹探测：' + rel, true);
+    const text = buf.toString('utf8');
+    if (!Buffer.from(text, 'utf8').equals(buf)) return none('非 UTF-8 文本文件，跳过指纹探测：' + rel, true);
+    const fp = detectFingerprint(text);
+    return { exists: true, fingerprint: fp, fingerprint_desc: describeFingerprint(fp), fingerprint_reason: null };
+  } catch (e) {
+    return none('探测失败：' + String((e && e.message) || e));
+  }
+}
+
+// 单文件展示对象：path + 真实指纹（或 null + 原因）+ 去掉 data 的 changes
+function fileDisplay(f, project) {
+  const probe = probeFileFingerprint(project && project.path, f && f.path);
+  return {
+    path: f.path,
+    fingerprint: probe.fingerprint,
+    fingerprint_desc: probe.fingerprint_desc,
+    fingerprint_reason: probe.fingerprint_reason,
+    changes: (f.changes || []).map(({ data, ...rest }) => rest),
+  };
+}
+
+// 当前 scope 在台账里登记的源文件（去重、排序）：只读端点用，不调 computePublishDiff（源文件缺失也不 500）
+function scopeSourcePaths(project, db, scope) {
+  let rows = db.prepare('SELECT id, category, source_path FROM asset WHERE project_id = ?').all(project.id);
+  if (scope.asset_ids && scope.asset_ids.length) { const set = new Set(scope.asset_ids); rows = rows.filter((x) => set.has(x.id)); }
+  if (scope.category) rows = rows.filter((x) => x.category === scope.category);
+  const paths = [];
+  for (const x of rows) { if (x.source_path && !paths.includes(x.source_path)) paths.push(x.source_path); }
+  return paths.sort();
+}
 
 function parseScope(req) {
   const src = req.method === 'GET' ? req.query : (req.body || {});
@@ -24,13 +87,25 @@ function parseScope(req) {
   };
 }
 
-// diff 展示不返回整份 data（内部发布才用）
-function forDisplay(d) {
-  return { ...d, files: d.files.map((f) => ({ path: f.path, changes: f.changes.map(({ data, ...rest }) => rest) })) };
+// diff 展示不返回整份 data（内部发布才用）；files[] 逐文件带源文件真实格式指纹（只读探测，异常 → null + 原因）
+function forDisplay(d, project) {
+  const files = Array.isArray(d && d.files) ? d.files : [];
+  return { ...d, files: files.map((f) => fileDisplay(f, project)) };
 }
 
-r.post('/diff', (req, res) => withProject(req, res, (project, db) => forDisplay(computePublishDiff(project, db, parseScope(req)))));
-r.get('/diff', (req, res) => withProject(req, res, (project, db) => forDisplay(computePublishDiff(project, db, parseScope(req)))));
+r.post('/diff', (req, res) => withProject(req, res, (project, db) => forDisplay(computePublishDiff(project, db, parseScope(req)), project)));
+r.get('/diff', (req, res) => withProject(req, res, (project, db) => forDisplay(computePublishDiff(project, db, parseScope(req)), project)));
+
+// 只读：按当前 scope（asset_ids / category）列出台账登记的源文件真实格式指纹；
+// 不写盘、不触发 diff 写回路径；文件不存在 / 非文本 → fingerprint=null + fingerprint_reason（不 500、不伪造）
+r.get('/fingerprints', (req, res) => withProject(req, res, (project, db) => {
+  const scope = parseScope(req);
+  const files = scopeSourcePaths(project, db, scope).map((p) => {
+    const probe = probeFileFingerprint(project.path, p);
+    return { path: p, exists: probe.exists, fingerprint: probe.fingerprint, fingerprint_desc: probe.fingerprint_desc, fingerprint_reason: probe.fingerprint_reason };
+  });
+  return { files, total: files.length, unavailable: files.filter((f) => !f.fingerprint).length };
+}));
 
 r.get('/jobs', (req, res) => withProject(req, res, (project, db) => listPublishJobs(project, db)));
 
@@ -47,7 +122,7 @@ r.post('/', (req, res) => withProject(req, res, (project, db) => {
       try { db.prepare('UPDATE publish_job SET verify_status=?, verify_report=? WHERE id=?').run('failed', JSON.stringify({ reason: String((e && e.message) || e) }), jobId); } catch { /* noop */ }
     });
   });
-  return forDisplay(out);
+  return forDisplay(out, project);
 }));
 
 // 手动重跑回归（失败后修好环境 / 场景选择后复验）
