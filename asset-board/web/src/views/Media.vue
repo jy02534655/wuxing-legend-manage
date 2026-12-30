@@ -124,10 +124,56 @@
         </el-select>
         <el-input v-model="q" placeholder="按名称搜索" style="width: 220px" clearable @keyup.enter="reload" @clear="reload" />
         <el-button type="primary" @click="reload">搜索</el-button>
+        <el-checkbox v-model="unusedOnly" @change="onUnusedToggle">未引用素材</el-checkbox>
         <span class="total" style="margin-left: auto">共 {{ total }} 个</span>
       </div>
     </el-card>
 
+    <!-- ── 未引用素材筛选与引用溯源（AB-PLAN-64 / AT，只读；端点未挂载时平缓降级）── -->
+    <el-card v-if="unusedOnly" shadow="never" class="unused">
+      <div class="cov-head">
+        <div class="cov-head__left">
+          <span class="cov-title">未引用素材</span>
+          <el-tag size="small" type="info" effect="plain">只读 · 溯源</el-tag>
+          <span class="sub">按 media + asset_relation 复算；与覆盖度 / 缺图归因互不干扰</span>
+        </div>
+        <div class="cov-head__right">
+          <el-button size="small" :loading="unusedLoading" @click="loadUnused">重新复算</el-button>
+        </div>
+      </div>
+      <el-alert v-if="unusedStatus !== 'ready'" :title="unusedFallbackMessage(unusedStatus)" type="info" :closable="false" show-icon />
+      <template v-else>
+        <div class="row" style="margin: 8px 0">
+          <el-select v-model="unusedGroup" size="small" placeholder="全部未引用分组" clearable style="width: 190px" @change="reloadUnused">
+            <el-option v-for="g in unusedGroups" :key="g.key" :label="`${g.key}（${g.count}）`" :value="g.key" />
+          </el-select>
+          <el-input v-model="unusedQ" size="small" placeholder="按路径 / 素材名筛选" style="width: 240px" clearable @keyup.enter="reloadUnused" @clear="reloadUnused" />
+          <span class="sub">显示 {{ unusedFiltered.length }} / 本页 {{ unusedItems.length }} 条，项目未引用共 {{ unusedTotal }} 条（{{ reasonSummaryText }}）</span>
+        </div>
+        <el-table :data="unusedFiltered" size="small" max-height="420" empty-text="当前筛选下没有未引用素材">
+          <el-table-column type="expand">
+            <template #default="{ row }">
+              <div class="sub" style="white-space: normal">引用溯源：{{ traceHint(row) }}</div>
+              <div class="sub">media_id：{{ row.media_id }} · asset_id：{{ row.asset_id || '—' }} · group：{{ row.group }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="path" label="素材路径" min-width="280" show-overflow-tooltip />
+          <el-table-column prop="group" label="分组" width="140" />
+          <el-table-column label="未引用原因" width="190">
+            <template #default="{ row }">
+              <el-tag size="small" type="warning" effect="plain">{{ row.reason }}</el-tag>
+              <span class="sub"> {{ reasonLabel(row.reason) }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="pager">
+          <el-pagination v-model:current-page="unusedPage" :page-size="unusedLimit" :total="unusedTotal"
+            layout="prev, pager, next, jumper" @current-change="loadUnused" />
+        </div>
+      </template>
+    </el-card>
+
+    <template v-if="!unusedOnly">
     <div class="grid">
       <el-card v-for="m in items" :key="m.id" shadow="hover" class="cell" :body-style="{ padding: '8px' }" @click="preview = m">
         <div class="thumb">
@@ -148,6 +194,7 @@
     <div class="pager">
       <el-pagination v-model:current-page="page" :page-size="limit" :total="total" layout="prev, pager, next, jumper" @current-change="load" />
     </div>
+    </template>
 
     <el-dialog v-model="previewOpen" :title="preview ? `${preview.meta.name || preview.path}` : ''" width="840px" @closed="stopAnim">
       <div v-if="preview" class="preview">
@@ -185,6 +232,9 @@ import {
   COVERAGE_GROUPS, MISSING_MEDIA_NOTICE, buildCoverage, filterMissingMedia,
   reasonLabel, attributionLabel, missingMediaToCsv, missingMediaToText, byCategoryText,
 } from '../lib/mediaCoverage.js';
+import {
+  filterUnusedMedia, unusedGroupOptions, summarizeUnused, traceHint, unusedFallbackMessage,
+} from '../lib/mediaRefFilter.js';
 
 const router = useRouter();
 const kind = ref('');
@@ -210,6 +260,22 @@ const coverageAt = ref('');
 const mmCategory = ref('');
 const mmReason = ref('');
 const mmQ = ref('');
+
+// ── 未引用素材（只读取 /media-refs/media/unused；未挂载时平缓降级）──
+const unusedOnly = ref(false);
+const unusedStatus = ref('pending');
+const unusedLoading = ref(false);
+const unusedItems = ref([]);
+const unusedTotal = ref(0);
+const unusedPage = ref(1);
+const unusedLimit = ref(60);
+const unusedGroup = ref('');
+const unusedQ = ref('');
+const unusedGroups = computed(() => unusedGroupOptions(unusedItems.value));
+const unusedFiltered = computed(() => filterUnusedMedia(unusedItems.value, { group: unusedGroup.value, q: unusedQ.value }));
+const unusedSummary = computed(() => summarizeUnused(unusedItems.value));
+const reasonSummaryText = computed(() => Object.entries(unusedSummary.value.byReason)
+  .map(([k, v]) => `${k} ${v}`).join(' · ') || '无原因记录');
 
 async function loadCoverage() {
   covLoading.value = true;
@@ -335,6 +401,30 @@ async function loadFrames(m) {
 }
 watch(preview, (m) => { if (m) loadFrames(m); else stopAnim(); });
 
+async function loadUnused() {
+  unusedLoading.value = true;
+  try {
+    const d = await api('/media-refs/media/unused' + qs({
+      group: unusedGroup.value,
+      q: unusedQ.value,
+      page: unusedPage.value,
+      limit: unusedLimit.value,
+    }));
+    unusedItems.value = d.items || [];
+    unusedTotal.value = d.total || 0;
+    unusedStatus.value = 'ready';
+  } catch {
+    // 端点未挂载（404）或暂不可用：不弹错、不覆盖 P/AF 的覆盖度与缺图归因结果
+    unusedItems.value = [];
+    unusedTotal.value = 0;
+    unusedStatus.value = 'pending';
+  } finally {
+    unusedLoading.value = false;
+  }
+}
+function reloadUnused() { unusedPage.value = 1; loadUnused(); }
+function onUnusedToggle(v) { if (v) loadUnused(); }
+
 async function load() {
   try {
     const d = await api('/media' + qs({ kind: kind.value, group: group.value, q: q.value, page: page.value, limit: limit.value }));
@@ -354,7 +444,7 @@ onMounted(() => { load(); loadCoverage(); });
 </script>
 
 <style scoped>
-.cov { margin-bottom: 12px; }
+.unused { margin-bottom: 12px; }
 .cov-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .cov-head__left { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .cov-head__right { display: flex; gap: 8px; align-items: center; }
