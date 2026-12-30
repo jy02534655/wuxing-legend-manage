@@ -118,10 +118,9 @@ r.post('/:id/rollback', (req, res) => withProject(req, res, (project, db) => {
 - 本地直跑：`node asset-board/tests/release_atomicity.test.mjs` → `通过 105 / 失败 0（端口 5199）`，exit 0。
 - 覆盖摘要（详见预演报告 §4）：CW0 环境 1 / CW1 令牌 30 / CW2 锁 17 / CW3 静态边界+服务初始化 11 / CW4 真实 diff+发布 14 / CW5 IPC 持锁+回滚 force 13 / CW6 反向互斥+既有路由 11 / CW7 交付文档门禁 6 / CW8 真仓零写入 2。
 - 关键实测：持锁期间 `POST /api/publish` 409 且不建 job、回滚包装 409 且不写盘；源文件 LF/2sp→CRLF/4sp 漂移使旧令牌 `diff_token_fingerprint_mismatch`；草稿 55555→66666 使旧令牌 `diff_token_summary_mismatch`；失败校验不消耗、消费后重放 `diff_token_replayed` 409；`force=true` 回滚 `restored=1/force_override=true` 且源文件逐字节还原、指纹零漂移。
-- 脚本登记 / 关联 / dev-board 触发：**待回填**（见预留行，触发后回填 scriptId / linkId / run_id / env_fingerprint）。
-  - 脚本 `POST /api/scripts`：待回填
-  - 关联 `POST /api/links`（`source_type=plan`，`source_id=plan_e1fb6041-7a18-49ba-abb7-ea24579f1bef`，`relation_type=verify`）：待回填
-  - dev-board 触发 `POST /api/test-runs/run/<scriptId>`（`plan_id=plan_e1fb6041-7a18-49ba-abb7-ea24579f1bef`）：待回填
+- 脚本 `POST /api/scripts`：`script_726804cb-9e04-4421-91f3-b3410f6fc526`（名称：CW 发布原子性与共享互斥契约测试（release_atomicity.test.mjs，5199）；`type=integration`，`timeout=240`，`retry_policy={}`）。
+- 关联 `POST /api/links`：`link_a95a3fd9-52ec-44ea-88d8-49b6dd3aa10b`（`source_type=plan`，`source_id=plan_e1fb6041-7a18-49ba-abb7-ea24579f1bef`，`relation_type=verify`）。
+- dev-board 触发 `POST /api/test-runs/run/script_726804cb-9e04-4421-91f3-b3410f6fc526`（`plan_id=plan_e1fb6041-7a18-49ba-abb7-ea24579f1bef`）：`run_8b0ee3f2-ebe3-43ee-8a17-bddf0031cc1e` → **status=passed / exit_code=0 / duration_ms=33233**，`env_fingerprint={os:win32-x64,node:v24.24.0,python:Python 3.13.7,git_head:72ba4b4a80e7c662cf1cb497cbd3103a3b31293a,git_dirty:true}`，输出 `release_atomicity.test.mjs: 通过 105 / 失败 0（端口 5199）`（日志 `.dev-board/logs/run_8b0ee3f2-ebe3-43ee-8a17-bddf0031cc1e.log`）。
 
 ## 5. 口径边界与待决策（交 C / 用户）
 
@@ -134,6 +133,6 @@ r.post('/:id/rollback', (req, res) => withProject(req, res, (project, db) => {
 
 ## 6. 提交与台账（真实记录，触发/提交后回填）
 
-- 主提交：**待提交后回填哈希**（仅 `git add` 本会话 5 个独占文件：`asset-board/server/src/core/diffToken.js`、`asset-board/server/src/core/releaseLock.js`、`asset-board/tests/release_atomicity.test.mjs`、`reports/发布原子性与互斥整改预演-2026-12-30.md`、`docs/交接-P2-CW到C.md`；commit message 内联 `plan-117` / `AB-069` / `AB-PLAN-117` / `AB-REQ-121` / `A223`）。
-- 回填提交：本交接回填 run_id / commit / 台账状态（`docs(handoff): CW 交接回填主提交哈希 …（plan-117 / AB-069）`）。
-- dev-board 台账回填：`AB-PLAN-117` → `done`（checklist 3 项 ☑，`test_run` passed）；`A223` → `已验证（2026-12-30；run_… passed；整改包已验证 / 线上未挂载；AB-PLAN-117 / AB-REQ-121 / AB-069）`；`[AB-069]` → `fixed` + `fix_info`（fix_date、commit、files、change、verify、**scope_note: 整改包已验证，routes/publish.js 未改、线上未挂载，待 C 接线复验**）。
+- 主提交：`9db74a1`（仅 `git add` 本会话 5 个独占文件：`asset-board/server/src/core/diffToken.js`、`asset-board/server/src/core/releaseLock.js`、`asset-board/tests/release_atomicity.test.mjs`、`reports/发布原子性与互斥整改预演-2026-12-30.md`、`docs/交接-P2-CW到C.md`；commit message 内联 `plan-117` / `AB-069` / `AB-PLAN-117` / `AB-REQ-121` / `A223`）；提交前 `git diff --cached --name-only` 确认仅本会话 5 文件（工作区其他文件为并发会话改动，未纳入）。
+- 回填提交：本交接/报告回填 run_id `run_8b0ee3f2-ebe3-43ee-8a17-bddf0031cc1e`、script/link ID、commit `9db74a1` 与台账状态（`docs(handoff): CW 交接回填主提交哈希 9db74a1（plan-117 / AB-069）`）。
+- dev-board 台账回填（REST，未直改库）：`AB-PLAN-117` → `done`（checklist 3 项 ☑，`config.test_cases` 3 条保留）；`A223` → `已验证（2026-12-30；run_8b0ee3f2-ebe3-43ee-8a17-bddf0031cc1e passed；AB-PLAN-117 / AB-REQ-121 / AB-069 fixed；整改包已验证 / 线上未挂载，接线点见 docs/交接-P2-CW到C.md §3；105 通过 / 0 失败，端口 5199）`；`[AB-069]` → `fixed` + `fix_info`（fix_date、commit=9db74a1、files、change、verify、plan_ref、scope_note：整改包已验证，routes/publish.js 未改、线上未挂载，待 C/BH 接线复验）。
