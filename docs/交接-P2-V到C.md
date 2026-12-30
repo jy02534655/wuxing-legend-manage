@@ -63,6 +63,13 @@ C 集成 2.1 后，把 `asset-board/web/src/lib/mediaCoverage.js:30` 中 `origin
   - 脚本 `script_31af1449-62f9-4e48-849d-5a96efdf7460`（`integration`，`node "E:/游戏/我的传奇管理台/asset-board/tests/preview_original_npc.test.mjs"`，timeout 300，gate none）
   - 关联 `link_6614561b-9678-42a1-a3a7-c7a822a29835`（`source_type=plan` → `AB-PLAN-40`，`relation_type=verify`）
   - `test_run` `run_e88cd546-877e-4402-914c-cdb1660fa852`：**status=passed，exit_code=0，耗时 627ms**，日志 `.dev-board/logs/run_e88cd546-877e-4402-914c-cdb1660fa852.log`（末行「结果：通过 37 / 失败 0」）。
+  - `test_run` `run_31fcf4f6-4685-40c1-aecb-409792130d67`（复核复跑，2026-12-30T07:23:36Z 经 dev-board 门禁触发）：**status=passed，exit_code=0，耗时 565ms**，日志 `.dev-board/logs/run_31fcf4f6-4685-40c1-aecb-409792130d67.log`（末行「结果：通过 37 / 失败 0」）。
+
+### 4.1 复核记录（本会话独立复算，未重复实现）
+
+- 基线独立复算：直接读 `E:/游戏/我的传奇/resources/data/original/npcs.json` 的 `npcs`（对象，需 `Object.values`，共 170 条）与 `assets/ui/npc_faces/export-manifest.json`（91 frames，index 范围 1–901 非连续），按 `index → frame_<index:06d>.png` 映射并逐条校验磁盘存在性 → **命中 99 / `no_face` 71**；71 条全部是 manifest 未命中，**无一条因磁盘文件缺失**；91 个 PNG 全部存在，`frame_<index:06d>` 命名与 manifest `file` 字段 91/91 一致。
+- 端到端复核：从 5280 活服务 `GET /api/assets?category=original_npc&limit=200&columns=image` 取真实 170 行 `cols.image`（全非空）逐条走新规则 → **99 命中 / 71 `no_face`**，无异常项；再复刻 §2.1 的 `previewImage` 改法 → 99 条非空 url + 71 条 `{url:'',missing:true,reason:'no_face'}`。
+- 零回归：`node asset-board/tests/preview_original_npc.test.mjs` 本地直跑 → **通过 37 / 失败 0，exit 0**；既有 `original_item`/`item`/`original_monster`/`npc`/`skill` 五类规则命中率与改前一致。
 
 ## 5. `run_all.mjs` 建议断言（仅 C 可写，建议并入）
 
@@ -76,4 +83,6 @@ C 集成 2.1 后，把 `asset-board/web/src/lib/mediaCoverage.js:30` 中 `origin
 ## 6. 提交与闭环
 
 - 计划：`AB-PLAN-40`（`plan_d1cb1e89-d767-433c-8a50-ae499ad333ba`）；需求：`AB-REQ-44`；验收：`A146`；开工已置 `in_progress`，脚本与 `test_run passed` 已落库，闭环完成已置 `done`（`closure_gaps=[]`）。
-- 提交：`a4ef40c` — `plan-40: V 会话 resolvePreview 补 original_npc 头像规则（170 NPC 99/170，复用 npc_faces 缓存；preview_original_npc.test.mjs 37/0，run_e88cd546 passed）`，仅含本会话 3 个文件：`asset-board/server/src/core/preview.js`、`asset-board/tests/preview_original_npc.test.mjs`、`docs/交接-P2-V到C.md`（未 `git add -A`）。
+- 提交：`2bb246d` — `plan-40: V 会话 resolvePreview 补 original_npc 头像规则（170 NPC 99/170，复用 npc_faces 缓存；preview_original_npc.test.mjs 37/0，run_e88cd546 passed）`，仅含本会话 3 个文件：`asset-board/server/src/core/preview.js`、`asset-board/tests/preview_original_npc.test.mjs`、`docs/交接-P2-V到C.md`（未 `git add -A`）。
+  - 更正：`a4ef40c` 是 amend 前的游离提交（`git fsck` 报 dangling、分支上不可达），此处已更正为分支上可达的 `2bb246d`。
+- 闭环台账：`AB-PLAN-40`（`plan_d1cb1e89-d767-433c-8a50-ae499ad333ba`）已置 `done` 且 `closure_gaps=[]`；`AB-REQ-44` 置「已实现」；`A146` 置「已验证（2026-12-30）」，`method` 已补实测证据；`config.checklist` 三项已勾选。
