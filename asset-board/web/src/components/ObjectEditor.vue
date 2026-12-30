@@ -14,13 +14,17 @@
     <el-collapse v-model="open">
       <el-collapse-item v-for="grp in displayGroups" :key="grp.name" :name="grp.name">
         <template #title>
-          <span class="grp-title">{{ grp.name }}</span>
+          <span class="grp-title" :title="uiGroupHint(grp)">{{ uiGroupLabel(grp) }}</span>
           <el-tag v-if="grp.quick" size="small" type="success" style="margin-left: 8px">常改</el-tag>
           <el-tag v-else size="small" type="info" style="margin-left: 8px">{{ grp.fields.length }} 项</el-tag>
         </template>
-        <el-form label-width="150px" size="small" :disabled="isReadOnly">
+        <el-form label-width="180px" size="small" :disabled="isReadOnly">
           <template v-for="f in grp.fields" :key="f.key">
-            <el-form-item v-if="f.pairLead" :label="`${f.label} / ${labelOf(f.pair)}`" :error="err(f.key) || err(f.pair)">
+            <el-form-item v-if="f.pairLead" :error="err(f.key) || err(f.pair)" :title="uiHint(f.key)">
+              <template #label>
+                <span class="field-label">{{ fieldMainLabel(f.key) }} / {{ fieldMainLabel(f.pair) }}</span>
+                <span class="field-key">{{ f.key }} / {{ f.pair }}</span>
+              </template>
               <div class="pair">
                 <el-input-number v-model="form[f.key]" :controls="false" :min="f.min" :max="f.max" @change="touch" />
                 <span class="dash">–</span>
@@ -28,7 +32,11 @@
               </div>
               <div class="hint">{{ f.mir3 }} / {{ pairField(f.pair).mir3 }} · {{ f.hint || '下限 ≤ 上限' }}</div>
             </el-form-item>
-            <el-form-item v-else-if="!f.pair" :label="f.label" :error="err(f.key)">
+            <el-form-item v-else-if="!f.pair" :error="err(f.key)" :title="uiHint(f.key)">
+              <template #label>
+                <span class="field-label">{{ fieldMainLabel(f.key, f.label) }}</span>
+                <span class="field-key">{{ f.key }}</span>
+              </template>
               <el-input v-if="f.readonly" :model-value="form[f.key]" disabled />
               <el-select v-else-if="f.type === 'enum'" v-model="form[f.key]" clearable filterable style="width: 100%" @change="touch">
                 <el-option v-for="o in f.options || []" :key="o" :label="o" :value="o" />
@@ -124,6 +132,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
 import { saveWithRename, SAVED, CANCELLED } from '../lib/renameFlow.js';
 import { filterVisibleFields } from '../lib/panelFields.js';
+import { groupOf, hasLabel, hintOf, labelOf } from '../lib/fieldLabels.js';
 
 const props = defineProps({
   asset: { type: Object, required: true },
@@ -149,8 +158,17 @@ const open = ref([]);
 const editor = computed(() => props.asset.editor || { groups: [], unmapped: [], key_field: 'id', quick: [] });
 const allFields = computed(() => editor.value.groups.flatMap((g) => g.fields));
 const fieldOf = (k) => allFields.value.find((f) => f.key === k) || {};
-const labelOf = (k) => fieldOf(k).label || k;
 const pairField = (k) => fieldOf(k);
+// AC-2：字段中文主标签（已知 key 用 fieldLabels 字典；未知 key 沿用后端 schema 标签或原样返回），英文 key 作副标题/tooltip
+const fieldCat = () => (props.asset && props.asset.category) || '';
+const fieldMainLabel = (k, fallbackLabel) => (hasLabel(k, fieldCat()) ? labelOf(k, fieldCat()) : (fallbackLabel || k));
+const uiHint = (k) => hintOf(k, fieldCat());
+const uiGroupLabel = (grp) => {
+  if (grp.name === '只读') return '只读字段（只读）';
+  const first = grp.fields && grp.fields[0];
+  return first && hasLabel(first.key, fieldCat()) ? `${groupOf(first.key, fieldCat())}（${grp.name}）` : grp.name;
+};
+const uiGroupHint = (grp) => (grp.fields && grp.fields[0] ? uiHint(grp.fields[0].key) : '');
 
 // 分组：只读字段单独归到「只读」；「常改」组排在最前并默认展开
 const displayGroups = computed(() => {
@@ -286,6 +304,8 @@ async function save() {
 
 <style scoped>
 .grp-title { font-weight: 600; }
+.field-label { display: block; font-weight: 500; line-height: 16px; }
+.field-key { display: block; color: var(--text-secondary); font-size: 11px; font-weight: 400; line-height: 14px; font-family: Consolas, monospace; }
 .pair { display: flex; align-items: center; gap: 8px; }
 .dash { color: var(--text-secondary); }
 .hint { color: var(--text-secondary); font-size: 11px; line-height: 16px; }
