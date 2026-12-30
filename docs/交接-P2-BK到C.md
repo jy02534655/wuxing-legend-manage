@@ -70,6 +70,6 @@
 
 ## 5. 提交与回填记录
 
-- 主提交：**`<待回填>`**（只 `git add` 本会话独占路径：`asset-board/server/src/core/searchIndex.js`、`asset-board/server/src/core/db.js`、`asset-board/server/src/routes/search.js`、`asset-board/tests/search_index.test.mjs`、`reports/搜索性能优化-2026-12-30.md`、`docs/交接-P2-BK到C.md`；message 带 `plan-79` / `AB-PLAN-79` / `AB-REQ-83` / `A185` / `AB-058`；未混入其他会话改动）。
-- 提交后回填：本文件与报告补记主提交哈希；`AB-058.fix_info.commit` 写入主提交哈希；`AB-PLAN-79` 置 `done`；回填提交仅改本会话文档，同样带 `plan-79` / `AB-058`，不 push 远端。
+- 主提交：**`c6f57c6`**（`c6f57c6`，只 `git add` 本会话独占路径：`asset-board/server/src/core/searchIndex.js`、`asset-board/server/src/core/db.js`、`asset-board/server/src/routes/search.js`、`asset-board/tests/search_index.test.mjs`、`reports/搜索性能优化-2026-12-30.md`、`docs/交接-P2-BK到C.md`；message 带 `plan-79` / `AB-PLAN-79` / `AB-REQ-83` / `A185` / `AB-058`；未混入其他会话改动）。
+- 提交后回填：本文件与报告补记主提交哈希；`AB-058.fix_info.commit` 写入主提交哈希 `c6f57c6`；`AB-PLAN-79` 置 `done`；回填提交仅改本会话文档，同样带 `plan-79` / `AB-058`，不 push 远端。
 - 未清理说明：临时实验脚本在 `temp/bk-search-exp/`（gitignored，不入库）；测试遗留 `os.tmpdir()/assetboard-bk79-*` 含目录联接，为安全不自动删除。
