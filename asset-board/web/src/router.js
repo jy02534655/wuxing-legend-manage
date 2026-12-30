@@ -18,6 +18,7 @@ import ImportBackup from './views/ImportBackup.vue';
 import Categories from './views/Categories.vue';
 import Publish from './views/Publish.vue';
 import Saves from './views/Saves.vue';
+import Gm from './views/Gm.vue';
 
 // 信息架构：一级导航按业务对象划分（道具/装备、怪物、素材、地图/刷怪、系统），
 // 列表页与详情页各有独立路由，浏览器前进/后退可用；详情页 meta.menu 指向所属一级菜单。
@@ -49,6 +50,8 @@ export default createRouter({
     { path: '/system/publish', component: Publish, meta: { title: '发布回写', menu: '/system/publish' } },
     { path: '/system/import', component: ImportBackup, meta: { title: '导入与备份', menu: '/system/import' } },
     { path: '/system/saves', component: Saves, meta: { title: '存档管理', menu: '/system/saves' } },
+    // B 层：GM 网页桥接（游戏进程内仅回环 + 令牌）
+    { path: '/system/gm', component: Gm, meta: { title: 'GM 调试', menu: '/system/gm' } },
     { path: '/system/validate', component: Validate, meta: { title: '校验中心', menu: '/system/validate' } },
     { path: '/system/prob', component: Prob, meta: { title: '概率表', menu: '/system/prob' } },
     { path: '/system/configs', component: Configs, meta: { title: '配置项', menu: '/system/configs' } },
