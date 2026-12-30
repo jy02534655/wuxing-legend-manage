@@ -40,7 +40,7 @@
 
 - 本脚本为**纯断言脚本，不绑定端口**（与 `ui_cards.test.mjs` 同口径；分工分配的 5276 未被占用）。
 - 用法：`node asset-board/tests/card_shell.test.mjs`。
-- 8 组共 87 条断言：
+- 8 组共 88 条断言：
   1. **DetailDialog 纯逻辑**：`splitHashQuery` / `setHashQueryParam` / `canRestoreFocus`（从 SFC 普通 `<script>` 块以 data: URL 直接 import，不靠正则截源码）；
   2. **CardGrid 纯逻辑**：`cardScrollKey` / `readScroll` / `writeScroll`（分页记忆 + 存储异常兜底）；
   3. **PreviewImage 纯逻辑**：`MISSING_REASON_TEXT` / `missingReasonText`；
@@ -51,6 +51,13 @@
   8. **交接文件自检**（本文件存在且含计划 / 验收 / 端口 / `run_all.mjs` 建议断言）。
 - 回归：`node asset-board/tests/ui_cards.test.mjs` → **110 通过 / 0 失败**（exit 0），既有 W 段断言零回归。
 - `npm run build`（`asset-board/web`）→ **exit 0**（vite 6.4.6，1719 modules）。
+
+### X-2 后续修复（AB-041，首帧 loading 竞态）
+
+- Bug：`AB-041`（`bug_2a4f2bd3-8d79-472d-a48f-dbc1f59e4d60`，`open`→`fixed`，关联 `AB-PLAN-42`）。
+- 现象：各业务页 `loading` 初始为 `false`、`onMounted` 内 `load()` 置 `true` 时，`CardGrid.vue` 的 immediate watcher 排入的 `nextTick` 回调未复核 `props.loading`，把 `firstLoadDone` 提前置 `true` 且在骨架态恢复一次滚动；真正加载完成后不再恢复，分页滚动位置记忆失效。
+- 修复：`watch(() => props.loading)` 的 `nextTick` 回调入口新增 `if (props.loading) return;`（仅在真正加载完成时才标记 `firstLoadDone` 并恢复滚动），并在 `tests/card_shell.test.mjs` 增加对应断言（88 条）。
+- 复测：本地 `card_shell.test.mjs` 88/0、`ui_cards.test.mjs` 110/0、`npm run build` exit 0；dev-board 新 `test_run` 见 §2。
 
 ## 2. dev-board 登记与测试记录
 
@@ -64,8 +71,9 @@
 
 | 脚本 | test_run_id | status | exit_code | 结果 |
 |---|---|---|---|---|
-| `card_shell.test.mjs` | `run_2ad6af55-5c7f-4d0d-b4a0-aa29213831b9` | **passed** | 0 | 本地 87 通过 / 0 失败 |
+| `card_shell.test.mjs`（首次） | `run_2ad6af55-5c7f-4d0d-b4a0-aa29213831b9` | **passed** | 0 | 本地 87 通过 / 0 失败 |
 | `ui_cards.test.mjs`（回归复跑） | `run_bad64b22-d6a5-4a5b-a2ee-7e8c0eb438c2` | **passed** | 0 | 110 通过 / 0 失败 |
+| `card_shell.test.mjs`（AB-041 修复后复测） | `run_596e713d-8644-4bfd-b640-3e384d5dac5f` | **passed** | 0 | 本地 88 通过 / 0 失败（触发时 dev-board `running=1`，排队约 48s 后由服务端队列执行） |
 
 > 本次触发前已查 dev-board `GET /api/test-runs?status=running` → 无在跑脚本，无排队 / 跳过。
 
@@ -76,7 +84,7 @@
 3. **基座不渲染整包 JSON**：`DetailDialog.vue` 不含 `JSON.stringify`。
 4. **footer 口径**：`v-if="publishable"` 的「保存并发布」存在；`CatalogList.vue` 仍传 `:publishable="false"`（只读分类无写回入口）。
 5. **卡片缺图不冒充**：`PreviewImage.vue` 同时输出 `data-missing` 与 `data-reason`，且**不含任何硬编码图片路径**（`/\.(png|jpe?g|gif|svg|webp)['"]/` 反向断言）；`AssetCard.vue` 根节点透出 `data-missing` / `data-missing-reason`。
-6. **分页 / 滚动 / 空态**：`CardGrid.vue` 含 `el-pagination`（`pageSize || 60`）、`el-skeleton`、`el-empty`、`data-state`、`sessionStorage` 与 `cardScrollKey`（分页记忆）。
+6. **分页 / 滚动 / 空态**：`CardGrid.vue` 含 `el-pagination`（`pageSize || 60`）、`el-skeleton`、`el-empty`、`data-state`、`sessionStorage` 与 `cardScrollKey`（分页记忆），且 `watch(() => props.loading)` 的 `nextTick` 回调复核 `props.loading`（AB-041）。
 7. **纯逻辑可直接 import**：四个组件的普通 `<script>` 块导出纯函数（`splitHashQuery` / `setHashQueryParam` / `canRestoreFocus` / `cardScrollKey` / `readScroll` / `writeScroll` / `MISSING_REASON_TEXT` / `missingReasonText`），`run_all.mjs` 可像 `ui_cards.test.mjs` 那样直接断言（注意：`run_all.mjs` 是 `.mjs` 文件，导入 `.vue` 需走 data: URL 或直接复用 `tests/card_shell.test.mjs` 的断言）。
 8. **可选收口**：若 C 希望 `run_all.mjs` 直接跑本脚本，建议 `spawn('node', ['asset-board/tests/card_shell.test.mjs'])` 并断言 exit 0，避免两处断言漂移。
 
@@ -91,10 +99,10 @@
 
 ## 5. 本地与台账核验记录
 
-- 本地直接运行：`node asset-board/tests/card_shell.test.mjs` → 全部通过，exit 0。
+- 本地直接运行：`node asset-board/tests/card_shell.test.mjs` → 全部通过，exit 0（AB-041 修复后 88/0）。
 - 回归：`node asset-board/tests/ui_cards.test.mjs` → 110 通过 / 0 失败，exit 0。
 - `npm run build`（asset-board/web）→ exit 0。
 - dev-board：计划 `AB-PLAN-42` 开工置 `in_progress`，交付完成后置 `done`；脚本登记 + 关联 + 两条 test_run passed（见 §2）。
-- 提交：`git add asset-board/web/src/components/CardGrid.vue asset-board/web/src/components/AssetCard.vue asset-board/web/src/components/PreviewImage.vue asset-board/web/src/components/DetailDialog.vue asset-board/tests/card_shell.test.mjs docs/交接-P2-X到C.md`，commit message 带 `plan-42`。
+- 提交：主体 `5dcbf6b`（plan-42）；AB-041 后续修复 `git add asset-board/web/src/components/CardGrid.vue asset-board/tests/card_shell.test.mjs docs/交接-P2-X到C.md`，commit message 带 `plan-42` / `AB-041`。
 - 提交哈希：`5dcbf6b4156a789f5949ada15d1f71c2871b2fa6`（plan-42，6 文件 +613 / -56）。
 - dev-board 需求侧：`AB-REQ-46` 派生状态 **已实现**（关联计划 done，test_run 2 条均 passed）；`gaps` 仍含 `no_test_case`，与 `AB-REQ-43` / `AB-REQ-44`（U / V 会话已完成）同款，为 dev-board 需求级用例组派生口径，非本次改动引入。
