@@ -49,18 +49,20 @@
             </template>
             <el-alert type="info" :closable="false" show-icon style="margin-bottom: 8px"
               title="以下为完整可编辑字段；保存只改库内草稿，仍须到「系统 → 发布回写」确认 diff 并二次确认发布。" />
-            <ObjectEditor
-              ref="primaryEditor"
-              :key="`primary:${primaryAsset.id}:${primaryAsset.updated_at || ''}`"
-              :asset="primaryAsset"
-              :visible-fields="primaryVisibleFields"
-              @saved="onPrimarySaved"
-              @dirty="(v) => setDirty('primary', v)"
-            />
-            <div class="publish-row">
-              <el-button v-if="canPublish(primaryAsset)" type="success" plain size="small" :loading="publishing" @click="saveAndPublish('primary')">保存并发布</el-button>
-              <span class="hint">严格三步：保存草稿（PUT）→ 展示 diff 二次确认 → 发布；写前自动备份，可回滚</span>
-            </div>
+            <template v-if="primaryAsset">
+              <ObjectEditor
+                ref="primaryEditor"
+                :key="`primary:${primaryAsset.id}:${primaryAsset.updated_at || ''}`"
+                :asset="primaryAsset"
+                :visible-fields="primaryVisibleFields"
+                @saved="onPrimarySaved"
+                @dirty="(v) => setDirty('primary', v)"
+              />
+              <div class="publish-row">
+                <el-button v-if="canPublish(primaryAsset)" type="success" plain size="small" :loading="publishing" @click="saveAndPublish('primary')">保存并发布</el-button>
+                <span class="hint">严格三步：保存草稿（PUT）→ 展示 diff 二次确认 → 发布；写前自动备份，可回滚</span>
+              </div>
+            </template>
           </el-collapse-item>
         </el-collapse>
       </template>
