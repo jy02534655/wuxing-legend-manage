@@ -1,88 +1,172 @@
 // core/tokenHygiene.js — 会话 CZ（AB-PLAN-120 / AB-REQ-124 / A226 / AB-072）CN-R10/R11/R12：
-// 令牌脱敏与媒体 URL 短期签名（零新增外部依赖，node:crypto）。
+// 令牌 query 脱敏 + 媒体 URL 短期 HMAC 签名方案（Header 优先、短期签名兜底）。零新增外部依赖。
 // 红线：纯函数，不修改 index.js/media.js/gm.js/search.js/api.js；未挂载能力不得写成线上生效。
+// 口径边界：本模块未接入现有路由；线上 ?token= 行为未变，接线由 C/BH 集成执行。
 
 import crypto from 'node:crypto';
 
-const TOKEN_QUERY_KEYS = ['token', 'access_token', 'api_key', 'key'];
+export const TOKEN_QUERY_KEYS = Object.freeze(['token', 'access_token', 'api_key', 'apikey', 'key']);
+export const REDACTED = '***REDACTED***';
+export const MEDIA_SIGN_TTL_DEFAULT = 300;
+export const MEDIA_SIGN_TTL_MAX = 3600;
 
-/** 脱敏 URL 中的令牌 query 参数（用于日志/审计/错误回显）。 */
-export function redactTokenInUrl(inputUrl) {
-  if (typeof inputUrl !== 'string' || !inputUrl) return inputUrl;
-  try {
-    const u = new URL(inputUrl);
-    let changed = false;
-    for (const key of TOKEN_QUERY_KEYS) {
-      if (u.searchParams.has(key)) {
-        u.searchParams.set(key, '***REDACTED***');
-        changed = true;
-      }
+const TOKEN_KEY_SET = new Set(TOKEN_QUERY_KEYS);
+const QUERY_TOKEN_RE = /([?&](?:token|access_token|api_key|apikey|key)=)[^&#\s]*/gi;
+const LEAK_QUERY_RE = /[?&](?:token|access_token|api_key|apikey|key)=[A-Za-z0-9._~+/=-]{8,}/i;
+const LEAK_BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/i;
+
+function parseUrlLike(input) {
+  if (typeof input !== 'string' || !input) return null;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(input)) {
+    try {
+      return { url: new URL(input), relative: false };
+    } catch {
+      return null;
     }
-    // 清除 fragment 中的令牌
-    if (u.hash && /token|key/i.test(u.hash)) {
-      u.hash = '#***REDACTED***';
-      changed = true;
-    }
-    return changed ? u.toString() : inputUrl;
-  } catch {
-    // 非 URL 字符串：仅做简单正则脱敏
-    return inputUrl.replace(/([?&](?:token|access_token|api_key|key)=)[^&\s]+/gi, '$1***REDACTED***');
   }
+  if (input.startsWith('/')) {
+    try {
+      return { url: new URL(input, 'http://relative.invalid'), relative: true };
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
-/** 判断字符串是否疑似含令牌（用于审计留痕）。 */
+function stringifyUrlLike(parsed) {
+  if (!parsed.relative) return parsed.url.toString();
+  return `${parsed.url.pathname}${parsed.url.search}${parsed.url.hash}`;
+}
+
+function isTokenKey(k) {
+  return TOKEN_KEY_SET.has(String(k || '').toLowerCase());
+}
+
+/** 脱敏 URL 中的令牌 query 参数（用于日志/审计/错误回显；支持绝对与 / 开头相对 URL）。 */
+export function redactTokenInUrl(inputUrl) {
+  if (typeof inputUrl !== 'string' || !inputUrl) return inputUrl;
+  const parsed = parseUrlLike(inputUrl);
+  if (!parsed) {
+    // 非 URL 形态：仅做正则脱敏，保留其余文本
+    return inputUrl.replace(QUERY_TOKEN_RE, `$1${REDACTED}`);
+  }
+  let changed = false;
+  for (const key of [...parsed.url.searchParams.keys()]) {
+    if (isTokenKey(key)) {
+      parsed.url.searchParams.set(key, REDACTED);
+      changed = true;
+    }
+  }
+  if (parsed.url.username && /token|key/i.test(parsed.url.username)) {
+    parsed.url.username = REDACTED;
+    changed = true;
+  }
+  if (parsed.url.password) {
+    parsed.url.password = REDACTED;
+    changed = true;
+  }
+  if (parsed.url.hash && /(?:^|[#&?])(?:token|access_token|api_key|apikey|key)=/i.test(parsed.url.hash)) {
+    parsed.url.hash = `#${REDACTED}`;
+    changed = true;
+  }
+  if (!changed) return inputUrl;
+  return stringifyUrlLike(parsed);
+}
+
+/** 判断字符串是否疑似含令牌（用于审计留痕；已脱敏文本不会误报）。 */
 export function looksLikeTokenLeak(text) {
   if (typeof text !== 'string' || !text) return false;
-  // 常见长令牌形态（>24 位字母数字/连字符/下划线）
-  return /[?&](?:token|access_token|api_key|key)=[A-Za-z0-9_\-]{24,}/i.test(text) ||
-    /Bearer\s+[A-Za-z0-9_\-]{24,}/i.test(text);
+  return LEAK_QUERY_RE.test(text) || LEAK_BEARER_RE.test(text);
+}
+
+function resolveSecret(secret) {
+  // 显式传入（含空串）优先于环境变量：防止调用方误传空串时静默回退
+  if (secret !== undefined && secret !== null) return String(secret);
+  return String(process.env.ASSETBOARD_MEDIA_SIGN_SECRET || '');
+}
+
+function nowSec(nowSeconds) {
+  return Number.isFinite(Number(nowSeconds)) ? Math.floor(Number(nowSeconds)) : Math.floor(Date.now() / 1000);
+}
+
+function resourceOf(parsed) {
+  if (!parsed.relative) return `${parsed.url.origin}${parsed.url.pathname}${parsed.url.search}`;
+  return `${parsed.url.pathname}${parsed.url.search}`;
+}
+
+function hmacHex(secret, payload) {
+  return crypto.createHmac('sha256', secret).update(payload).digest('hex');
 }
 
 /**
- * 媒体 URL 短期签名（HMAC-SHA256）。用于「Header 优先、短期签名兜底」方案：
- * - signMediaUrl 生成带过期时间的签名 query；
- * - verifyMediaUrl 校验签名、过期时间与路径一致性。
- * secret 必须来自环境变量（生产），缺省仅用于本地测试并显式告警。
+ * 生成媒体 URL 短期签名（HMAC-SHA256），用于「Header 优先、短期签名兜底」方案。
+ * @param {{ url: string, secret?: string, ttlSeconds?: number, nowSeconds?: number }} opts
+ * @returns {string} 带 expires / sig 的 URL
  */
-export function signMediaUrl({ url, secret, ttlSeconds = 300 } = {}) {
-  if (typeof url !== 'string' || !url) throw new Error('url required');
-  const secretStr = String(secret || process.env.ASSETBOARD_MEDIA_SIGN_SECRET || '');
-  if (!secretStr) {
-    // 不静默失败：缺 secret 时签名不可靠，调用方应显式处理
-    throw new Error('media_sign_secret_missing');
+export function signMediaUrl({ url, secret, ttlSeconds = MEDIA_SIGN_TTL_DEFAULT, nowSeconds } = {}) {
+  if (typeof url !== 'string' || !url) throw new Error('url_required');
+  const sec = resolveSecret(secret);
+  if (!sec) {
+    const err = new Error('media_sign_secret_missing');
+    err.code = 'media_sign_secret_missing';
+    throw err;
   }
-  const expires = Math.floor(Date.now() / 1000) + (Number(ttlSeconds) || 300);
-  // 以「资源 URL」（origin+pathname+原有 query，不含本函数追加的签名参数）为签名载荷
-  let base;
-  try { const u = new URL(url); base = `${u.origin}${u.pathname}${u.search}`; } catch { base = url; }
-  const payload = `${base}|${expires}`;
-  const sig = crypto.createHmac('sha256', secretStr).update(payload).digest('hex');
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}expires=${expires}&sig=${sig}`;
+  const ttl = Number(ttlSeconds);
+  if (!Number.isFinite(ttl) || !Number.isInteger(ttl) || ttl <= 0 || ttl > MEDIA_SIGN_TTL_MAX) {
+    const err = new Error('invalid_ttl');
+    err.code = 'invalid_ttl';
+    throw err;
+  }
+  const parsed = parseUrlLike(url);
+  if (!parsed) {
+    const err = new Error('invalid_url');
+    err.code = 'invalid_url';
+    throw err;
+  }
+  // 剔除已有签名参数，避免重复/串签
+  parsed.url.searchParams.delete('expires');
+  parsed.url.searchParams.delete('sig');
+  const expires = nowSec(nowSeconds) + ttl;
+  const resource = resourceOf(parsed);
+  const sig = hmacHex(sec, `${resource}|${expires}`);
+  parsed.url.searchParams.set('expires', String(expires));
+  parsed.url.searchParams.set('sig', sig);
+  return stringifyUrlLike(parsed);
 }
 
-export function verifyMediaUrl(signedUrl, secret) {
+/**
+ * 校验媒体 URL 短期签名：拒绝过期、缺参、篡改路径/query/expires、错 secret。
+ * @param {string} signedUrl
+ * @param {string} [secret]
+ * @param {{ nowSeconds?: number }} [opts]
+ * @returns {{ ok: boolean, code: string, url?: string, expires?: number, expires_in?: number }}
+ */
+export function verifyMediaUrl(signedUrl, secret, { nowSeconds } = {}) {
   if (typeof signedUrl !== 'string' || !signedUrl) return { ok: false, code: 'invalid_url' };
-  const secretStr = String(secret || process.env.ASSETBOARD_MEDIA_SIGN_SECRET || '');
-  if (!secretStr) return { ok: false, code: 'secret_missing' };
-  let u;
-  try { u = new URL(signedUrl); } catch { return { ok: false, code: 'invalid_url' }; }
-  const expires = Number(u.searchParams.get('expires'));
-  const sig = u.searchParams.get('sig') || '';
-  if (!Number.isFinite(expires)) return { ok: false, code: 'missing_sig' };
-  if (Date.now() / 1000 > expires) return { ok: false, code: 'expired' };
-  // 重建资源 URL（剔除本函数追加的 expires/sig，保留其余 query）
-  u.searchParams.delete('expires');
-  u.searchParams.delete('sig');
-  const base = `${u.origin}${u.pathname}${u.search}`;
-  const payload = `${base}|${expires}`;
-  const expected = crypto.createHmac('sha256', secretStr).update(payload).digest('hex');
-  if (sig.length !== expected.length) return { ok: false, code: 'signature_mismatch' };
-  // 常量时间比较
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+  const sec = resolveSecret(secret);
+  if (!sec) return { ok: false, code: 'secret_missing' };
+  const parsed = parseUrlLike(signedUrl);
+  if (!parsed) return { ok: false, code: 'invalid_url' };
+
+  const expiresRaw = parsed.url.searchParams.get('expires');
+  const sig = parsed.url.searchParams.get('sig') || '';
+  if (expiresRaw === null || expiresRaw === '' || !sig) return { ok: false, code: 'missing_sig' };
+  if (!/^\d{1,12}$/.test(expiresRaw)) return { ok: false, code: 'invalid_expires' };
+  const expires = Number(expiresRaw);
+  const now = nowSec(nowSeconds);
+  if (now > expires) return { ok: false, code: 'expired' };
+
+  parsed.url.searchParams.delete('expires');
+  parsed.url.searchParams.delete('sig');
+  const resource = resourceOf(parsed);
+  const expected = hmacHex(sec, `${resource}|${expires}`);
+  const gotBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (gotBuf.length !== expBuf.length || !crypto.timingSafeEqual(gotBuf, expBuf)) {
     return { ok: false, code: 'signature_mismatch' };
   }
-  return { ok: true, url: base, expires };
+  return { ok: true, code: 'ok', url: resource, expires, expires_in: expires - now };
 }
 
 export default { redactTokenInUrl, looksLikeTokenLeak, signMediaUrl, verifyMediaUrl };
