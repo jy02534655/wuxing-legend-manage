@@ -72,7 +72,7 @@
 | 本地直跑 | **PASS=53 / FAIL=0** |
 | dev-board 脚本 ID | `script_05aef8d0-0e7d-4a7b-a170-aadfe86a226f`（名称：CY 写锁覆盖矩阵（write_scope_matrix.test.mjs，5197）；unit；timeout 300） |
 | 关联 | `link_8c6e0ab1-d8ba-49c9-bca0-a0fca4c9cb6f`（plan `AB-PLAN-119` → script，verify）；`link_08c25ab1-0b5c-46e1-b96e-097da037dc67`（bug `AB-071` → script，verify） |
-| dev-board 触发 | `POST /api/test-runs/run/script_05aef8d0-0e7d-4a7b-a170-aadfe86a226f`（`plan_id=plan_693bf72a-fa68-4580-b677-1f8824f6cbe4`）→ `run_49233d62-9947-4caa-9ea2-2351c76e6082`：**passed / exit_code=0 / duration_ms=1388**，`env_fingerprint={os:win32-x64,node:v22.23.4,python:Python 3.13.14,git_head:9cdb6a1...,git_dirty:true}`，输出 `PASS=53 FAIL=0`（日志 `.dev-board/logs/run_49233d62-9947-4caa-9ea2-2351c76e6082.log`） |
+| dev-board 触发 | `POST /api/test-runs/run/script_05aef8d0-0e7d-4a7b-a170-aadfe86a226f`（`plan_id=plan_693bf72a-fa68-4580-b677-1f8824f6cbe4`）→ `run_7783c03f-1b4a-4886-baa8-fdfedfc30619`：**passed / exit_code=0 / duration_ms=1077**，`env_fingerprint={os:win32-x64,node:v22.23.4,python:Python 3.13.14,git_head:bea2890...,git_dirty:true}`，输出 `PASS=53 FAIL=0`（日志 `.dev-board/logs/run_7783c03f-1b4a-4886-baa8-fdfedfc30619.log`） |
 | 既有 BS 回归 | 本地直跑 `node asset-board/tests/write_guard.test.mjs` → **通过 83 / 失败 0**（端口 5229，未占 dev-board 门禁） |
 
 ## 6. 口径边界与待决策
@@ -85,9 +85,10 @@
 
 ## 7. 台账回填（REST，未直改库）
 
-- `AB-PLAN-119` → `done`（checklist 3 项 ☑，`config.test_cases` 3 条保留）；`A225` → `已验证（2026-12-30；run_49233d62-9947-4caa-9ea2-2351c76e6082 passed；AB-PLAN-119 / AB-REQ-123 / AB-071；整改包已验证 / 线上接线待 C；53 通过 / 0 失败，端口 5197）`；`[AB-071]` → `fixed` + `fix_info`（fix_date=2026-12-30、commit=主提交哈希、files、change、verify、plan_ref、scope_note：整改包已验证，业务路由未改、线上未挂载，待 C 按交接 §4 接线复验）。
+- `AB-PLAN-119` → `done`（checklist 3 项 ☑，`config.test_cases` 3 条保留）；`A225` → `已验证（2026-12-30；run_7783c03f-1b4a-4886-baa8-fdfedfc30619 passed；AB-PLAN-119 / AB-REQ-123 / AB-071；整改包已验证 / 线上接线待 C；53 通过 / 0 失败，端口 5197）`；`[AB-071]` → `fixed` + `fix_info`（fix_date=2026-12-30、commit=bea2890、files、change、verify、plan_ref、scope_note：整改包已验证，业务路由未改、线上未挂载，待 C 按交接 §4 接线复验）。
 
 ## 8. 提交记录
 
-- 主提交：`<待回填>`（仅 `git add` 本会话 4 个独占文件：`asset-board/server/src/core/writeScope.js`、`asset-board/tests/write_scope_matrix.test.mjs`、`reports/写锁覆盖矩阵与接线方案-2026-12-30.md`、`docs/交接-P2-CY到C.md`；commit message 内联 `plan-119` / `AB-071` / `AB-PLAN-119` / `AB-REQ-123` / `A225`）。
-- 回填提交：`docs(handoff): CY 交接回填主提交哈希与台账状态（plan-119 / AB-071）`。
+- 代码/测试主提交：`bea2890`（`asset-board/server/src/core/writeScope.js`、`asset-board/tests/write_scope_matrix.test.mjs`；commit message 带 `plan-119` / `AB-071` / `A225`）。
+- 文档提交：`9a15f1a`（`reports/写锁覆盖矩阵与接线方案-2026-12-30.md`、`docs/交接-P2-CY到C.md`；commit message 带 `plan-119` / `AB-071` / `AB-PLAN-119` / `AB-REQ-123` / `A225`）。
+- 回填提交：`docs(handoff): CY 交接回填主提交哈希 bea2890 与台账状态（plan-119 / AB-071）`（本文件 §5/§7/§8 回填）。
