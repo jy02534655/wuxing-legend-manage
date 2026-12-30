@@ -33,4 +33,4 @@
 - Bug：AB-046（`bug_18cb7bee-4598-4783-8e3d-7abfbb202351`）、AB-052（`bug_ba4efada-b188-48ee-aaae-8faf927fdde1`）、AB-054（`bug_dd79172f-0e7b-44ca-bfa9-4edd81b355e3`）、AB-059（`bug_04f8ded5-2fb1-41f2-8632-26c4b3634d57`）经 REST PUT 更新 `status=fixed` + `fix_info`（含证据、发布 job、备份路径、test_run）。
 - `test_run`：`run_6d89beda-9737-4c9a-ba81-29e59de47250` **passed / exit_code=0**（3197ms，stdout 36 行，26 通过 / 0 失败）。
 - 计划：`AB-PLAN-75` 开工 `in_progress`；全量验证与四 Bug 闭环后置 `done`。
-- 提交：仅 `git add` 本会话 6 个独占路径（`asset-board/tests/data_fix_verify.test.mjs`、`reports/数据缺陷修复-2026-12-30.md`、`docs/交接-P2-BG到C.md`、`docs/文件权威源归属.md`、`asset-board/web/src/lib/dropImpact.js`、`asset-board/web/src/views/ItemList.vue`），commit message 内联带 `plan-75` / `AB-046` / `AB-052` / `AB-054` / `AB-059`；哈希见 `git log --grep plan-75` 及本文件补记提交。
+- 提交：主提交 **`33504c6`**（仅 `git add` 本会话 6 个独占路径：`asset-board/tests/data_fix_verify.test.mjs`、`reports/数据缺陷修复-2026-12-30.md`、`docs/交接-P2-BG到C.md`、`docs/文件权威源归属.md`、`asset-board/web/src/lib/dropImpact.js`、`asset-board/web/src/views/ItemList.vue`，message 内联带 `plan-75` / `AB-046` / `AB-052` / `AB-054` / `AB-059`）；Bug `fix_info.commit` 已回填 `33504c6` 与 `test_run`；本行补记哈希的提交亦带 `plan-75`。
