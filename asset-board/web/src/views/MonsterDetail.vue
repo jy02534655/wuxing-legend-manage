@@ -1,3 +1,11 @@
+<!--
+  DEPRECATED（AB-PLAN-45 / AA+ 升级）：本文件为遗留视图，默认不硬删，保留作迁移参考。
+  替代组件：web/src/views/MonsterList.vue + web/src/components/DetailDialog.vue
+            + web/src/components/panels/MonsterDetailPanel.vue（属性/掉落组/出没地图跳转）。
+  迁移口径：旧地址 /monsters/:id、/original-monsters/:id 由 lib/routeMap.js 的
+            legacyMonsterDetailRedirect 重定向到 /monsters?detail=<uid>。
+  能力覆盖与处置清单：docs/交接-P2-AA到C.md §2。
+-->
 <template>
   <div v-loading="loading" class="page">
     <div class="crumbs">

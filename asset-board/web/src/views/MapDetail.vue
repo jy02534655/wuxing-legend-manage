@@ -1,3 +1,10 @@
+<!--
+  DEPRECATED（AB-PLAN-45 / AA+ 升级）：本文件为遗留视图，默认不硬删，保留作迁移参考。
+  替代组件：web/src/views/MapList.vue + web/src/components/DetailDialog.vue
+            + web/src/components/panels/MapDetailPanel.vue + SpawnRegionsEditor.vue（真缩略图/SVG 热点/刷怪区联动）。
+  迁移口径：旧地址 /maps/:id 由 lib/routeMap.js 的 legacyMapDetailRedirect 重定向到 /maps?detail=<uid>。
+  能力覆盖与处置清单：docs/交接-P2-AA到C.md §2。
+-->
 <template>
   <div v-loading="loading" class="page">
     <div class="crumbs">

@@ -3,7 +3,7 @@
     <div class="bar">
       <b>原版 NPC</b>
       <el-tag type="info" size="small" effect="dark">只读</el-tag>
-      <span class="hint">R 层只读浏览，不提供编辑与写回</span>
+      <span class="hint">运行期数据只读浏览，不提供编辑与写回</span>
       <el-input
         v-model="q"
         placeholder="按名称 / 编号 / 地图 / 区域搜索"

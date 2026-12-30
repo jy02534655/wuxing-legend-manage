@@ -1,3 +1,11 @@
+<!--
+  DEPRECATED（AB-PLAN-45 / AA+ 升级）：本文件为遗留视图，默认不硬删，保留作迁移参考。
+  替代组件：web/src/views/ItemList.vue（卡片网格）+ web/src/components/DetailDialog.vue
+            + web/src/components/panels/ItemDetailPanel.vue（属性/演示层折叠/来源/套装/关联）。
+  迁移口径：旧地址 /items/:id、/original-items/:id 由 lib/routeMap.js 的 legacyItemDetailRedirect
+            重定向到 /items?detail=<uid>；?detailAsset=<uuid|biz_key> 由页面解析并打开大弹窗。
+  能力覆盖与处置清单：docs/交接-P2-AA到C.md §2（草稿保存/两步发布/只读预览均已覆盖）。
+-->
 <template>
   <div v-loading="loading" class="page">
     <div class="crumbs">

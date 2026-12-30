@@ -1,3 +1,9 @@
+<!--
+  DEPRECATED（AB-PLAN-45 / AA+ 升级）：本文件为遗留视图，默认不硬删，保留作迁移参考。
+  替代组件：web/src/views/QuestBoard.vue（卡片/连线图切换 ?view=graph、新增任务、三段台词、前置后续弹窗）。
+  迁移口径：旧地址 /quests/chain 由 lib/routeMap.js 的 legacyQuestChainRedirect 重定向到 /quests?view=graph。
+  能力覆盖与处置清单：docs/交接-P2-AA到C.md §2。
+-->
 <template>
   <div class="page">
     <div class="bar">

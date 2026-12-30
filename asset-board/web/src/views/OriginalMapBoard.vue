@@ -3,7 +3,7 @@
     <div class="bar">
       <b>原版地图</b>
       <el-tag type="info" size="small" effect="dark">只读</el-tag>
-      <span class="hint">R 层只读浏览，不提供编辑与写回</span>
+      <span class="hint">运行期数据只读浏览，不提供编辑与写回</span>
       <el-input
         v-model="q"
         placeholder="按地图名 / 编号 / 文件名 / 背景搜索"
@@ -61,7 +61,7 @@
             </el-descriptions-item>
           </el-descriptions>
           <div class="hint-line">
-            数据来源：已导入台账（original_map）+ R 层只读源（regions 来自 maps.json，链接/安全区来自 map_links.json）；不提供写回。
+            数据来源：已导入台账（original_map）+ 运行期只读源（regions 来自 maps.json，链接/安全区来自 map_links.json）；不提供写回。
           </div>
         </div>
       </template>

@@ -80,10 +80,10 @@
         <el-table-column prop="created_at" label="时间" width="190" />
         <el-table-column label="类型" width="90">
           <template #default="{ row }">
-            <el-tag size="small" :type="row.type === 'publish' ? 'primary' : 'info'">{{ row.type }}</el-tag>
+            <el-tag size="small" :type="row.type === 'publish' ? 'primary' : 'info'">{{ row.type === 'publish' ? '发布' : '导入' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="id" label="job" width="180" show-overflow-tooltip />
+        <el-table-column prop="id" label="发布记录" width="180" show-overflow-tooltip />
         <el-table-column label="统计" min-width="220">
           <template #default="{ row }">{{ statsText(row) }}</template>
         </el-table-column>

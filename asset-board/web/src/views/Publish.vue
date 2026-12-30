@@ -4,24 +4,24 @@
       <el-alert v-if="assetScope" type="info" :closable="false" show-icon style="margin-bottom: 10px"
         :title="`仅处理单个资产：${assetScopeLabel}（来自卡片/详情弹窗「去发布」预选）`">
         <div class="row">
-          <span class="hint">已按 ?asset={{ assetScope }} 预选范围，diff 仅包含该资产。</span>
-          <el-button size="small" link type="primary" @click="clearScope">清除范围，查看全部 diff</el-button>
+          <span class="hint">已按 ?asset={{ assetScope }} 预选范围，待发布变更仅包含该资产。</span>
+          <el-button size="small" link type="primary" @click="clearScope">清除范围，查看全部待发布变更</el-button>
         </div>
       </el-alert>
       <el-alert v-if="assetScope && scopeBlockedReasons.length" type="warning" :closable="false" show-icon style="margin-bottom: 10px"
         :title="`该资产所属分类只读 / 禁止写回：${scopeBlockedReasons.join('；')}`" />
       <div class="row">
-        <el-button type="primary" @click="load">刷新 diff</el-button>
+        <el-button type="primary" @click="load">刷新待发布变更</el-button>
         <el-button type="success" :disabled="!diff || diff.total_changes === 0" :loading="publishing" @click="publishAll">{{ assetScope ? '发布该资产' : '发布全部' }}（{{ diff ? diff.total_changes : 0 }} 处变更）</el-button>
-        <span class="hint">发布 = 备份原文件 → 原子替换 → 更新哈希 → 记 publish_job / change_log</span>
+        <span class="hint">发布 = 备份原文件 → 原子替换 → 更新哈希 → 记发布记录与变更日志</span>
       </div>
       <el-alert type="success" :closable="false" show-icon style="margin-top: 10px" :title="FINGERPRINT_NOTE" />
       <el-alert v-if="diff && diff.blocked && diff.blocked.length" type="warning" :closable="false" style="margin-top: 10px"
-        :title="`只读 / blocked 分类（${blockedGroups.map((g) => g.category).join('、')}）不参与发布，已从可发布列表分离；真实原因见下方分组`" show-icon />
+        :title="`只读 / 受限分类（${blockedGroups.map((g) => g.category).join('、')}）不参与发布，已从可发布列表分离；真实原因见下方分组`" show-icon />
     </el-card>
 
     <el-alert v-if="failedJob" type="error" :closable="false" show-icon class="mb"
-      :title="`发布后回归未通过（job ${failedJob.id}）：退出码 ${failedJob.verify.exit_code ?? '?'}${failedJob.verify.timed_out ? '（超时）' : ''}`">
+      :title="`发布后回归未通过（发布记录 ${failedJob.id}）：退出码 ${failedJob.verify.exit_code ?? '?'}${failedJob.verify.timed_out ? '（超时）' : ''}`">
       <div class="row">
         <el-button size="small" type="danger" @click="rollback(failedJob)">一键回滚</el-button>
         <el-button size="small" @click="reverify(failedJob)">重跑回归</el-button>
@@ -55,13 +55,13 @@
     <el-card v-if="blockedGroups.length" shadow="never" class="mb blocked-card">
       <template #header>
         <div class="row">
-          <b>只读 / 禁止写回分类（blocked）</b>
+          <b>只读 / 禁止写回分类</b>
           <el-tag size="small" type="warning">{{ blockedCount }} 条资产 · {{ blockedGroups.length }} 个分类</el-tag>
-          <span class="hint">独立分组展示，不会进入可发布 diff，也不会写回源文件</span>
+          <span class="hint">独立分组展示，不会进入可发布变更，也不会写回源文件</span>
         </div>
       </template>
       <el-alert type="info" :closable="false" show-icon style="margin-bottom: 8px"
-        title="以下分类因只读浏览 / R 层只读 / .tres 源文件格式等原因被后端拒绝写回，原因逐条来自后端 blocked 列表。" />
+        title="以下分类因只读浏览 / 运行期数据只读 / .tres 源文件格式等原因被后端拒绝写回，原因逐条来自后端受限分类列表。" />
       <el-table :data="blockedGroups" size="small">
         <el-table-column label="分类" width="180">
           <template #default="{ row }"><b>{{ row.category }}</b><div class="sub">{{ row.count }} 条资产</div></template>
@@ -125,7 +125,7 @@
     </template>
 
     <el-card v-if="diff && diff.total_changes === 0 && !blockedGroups.length" shadow="never" class="mb">
-      <el-empty description="没有待发布的变更（改完数据后点「刷新 diff」）" />
+      <el-empty description="没有待发布的变更（改完数据后点「刷新待发布变更」）" />
     </el-card>
 
     <el-card shadow="never" header="发布记录 / 回滚">
@@ -143,7 +143,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="created_at" label="时间" width="190" />
-        <el-table-column prop="id" label="job" width="160" show-overflow-tooltip />
+        <el-table-column prop="id" label="发布记录" width="160" show-overflow-tooltip />
         <el-table-column label="统计" min-width="230">
           <template #default="{ row }">{{ statsText(row.stats, row.type) }}</template>
         </el-table-column>
@@ -153,10 +153,10 @@
         <el-table-column label="回归" width="100">
           <template #default="{ row }">
             <template v-if="row.type === 'publish'">
-              <el-tag v-if="row.verify_status === 'passed'" size="small" type="success">passed</el-tag>
-              <el-tag v-else-if="row.verify_status === 'failed'" size="small" type="danger">failed</el-tag>
-              <el-tag v-else-if="row.verify_status === 'running'" size="small" type="primary">running</el-tag>
-              <el-tag v-else-if="row.verify_status === 'skipped'" size="small" type="info">skipped</el-tag>
+              <el-tag v-if="row.verify_status === 'passed'" size="small" type="success">回归通过</el-tag>
+              <el-tag v-else-if="row.verify_status === 'failed'" size="small" type="danger">回归未通过</el-tag>
+              <el-tag v-else-if="row.verify_status === 'running'" size="small" type="primary">回归中</el-tag>
+              <el-tag v-else-if="row.verify_status === 'skipped'" size="small" type="info">已跳过</el-tag>
               <el-tag v-else size="small" type="info">{{ row.verify_status }}</el-tag>
             </template>
             <span v-else class="hint">—</span>
@@ -182,6 +182,7 @@ import { summarizeRemoved, removedConfirmText, buildPublishScope } from '../lib/
 import { formatJobStats } from '../lib/publishStats.js';
 
 // <pure-helpers>
+const VERIFY_STATUS_TEXT = Object.freeze({ passed: '回归通过', failed: '回归未通过', running: '回归中', skipped: '已跳过' });
 const FINGERPRINT_NOTE = '写回保持源文件格式指纹：缩进 / 换行（LF/CRLF）/ 尾换行 / BOM（逐字节保留，不整份重排）';
 // 单文件一次最多展示的资产变更行数（大文件只显示摘要，展开才看全部）
 const CHANGE_ROW_LIMIT = 20;
@@ -382,7 +383,7 @@ async function reverify(row) {
   try {
     const r = await api(`/publish/${row.id}/verify`, { method: 'POST', body: {} });
     const why = r.verify_report && r.verify_report.reason ? `（${r.verify_report.reason}）` : '';
-    ElMessage({ type: r.verify_status === 'passed' ? 'success' : r.verify_status === 'failed' ? 'error' : 'info', message: `回归结果：${r.verify_status}${why}` });
+    ElMessage({ type: r.verify_status === 'passed' ? 'success' : r.verify_status === 'failed' ? 'error' : 'info', message: `回归结果：${VERIFY_STATUS_TEXT[r.verify_status] || r.verify_status}${why}` });
     await load();
   } catch (e) { ElMessage.error(e.message); } finally { verifying.value = ''; }
 }
