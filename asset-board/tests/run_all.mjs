@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runDomainAssertions } from './domain.test.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.TEST_PORT || 5299);
@@ -103,7 +104,7 @@ async function main() {
       return n;
     })();
     const mapSetsRawK = JSON.parse(fs.readFileSync(path.join(PROJECT_PATH, 'resources', 'data', 'achievements', 'map_sets.json'), 'utf8'));
-    const expected = { item: 297, original_item: 1599, card: 49, quest: 78, npc: 47, shop: 8, skill: 109, achievement: 287, map: 234, monster: 1, treasure: 17, divination: 2, spawn: 4,
+    const expected = { item: 297, original_item: 1599, card: 49, quest: 78, npc: 47, shop: 8, skill: 109, achievement: 287, map: 234, monster: 1, treasure: 17, divination: 2, spawn: 4, equip_set: 144,
       original_monster: 410, original_drop: new Set((() => { const j = JSON.parse(fs.readFileSync(path.join(PROJECT_PATH, 'resources/data/original/monsters.json'), 'utf8')); return (j.drops || []).map((d) => `${d.original_monster_id}#${d.drop_set}`); })()).size,
       ...achHelperExpected, codex: codexSourceCount, codex_group: mapSetsRawK.length + 1,
       dungeon: fs.readdirSync(path.join(PROJECT_PATH, 'resources', 'data', 'dungeons')).filter((f) => f.endsWith('.tres')).length,
@@ -123,6 +124,9 @@ async function main() {
     // 再次导入幂等
     const imp2 = await j('POST', `/api/projects/${pid}/import`, {});
     ok('重复导入幂等（全部 unchanged）', imp2.data.assets.inserted === 0 && imp2.data.assets.updated === 0, JSON.stringify(imp2.data.assets));
+
+    // ───────── W：AB-PLAN-17 领域视图 / 派生分类 / 预览 / 缺陷 A 组（复用 domain.test.mjs 断言）─────────
+    await runDomainAssertions({ j, q: `?project=${pid}`, pid, ok, projectPath: PROJECT_PATH, sourceProject: SOURCE_PROJECT });
 
     // 枚举来自真实数据（item_type 17 种）
     const itemCat = (await j('GET', '/api/categories/item')).data;
@@ -175,8 +179,11 @@ async function main() {
       const k = JSON.stringify(e.cond || {});
       groups.set(k, (groups.get(k) || 0) + e.probability);
     }
-    const allOne = [...groups.values()].every((s) => Math.abs(s - 1) < 1e-3);
-    ok(`概率按 cond 分组归一（${groups.size} 组，每组和为 1）`, groups.size >= 2 && allOne, JSON.stringify([...groups.entries()]));
+    // AB-027：按整池权重归一，不按 cond 分组；cond 只是条件标签
+    const poolSum = bossDetail.data.entries.reduce((s, e) => s + e.probability, 0);
+    ok(`概率按整池权重归一（${groups.size} 种 cond，池内和为 1）`,
+      groups.size >= 2 && Math.abs(poolSum - 1) < 1e-3 && ![...groups.values()].every((s) => Math.abs(s - 1) < 1e-3),
+      JSON.stringify([...groups.entries()]));
     const byTarget = await j('GET', '/api/prob-tables/by-target?category=item&key=iron_sword');
     ok('反查掉落来源', byTarget.data.length >= 1);
 
@@ -471,15 +478,16 @@ async function main() {
     ok('J 任务链接口返回任务 / 章节 / 汇总', chain.success === true && chain.data.quests.length > 0 && chain.data.chapters.length > 0 && chain.data.summary.quests === chain.data.quests.length,
       JSON.stringify(chain.data && chain.data.summary));
     ok('J 任务节点带前置与后续依赖', chain.data.quests.every((q) => Array.isArray(q.prerequisites) && Array.isArray(q.dependents)) && chain.data.quests.some((q) => q.prerequisites.length > 0) && chain.data.quests.some((q) => q.dependents.length > 0));
-    const qa = await j('POST', '/api/assets', { category: 'quest', data: { quest_id: 'zz_chain_a', title_key: 'ZZ链A', quest_type: 1, chapter: 99, min_level: 1, max_level: 10, prerequisites: ['zz_chain_b'], objectives: [], rewards: { gold: 0, xp: 0 } } });
+    // AB-PLAN-17 §4.6：后端新增任务前置自引用/成环校验（400），不再允许通过 API 写出互相前置的环
+    const qa = await j('POST', '/api/assets', { category: 'quest', data: { quest_id: 'zz_chain_a', title_key: 'ZZ链A', quest_type: 1, chapter: 99, min_level: 1, max_level: 10, prerequisites: [], objectives: [], rewards: { gold: 0, xp: 0 } } });
     const qb = await j('POST', '/api/assets', { category: 'quest', data: { quest_id: 'zz_chain_b', title_key: 'ZZ链B', quest_type: 1, chapter: 99, min_level: 1, max_level: 10, prerequisites: ['zz_chain_a'], objectives: [], rewards: { gold: 0, xp: 0 } } });
-    ok('J 新建两个互相前置的任务', qa.success === true && qb.success === true, JSON.stringify([qa, qb]).slice(0, 300));
+    ok('J 新建两个有前置依赖的任务（A ← B）', qa.success === true && qb.success === true, JSON.stringify([qa, qb]).slice(0, 300));
+    const qaCycle = await j('PUT', `/api/assets/${qa.data.id}`, { data: { ...JSON.parse(qa.data.data), prerequisites: ['zz_chain_b'] } });
+    ok('J 任务前置成环被后端拒绝（400 quest_cycle）', qaCycle.status === 400 && JSON.stringify(qaCycle).indexOf('quest_cycle') >= 0, JSON.stringify(qaCycle).slice(0, 300));
     const chain2 = await j('GET', '/api/quests/chain');
-    const cyc = chain2.data.issues.find((i) => i.code === 'cycle' && i.cycle.includes('zz_chain_a') && i.cycle.includes('zz_chain_b'));
-    ok('J 任务链标出循环（A ↔ B）', !!cyc, JSON.stringify(chain2.data.issues.slice(0, 3)));
-    const valCyc = await j('GET', '/api/validate?code=quest_chain_cycle');
-    ok('J 校验中心含 quest_chain_cycle 规则', valCyc.success === true && valCyc.data.issues.some((i) => i.biz_key === 'zz_chain_a' || i.biz_key === 'zz_chain_b') && valCyc.data.summary.by_code.quest_chain_cycle >= 1,
-      JSON.stringify(valCyc.data && valCyc.data.issues.slice(0, 2)));
+    ok('J 任务链标出 A ← B 依赖且不误报环', chain2.data.issues.length === 0
+      && chain2.data.quests.some((q) => q.biz_key === 'zz_chain_b' && q.prerequisites.includes('zz_chain_a')),
+      JSON.stringify(chain2.data.issues.slice(0, 3)));
     const chainMissing = await j('PUT', `/api/assets/${qa.data.id}`, { data: { ...JSON.parse(qa.data.data), prerequisites: ['zz_no_such_quest'] } });
     const chain3 = await j('GET', '/api/quests/chain');
     ok('J 任务链标出断链（前置不存在）', chainMissing.success === true && chain3.data.issues.some((i) => i.code === 'missing' && i.quest === 'zz_chain_a' && i.target === 'zz_no_such_quest'),
@@ -1305,13 +1313,18 @@ async function main() {
     ok('R3 文件里 stats.max_dc 已更新且仍是嵌套对象', afterProbeR3 && Number(afterProbeR3.stats.max_dc) === newMaxDcR && typeof afterProbeR3.stats === 'object', JSON.stringify(afterProbeR3 && afterProbeR3.stats).slice(0, 160));
     ok('R3 price 未被二次发布破坏', Number(afterProbeR3.price) === newPriceR, String(afterProbeR3 && afterProbeR3.price));
 
-    // R4（TC-10-04）live item 详情页关联入口 + 导航接线（源码级断言，防逻辑写了没接）
-    const itemDetailSrcR = fs.readFileSync(path.join(ROOT, 'web/src/views/ItemDetail.vue'), 'utf8');
-    ok('R4 item 详情页接入原版装备关联入口', itemDetailSrcR.indexOf('查看对应原版装备') >= 0 && itemDetailSrcR.indexOf('/original-items/') >= 0, '');
+    // R4（TC-10-04）旧原版装备入口已并入领域合并列表与弹窗（按 docs/交接-前端断言更新.md §2.1 更新语义）
+    const itemListSrcR = fs.readFileSync(path.join(ROOT, 'web/src/views/ItemList.vue'), 'utf8');
+    ok('R4 道具列表接入领域视图与详情弹窗（原版关联入口已并入合并条目）',
+      ['/domain/items', 'CardGrid', 'DetailDialog', 'ItemDetailPanel', 'detailAsset'].every((k) => itemListSrcR.indexOf(k) >= 0), '');
     const navSrcR = fs.readFileSync(path.join(ROOT, 'web/src/navigation.js'), 'utf8');
-    ok('R4 导航含「原版装备」一级菜单', navSrcR.indexOf("label: '原版装备'") >= 0 && navSrcR.indexOf("path: '/original-items'") >= 0, '');
+    ok('R4 导航不含「原版装备」入口且为 9 固定一级',
+      navSrcR.indexOf("label: '原版装备'") < 0 && navSrcR.indexOf("path: '/original-items'") < 0
+      && navSrcR.indexOf('NAV_GROUPS') >= 0 && navSrcR.indexOf('fixed:') >= 0, '');
     const routerSrcR = fs.readFileSync(path.join(ROOT, 'web/src/router.js'), 'utf8');
-    ok('R4 路由注册 /original-items（复用列表 / 详情组件）', routerSrcR.indexOf("path: '/original-items'") >= 0 && routerSrcR.indexOf("category: 'original_item'") >= 0, '');
+    ok('R4 路由保留 /original-items 及 :id → /items?detailAsset=',
+      routerSrcR.indexOf("path: '/original-items'") >= 0 && routerSrcR.indexOf("path: '/original-items/:id'") >= 0
+      && routerSrcR.indexOf('legacyItemDetailRedirect') >= 0, '');
 
     // ───────── S：A2 original/monsters 适配器 + 掉落编辑器（AB-PLAN-11）─────────
     // S1（TC-11-01）纳管 410 怪 + 掉落组，stats.* 平铺，无 drift
@@ -1389,9 +1402,11 @@ async function main() {
     const origDropSrcS = fs.readFileSync(path.join(ROOT, 'web/src/components/OriginalDropList.vue'), 'utf8');
     ok('S5 掉落编辑器按 drop_set 分组加载与保存', origDropSrcS.indexOf("category: 'original_drop'") >= 0 && origDropSrcS.indexOf('drops') >= 0, '');
     const navSrcS = fs.readFileSync(path.join(ROOT, 'web/src/navigation.js'), 'utf8');
-    ok('S5 导航含「原版怪物」一级菜单', navSrcS.indexOf("label: '原版怪物'") >= 0 && navSrcS.indexOf("path: '/original-monsters'") >= 0, '');
+    ok('S5 导航不含「原版怪物」入口', navSrcS.indexOf("label: '原版怪物'") < 0 && navSrcS.indexOf("path: '/original-monsters'") < 0 && navSrcS.indexOf('NAV_GROUPS') >= 0, '');
     const routerSrcS = fs.readFileSync(path.join(ROOT, 'web/src/router.js'), 'utf8');
-    ok('S5 路由注册 /original-monsters（复用列表 / 详情组件）', routerSrcS.indexOf("path: '/original-monsters'") >= 0 && routerSrcS.indexOf("category: 'original_monster'") >= 0, '');
+    ok('S5 路由保留 /original-monsters 及 :id → /monsters?detailAsset=',
+      routerSrcS.indexOf("path: '/original-monsters'") >= 0 && routerSrcS.indexOf("path: '/original-monsters/:id'") >= 0
+      && routerSrcS.indexOf('legacyMonsterDetailRedirect') >= 0, '');
 
     // ───────── T：C 存档管理（AB-PLAN-12）─────────
     // 夹具：两个角色档（save_dir 由 ASSETBOARD_SAVE_DIR 隔离）
@@ -1444,7 +1459,7 @@ async function main() {
     const savesSrcT = fs.readFileSync(path.join(ROOT, 'web/src/views/Saves.vue'), 'utf8');
     ok('T3 存档页接入列表 / 备份 / 恢复 / 导入 / 导出 / 删除', ['/saves', '备份', '恢复', '导入存档', '导出', '删除'].every((k) => savesSrcT.indexOf(k) >= 0), '');
     const navSrcT = fs.readFileSync(path.join(ROOT, 'web/src/navigation.js'), 'utf8');
-    ok('T3 导航含「存档管理」一级菜单', navSrcT.indexOf("label: '存档管理'") >= 0 && navSrcT.indexOf("path: '/system/saves'") >= 0, '');
+    ok('T3 系统分组含「存档管理」入口', navSrcT.indexOf("label: '存档管理'") >= 0 && navSrcT.indexOf("path: '/system/saves'") >= 0 && navSrcT.indexOf("system: ['publish', 'import', 'saves'") >= 0, '');
 
 
     // ───────── U：A5 配置 8/8（.tres 数值表可发布回源文件）（AB-PLAN-13）─────────
