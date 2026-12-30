@@ -4,8 +4,11 @@
     :class="{ selected, selectable }"
     :data-uid="model.uid"
     :data-kind="model.kind"
+    :data-missing="model.image.missing ? '1' : '0'"
+    :data-missing-reason="model.image.missing ? model.image.reason : ''"
     role="button"
     tabindex="0"
+    :aria-label="model.title"
     @click="$emit('open', item)"
     @keyup.enter="$emit('open', item)"
   >
@@ -30,7 +33,7 @@
       </div>
       <div class="asset-card__subtitle" :title="model.subtitle">{{ model.subtitle || '—' }}</div>
       <div v-if="model.stats.length" class="asset-card__stats">
-        <div v-for="s in model.stats" :key="s.label" class="asset-card__stat">
+        <div v-for="s in model.stats.slice(0, 4)" :key="s.label" class="asset-card__stat" :title="`${s.label}：${s.value}`">
           <span class="asset-card__stat-label">{{ s.label }}</span>
           <span class="asset-card__stat-value">{{ s.value }}</span>
         </div>
@@ -41,6 +44,7 @@
 
 <script setup>
 // AssetCard — 纯展示卡片：预览图（缺图占位）+ 标题 + 副标题 + 2–4 项关键属性 + 徽标 + 状态
+// X-2：缺图状态透出到卡片根节点（data-missing=1 + data-missing-reason 原因）；长标题省略、关键属性最多 4 项。
 import { computed } from 'vue';
 import PreviewImage from './PreviewImage.vue';
 import { toCardModel } from '../lib/cardModels.js';
@@ -67,6 +71,8 @@ const ratio = computed(() => (model.value.kind === 'map' ? '16 / 9' : '1 / 1'));
   display: flex;
   flex-direction: column;
   min-width: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: 190px 250px;
 }
 .asset-card:hover { box-shadow: var(--shadow-sm, 0 2px 10px rgba(0, 0, 0, 0.12)); border-color: var(--accent); }
 .asset-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -1,6 +1,6 @@
 <template>
-  <div class="card-grid-wrap" :data-storage-key="resolvedKey">
-    <div v-if="loading" class="card-grid card-grid--loading" aria-label="加载中">
+  <div class="card-grid-wrap" :data-storage-key="resolvedKey" :data-state="state">
+    <div v-if="loading" class="card-grid card-grid--loading" aria-label="加载中" aria-busy="true">
       <div v-for="n in skeletonCount" :key="n" class="card-skeleton">
         <el-skeleton animated>
           <template #template>
@@ -46,11 +46,36 @@
   </div>
 </template>
 
+<script>
+// CardGrid 纯逻辑（不依赖 Vue / DOM）：滚动位置存储键与读写。
+// X-2：分页各自记忆滚动位置——同路由不同页各存一份，回到该页时恢复；无记忆则回到顶部。
+export function cardScrollKey(path, page) {
+  return 'cardgrid:scroll:' + (path || '') + ':p' + (Number(page) || 1);
+}
+
+export function readScroll(store, key) {
+  try {
+    const v = store.getItem(key);
+    return v === null ? 0 : (Number(v) || 0);
+  } catch {
+    return 0;
+  }
+}
+
+export function writeScroll(store, key, top) {
+  try {
+    store.setItem(key, String(Number(top) || 0));
+  } catch {
+    /* 忽略存储异常（隐私模式 / 配额满） */
+  }
+}
+</script>
+
 <script setup>
-// CardGrid — 卡片网格容器：内部渲染 AssetCard；分页（每页 60）；加载骨架；空态；滚动位置保存。
+// CardGrid — 卡片网格容器：内部渲染 AssetCard；分页（每页 60）；加载骨架；空态；滚动位置保存（分页各自记忆）。
 // 契约（§4.4）：props items/loading/total/page/pageSize/selectable/selected/emptyText/emptyHint；
 // emits update:page / open(item) / update:selected(ids)。
-import { computed, onActivated, onBeforeUnmount, onMounted, watch } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, watch } from 'vue';
 import AssetCard from './AssetCard.vue';
 import { useRoute } from 'vue-router';
 
@@ -69,39 +94,81 @@ const emit = defineEmits(['update:page', 'open', 'update:selected']);
 
 const skeletonCount = 12;
 const selectedSet = computed(() => new Set((props.selected || []).map(String)));
+// 容器状态：loading（骨架）/ ready（有卡片）/ empty（空态），便于测试与样式定位
+const state = computed(() => (props.loading ? 'loading' : (props.items.length ? 'ready' : 'empty')));
 
 // 滚动容器：asset-board 的 .content 是实际滚动区，退化为 window
 function scrollEl() {
+  if (typeof document === 'undefined') return null;
   return document.querySelector('.content') || document.scrollingElement || document.documentElement;
 }
 let routePath = '';
 try { routePath = (useRoute() && useRoute().path) || ''; } catch { routePath = ''; }
-const resolvedKey = computed(() => 'cardgrid:scroll:' + (routePath || (typeof location !== 'undefined' ? location.hash.split('?')[0] : '')));
-let savedTop = 0;
+const routeKey = computed(() => routePath || (typeof location !== 'undefined' ? location.hash.split('?')[0] : ''));
+const resolvedKey = computed(() => 'cardgrid:scroll:' + routeKey.value);
 
-onMounted(() => {
-  try {
-    const v = sessionStorage.getItem(resolvedKey.value);
-    if (v !== null) savedTop = Number(v) || 0;
-  } catch { /* 忽略 */ }
-});
-// 数据渲染后恢复滚动位置（仅首次加载完成时，翻页/筛选由页面决定是否复位）
-let restored = false;
+function pageKey(p) {
+  return cardScrollKey(routeKey.value, p);
+}
+function saveScrollFor(p) {
+  const el = scrollEl();
+  writeScroll(sessionStorage, pageKey(p), el ? el.scrollTop : 0);
+}
+function loadScrollFor(p) {
+  return readScroll(sessionStorage, pageKey(p));
+}
+function applyScroll(top) {
+  const value = Number(top);
+  if (!Number.isFinite(value)) return;
+  requestAnimationFrame(() => {
+    const el = scrollEl();
+    if (el) el.scrollTop = value;
+  });
+}
+
+let pendingTop = null;      // 待恢复的滚动位置（null = 无待办）
+let lastPage = props.page;  // 上一页（翻页时先存旧页位置）
+let firstLoadDone = false;
+
+function flushPendingScroll() {
+  if (pendingTop === null) return;
+  const top = pendingTop;
+  pendingTop = null;
+  applyScroll(top);
+}
+
+// 数据渲染后恢复滚动位置：首次加载恢复本页记忆位置；翻页用排队的新页位置
 watch(() => props.loading, (v) => {
-  if (v || restored) return;
-  restored = true;
-  if (savedTop > 0) requestAnimationFrame(() => { const el = scrollEl(); if (el) el.scrollTop = savedTop; });
+  if (v) return;
+  nextTick(() => {
+    if (!firstLoadDone) {
+      firstLoadDone = true;
+      const top = pendingTop !== null ? pendingTop : loadScrollFor(props.page);
+      pendingTop = null;
+      applyScroll(top);
+      return;
+    }
+    flushPendingScroll();
+  });
 }, { immediate: true });
 
-function saveScroll() {
-  try {
-    const el = scrollEl();
-    const top = el ? Number(el.scrollTop) || 0 : 0;
-    sessionStorage.setItem(resolvedKey.value, String(top));
-  } catch { /* 忽略 */ }
-}
-onBeforeUnmount(saveScroll);
-onActivated(() => { if (savedTop > 0) { const el = scrollEl(); if (el) el.scrollTop = savedTop; } });
+// 翻页：先保存旧页位置，新页取自己的记忆位置（无记忆则回到顶部）
+watch(() => props.page, (p) => {
+  saveScrollFor(lastPage);
+  lastPage = p;
+  pendingTop = loadScrollFor(p);
+  applyScroll(pendingTop);
+});
+
+onMounted(() => {
+  if (pendingTop === null) pendingTop = loadScrollFor(props.page);
+});
+onActivated(() => {
+  const top = loadScrollFor(props.page);
+  if (top > 0) applyScroll(top);
+});
+onDeactivated(() => { saveScrollFor(props.page); });
+onBeforeUnmount(() => { saveScrollFor(props.page); });
 
 function onToggle(item) {
   const uid = String(item.uid);
@@ -110,9 +177,7 @@ function onToggle(item) {
   emit('update:selected', next);
 }
 function onPage(p) {
-  saveScroll();
-  // 翻页后回到顶部，避免新页停在上页底部
-  try { const el = scrollEl(); if (el) el.scrollTop = 0; } catch { /* 忽略 */ }
+  // 翻页后回到顶部（或恢复该页记忆位置），由 page 监听统一处理
   emit('update:page', p);
 }
 </script>
