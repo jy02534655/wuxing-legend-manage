@@ -104,4 +104,4 @@
 
 ## 8. 提交
 
-- 仅 `git add` 本会话 5 个独占路径，commit message 带 `plan-68`（本交接与交付清单中的提交哈希以 `git log --grep plan-68` 为准）。
+- 仅 `git add` 本会话 5 个独占路径：主提交 `9fcafd5`（message 带 `plan-68`）；本行回填哈希的补记提交亦带 `plan-68`（`git log --grep plan-68` 可核对）。
