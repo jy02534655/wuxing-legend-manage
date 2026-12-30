@@ -108,4 +108,8 @@
   - 保留 `<el-option label="技能图标 skill_icon" value="skill_icon" />`、`api('/media/frames?path='`、`switchAction`、`stepFrame`、`anim.fps`（F 的能力不倒退）。
 - 真实数据（可选，走 5280 只读或临时服务）：`original_item` 1496/1599、`item` 180/297、`original_monster` 43/410、`original_npc` 99/170、`npc` 12/47、`skill` 109/109、`map` 48/234；`/api/validate?code=missing_media` 51 条 = 49 card + 2 divination。
 
-<!-- FILL-AFTER-DEVBOARD -->
+## 6. 提交与闭环
+
+- 提交：`357d0a2` — `plan-34: P 会话素材中心覆盖度看板与 51 条 missing_media 归因导出（mediaCoverage 纯函数 + tests/media_coverage.test.mjs 90/0，run_1b00e347 passed）`，仅含本会话 4 个文件：`asset-board/web/src/views/Media.vue`、`asset-board/web/src/lib/mediaCoverage.js`、`asset-board/tests/media_coverage.test.mjs`、`docs/交接-P2-P到C.md`（未 `git add -A`）。
+- dev-board：`AB-PLAN-34` → `done`（3/3 checklist 已勾，closure_gaps=[]）；`AB-REQ-38` → `已实现`；`A140` → `已验证（2026-12-30）`；脚本 `script_3a8ae533-95e3-4aba-bdfc-b6d904d3aa71` 关联 `link_396b3da6-f5d8-40e1-9367-b5493e07625a`；`test_run run_1b00e347-fe89-4b1e-a5d8-dfc243fbe79f` passed。
+- 需求台账 / 验收清单的变更由 dev-board 回写（只动 AB-REQ-38 与 A140 两行），未随本次提交（与其他会话一致，留给台账同步提交）。
