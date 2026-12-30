@@ -23,7 +23,7 @@
       <el-button v-if="view === 'card'" :type="batchMode ? 'warning' : 'default'" plain @click="toggleBatchMode">
         {{ batchMode ? '退出批量选择' : '批量选择' }}
       </el-button>
-      <span class="total">共 {{ total }} 条<span v-if="facets.missing_image"> · 缺图 {{ facets.missing_image }}</span></span>
+      <span class="total">共 {{ total }} 条<span v-if="facets.missing_image" title="缺图数为全库口径（按当前搜索词过滤，不含二级分类/来源筛选）"> · {{ q.trim() ? '当前搜索范围缺图' : '全库缺图' }} {{ facets.missing_image }}</span></span>
     </div>
 
     <!-- 二级分类 tab（来自 facets.groups，服务端 taxonomy 口径） -->

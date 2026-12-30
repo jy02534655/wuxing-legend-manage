@@ -28,7 +28,7 @@ export const DROP_PATHS = {
     id: 'demo',
     file: 'resources/data/drops/drops.json',
     label: '公共掉落表（drops/drops.json）',
-    group_key: 'table_key（11 表 / 195 条）',
+    group_key: 'table_key（11 表 / 134 条；AB-052 合并重复后 133 条）',
     note: '公共表只服务未映射原版 ID 的 Demo kind（376 个 kind 已映射原版 ID → 走 original/monsters.json 逐怪掉落）；probability = weight / Σweight（整池归一）。',
   },
 };
