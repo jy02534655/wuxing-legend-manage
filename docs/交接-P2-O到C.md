@@ -60,6 +60,7 @@
 
 ## 5. dev-board 登记与测试记录
 
+- 提交：`e28d8e5`（`plan-33: O 会话套装综合管理增强（筛选汇总/综合概览/缺成员标红，sets_overview 109 通过，run_6940d368 passed）`），只 `git add` 本会话 5 个文件；提交哈希补记见下一条提交。
 - 计划：`AB-PLAN-33`（`plan_6a50a333-776d-44b0-a65c-a2f60ca7c29b`），开工已置 `in_progress`，测试通过后置 `done`。
 - 测试脚本：`asset-board/tests/sets_overview.test.mjs`（命令 `node "E:/游戏/我的传奇管理台/asset-board/tests/sets_overview.test.mjs"`，不占端口；5280 不可达时只读核对记 skipped）。
 - 脚本登记：`script_7ef8640d-fdf8-490d-bc96-fb72a89e5f5e`（`type=integration`，`gate=none`，`timeout=120`，`client_request_id=ab-plan-33-sets-overview-script`）。
