@@ -58,5 +58,5 @@
 
 ## 6. 提交
 
-- 主提交：`（提交后回填）`，仅 `git add` 本会话独占路径 `asset-board/tests/runtime_source_audit.test.mjs`、`reports/运行期数据源一致性总校验-2026-12-30.md`、`docs/交接-P2-DD到C.md`；commit message 内联带 `plan-124` / `AB-076`。
-- 回填提交：本交接文档回填主提交哈希与台账状态。
+- 主提交：`edb584e`（`test(audit): 会话 DD 运行期数据源一致性总校验套件`），仅 `git add` 本会话独占路径 `asset-board/tests/runtime_source_audit.test.mjs`、`reports/运行期数据源一致性总校验-2026-12-30.md`、`docs/交接-P2-DD到C.md`；commit message 内联带 `plan-124` / `AB-076` / `AB-PLAN-124` / `AB-REQ-128` / `A230`。
+- 回填提交：本交接文档回填主提交哈希与台账状态（`docs(handoff): DD 交接回填主提交哈希 edb584e（plan-124 / AB-076）`）；dev-board 台账回填：`[AB-076]` → `fixed` + `fix_info`、`AB-PLAN-124` → `done`（checklist 3/3，test_run passed）、`A230` → `已验证（2026-12-30；run_ca91de18-5344-4169-887c-0b512d7055c4 passed）`（`docs/验收清单.md` 由 dev-board 服务端回写，未纳入本会话提交，请 C 统一收口勿回滚）。
