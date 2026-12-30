@@ -89,4 +89,4 @@
 
 - 计划 `AB-PLAN-48`（`plan_58263710-6233-4f62-88f1-ee45de0dc64e`）：开工置 `in_progress`，交付完成后置 `done`。
 - 脚本登记 / 关联 / test_run：见 §2。
-- 提交：只 `git add asset-board/web/src/lib/configGroups.js asset-board/web/src/views/Configs.vue asset-board/tests/config_groups.test.mjs docs/交接-P2-AD到C.md`，commit message 带 `plan-48`（哈希交付时补记）。
+- 提交：`9da05d7`（plan-48，4 文件 +523 / -53，message 带 `plan-48`）；只 `git add asset-board/web/src/lib/configGroups.js asset-board/web/src/views/Configs.vue asset-board/tests/config_groups.test.mjs docs/交接-P2-AD到C.md`。
