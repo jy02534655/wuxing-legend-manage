@@ -25,9 +25,9 @@
 
 ## 3. dev-board 登记、test_run 与提交
 
-- 计划：`AB-PLAN-77`（`plan_7f971eac-e5bb-4dee-9418-0a9584d7ae91`）开工置 `in_progress`；测试门槛通过且 Bug 闭环后置 `done`（checklist 回填）。
+- 计划：`AB-PLAN-77`（`plan_7f971eac-e5bb-4dee-9418-0a9584d7ae91`）开工置 `in_progress`；测试门槛通过且 Bug 闭环后经 REST PUT 置 **`done`**，checklist 三项回填完成。
 - 脚本：`script_b781d1cc-f564-4047-9082-84804d7f3963` — `node "E:/游戏/我的传奇管理台/asset-board/tests/lock_repro.test.mjs"`（type=integration，timeout=300，tags=[integration,audit]）。
 - 关联：`link_a87398a6-f69c-4bd9-8d1a-4a762a25e362`（regression → `AB-PLAN-77`）。
 - `test_run`：`run_76f39bfe-9890-4fd6-9d5b-10e82d8834c9` **passed / exit_code=0**（2147ms，stdout 46 行，通过 37 / 失败 0）。
 - Bug：`bug_b9f444f7-783a-4a37-91b7-39d9be0fbe34` 经 REST PUT 更新 `title`（勘误）+ `status=fixed` + `fix_info`（含 `test_run` 与提交哈希）。
-- 提交：主提交 **`待回填`**（仅 `git add` 本会话 4 个独占路径：`asset-board/web/package-lock.json`、`asset-board/tests/lock_repro.test.mjs`、`reports/依赖复现验证-2026-12-30.md`、`docs/交接-P2-BI到C.md`；message 内联带 `plan-77` / `AB-PLAN-77` / `AB-REQ-81` / `A183`）；回填哈希的补充提交亦带 `plan-77`。
+- 提交：主提交 **`51dc0d1`**（仅 `git add` 本会话 4 个独占路径：`asset-board/web/package-lock.json`、`asset-board/tests/lock_repro.test.mjs`、`reports/依赖复现验证-2026-12-30.md`、`docs/交接-P2-BI到C.md`；message 内联带 `plan-77` / `AB-PLAN-77` / `AB-REQ-81` / `A183`）；回填哈希的补充提交亦带 `plan-77`。
