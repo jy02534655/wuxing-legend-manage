@@ -24,8 +24,9 @@
             </div>
           </div>
           <div class="actions">
-            <!-- 只读分类不提供删除等写入口 -->
+            <!-- 只读分类不提供删除等写入口，也不提供常用向导 -->
             <DeleteAsset v-if="!readOnlyInfo.readOnly" :asset="asset" :list-path="`/catalog/${category}`" style="margin-right: 8px" />
+            <el-button v-if="!readOnlyInfo.readOnly" type="primary" @click="wizardOpen = true">常用向导</el-button>
             <el-button @click="$router.push(`/catalog/${category}`)">返回列表</el-button>
           </div>
         </div>
@@ -38,8 +39,17 @@
         :closable="false"
         show-icon
         :title="`只读浏览：${readOnlyInfo.reason || '该分类未开放写回'}`"
-        description="只读分类不渲染可写编辑器，无保存 / 发布入口；下方为只读字段与完整 JSON（口径来自 /api/categories 的 read_only 字段）。"
+        description="只读分类不渲染可写编辑器，无保存 / 发布 / 常用向导入口；下方为只读字段与完整 JSON（口径来自 /api/categories 的 read_only 字段）。"
       />
+
+      <el-alert v-if="wizardSaved" class="ro-alert" type="success" :closable="true" show-icon
+        :title="`草稿已保存（未发布）：${wizardSaved.summary}`"
+        description="请到「系统 → 发布回写」确认 diff 并二次确认发布，向导不直接发布、不绕过回归钩子。"
+        @close="wizardSaved = null">
+        <template #default>
+          <el-button type="success" size="small" @click="gotoPublish(wizardSaved.publishAssetId)">去发布</el-button>
+        </template>
+      </el-alert>
 
       <el-row :gutter="12">
         <el-col :span="15">
@@ -77,12 +87,20 @@
     <el-empty v-else-if="!loading" description="未找到该记录">
       <el-button type="primary" @click="$router.push(`/catalog/${category}`)">返回列表</el-button>
     </el-empty>
+
+    <QuickWizard
+      v-if="!readOnlyInfo.readOnly"
+      v-model="wizardOpen"
+      :category="category"
+      :read-only="readOnlyInfo.readOnly"
+      @submitted="onWizardSubmitted"
+    />
   </div>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, mediaUrl } from '../api.js';
 import ObjectEditor from '../components/ObjectEditor.vue';
@@ -90,9 +108,11 @@ import PreviewImage from '../components/PreviewImage.vue';
 import DialogueEntriesEditor from '../components/DialogueEntriesEditor.vue';
 import RefPanel from '../components/RefPanel.vue';
 import DeleteAsset from '../components/DeleteAsset.vue';
+import QuickWizard from '../components/QuickWizard.vue';
 import { catalogImage, readOnlyFieldGroups, resolveReadOnly } from '../lib/catalogCardModel.js';
 
 const route = useRoute();
+const router = useRouter();
 const category = computed(() => route.params.category);
 const asset = ref(null);
 const editor = ref(null);
@@ -102,6 +122,8 @@ const loading = ref(false);
 const tick = ref(0);
 const openGroups = ref([]);
 const openRaw = ref([]);
+const wizardOpen = ref(false);
+const wizardSaved = ref(null);
 
 // 只读判定：/api/categories 的 read_only 字段优先，缺失时回退 /api/categories/:key/editor 的 read_only
 const readOnlyInfo = computed(() => {
@@ -136,6 +158,15 @@ async function load() {
   } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
 }
 function onSaved() { tick.value++; load(); }
+function onWizardSubmitted(payload) {
+  wizardSaved.value = payload;
+  tick.value++;
+  load();
+}
+function gotoPublish(assetId) {
+  if (!assetId) return;
+  router.push({ path: '/system/publish', query: { asset: assetId } });
+}
 
 watch(() => route.params.id, load, { immediate: true });
 </script>
