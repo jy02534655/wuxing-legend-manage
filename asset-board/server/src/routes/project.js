@@ -2,13 +2,26 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { regAll, regGet, regRun, getDb, newId, nowIso } from '../core/db.js';
 import { withProject, badRequest } from './_ctx.js';
 import { importSources, listSources } from '../core/importers/index.js';
 import { indexMedia } from '../core/mediaIndex.js';
 import { snapshot } from '../core/backup.js';
+import { preflight } from '../core/ownershipGuard.js';
+import {
+  acquireWriteLock, acquireWriteLockAsync, releaseWriteLock,
+  idempotencyKeyOf, beginIdempotent, completeIdempotent, abortIdempotent, conflictPayload,
+} from '../core/writeLock.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const r = express.Router();
+
+// 与 routes/import.js 同口径的归属文档与锁目录（可用环境变量覆盖，测试隔离）
+const IMPORT_DOC_PATH = process.env.ASSETBOARD_DOC_PATH
+  || path.resolve(__dirname, '../../../../docs/文件权威源归属.md');
+const IMPORT_LOCKS_DIR = process.env.ASSETBOARD_LOCKS_DIR
+  || path.resolve(__dirname, '../../../../.dev-board/locks');
 
 r.get('/', (req, res) => {
   const list = regAll('SELECT * FROM project ORDER BY created_at').map((p) => {
@@ -45,17 +58,64 @@ r.get('/:id/import-sources', (req, res) => {
   res.json({ success: true, data: listSources(p.path) });
 });
 
-r.post('/:id/import', (req, res) => {
+// CN-R2 收敛：旧导入入口内部转发到合规流程，复用 strict preflight、BS writeLock、幂等键与
+// 显式项目约定（路径 :id 已显式指定项目）。不再绕过 preflight/写锁/项目隔离。
+// 与 routes/import.js 的 POST /api/import 行为对齐：不改 routes/import.js / core/writeLock.js。
+r.post('/:id/import', async (req, res) => {
   const p = regGet('SELECT * FROM project WHERE id = ?', [req.params.id]);
   if (!p) return res.status(404).json({ success: false, errors: [{ field: 'id', message: '项目不存在' }] });
+  const db = getDb(p);
+  const strict = String(req.query.strict || '') === '1';
+  const wantWait = String(req.query.lock_mode || '').toLowerCase() === 'wait' || req.query.wait === '1';
+  let lock = null;
+  let idem = null;
+  let idemDone = false;
   try {
-    const db = getDb(p);
+    try {
+      lock = wantWait
+        ? await acquireWriteLockAsync(p, 'import', {
+          owner: 'POST /api/projects/:id/import', ttlMs: 10 * 60 * 1000,
+          timeoutMs: Number(req.query.lock_timeout_ms) || 10000,
+        })
+        : acquireWriteLock(p, 'import', { owner: 'POST /api/projects/:id/import', ttlMs: 10 * 60 * 1000 });
+    } catch (e) {
+      if (e && e.status === 409) return res.status(409).json(conflictPayload(e));
+      throw e;
+    }
+    const idemKey = idempotencyKeyOf(req);
+    if (idemKey) {
+      const payload = {
+        strict,
+        categories: req.body && Array.isArray(req.body.categories) ? [...req.body.categories] : null,
+      };
+      try { idem = beginIdempotent(p, 'import', idemKey, payload); }
+      catch (e) {
+        if (e && e.status === 409) return res.status(409).json(conflictPayload(e));
+        throw e;
+      }
+      if (idem.replay) return res.json({ success: true, data: { ...idem.result, idempotent_replay: true } });
+    }
+    if (strict) {
+      const report = await preflight({ projectPath: p.path, docPath: IMPORT_DOC_PATH, locksDir: IMPORT_LOCKS_DIR });
+      if (report.conflicts.length) {
+        return res.status(409).json({
+          success: false,
+          errors: report.conflicts.map((c) => ({ field: c.type, message: c.suggestion, paths: c.paths })),
+          data: { conflicts: report.conflicts, ownership: report.ownership },
+        });
+      }
+    }
     const snap = snapshot(p, db, 'pre-import');
     const stats = importSources(p, db, { categories: req.body && req.body.categories });
     const media = indexMedia(p, db);
-    res.json({ success: true, data: { ...stats, media, backup: snap.name } });
+    const data = { ...stats, media, backup: snap.name };
+    if (idem) { completeIdempotent(idem, data); idemDone = true; }
+    res.json({ success: true, data });
   } catch (e) {
-    res.status(500).json({ success: false, errors: [{ field: '', message: String(e && e.message || e) }] });
+    res.status(500).json({ success: false, errors: [{ field: '', message: String((e && e.message) || e) }] });
+  } finally {
+    if (idem && !idemDone) abortIdempotent(idem);
+    if (lock) releaseWriteLock(lock);
   }
 });
 
