@@ -63,7 +63,8 @@
 
 ## 6. 提交与 Bug 台账
 
-- 代码/测试/交接提交：`待回填`（提交 message：`plan-30: L 会话 AB-036 回滚换形修复与 AB-037 5280 33 分类复验`）。
-- AB-036（`bug_5e491f50-6836-4342-b1a9-25bf88d41089`）→ `fixed`，`fix_info` 回填见 dev-board。
-- AB-037（`bug_d970a1ea-01de-416e-870a-c9f034303052`）→ `fixed`，`fix_info` 回填见 dev-board。
+- 代码/测试/交接提交：`f32df1b`（`plan-30: L 会话 AB-036 回滚换形修复与 AB-037 5280 33 分类复验`；后续哈希补记提交见 git log）。
+- AB-036（`bug_5e491f50-6836-4342-b1a9-25bf88d41089`）→ `fixed`，`fix_info` 已含 fix_date/change/files/verify_cmd/verify_result/test_run=`run_58572bc2-ccc1-43cb-9573-1d25b2e495ab`/commit=`f32df1b`。
+- AB-037（`bug_d970a1ea-01de-416e-870a-c9f034303052`）→ `fixed`，`fix_info` 已含 5280 重启前后 28→33/6519 复验、verify_cmd/verify_result/test_run/commit。
+- 计划 AB-PLAN-30 checklist 全勾并置 `done`；AB-PLAN-23 未由本会话改动（E 的交接文档已声明 E-2 完成并提交 `a4b3dd2`）。
 - 未改 `tests/run_all.mjs`、`core/importers/*`、C/D/K 文件及真实游戏仓源文件（测试均在临时副本）。
