@@ -63,6 +63,9 @@
 
 ## 6. 提交与台账回填
 
-- 主提交：待回填（仅 `git add` 本会话 4 个独占文件，commit message 内联 `plan-115` / `AB-067` / `AB-PLAN-115` / `AB-REQ-119` / `A221`）。
-- 回填提交：本交接文档回填主提交哈希与 dev-board 台账真实结果。
-- dev-board 台账回填结果：待回填。
+- 主提交：`72ba4b4`（`feat(security): AB-067 只读分类服务端写拦截 readOnlyGuard + 5201 测试（AB-PLAN-115 / plan-115 / AB-REQ-119 / A221）`；仅 `git add` 本会话 4 个独占文件：`asset-board/server/src/core/readOnlyGuard.js`、`asset-board/server/src/routes/assets.js`、`asset-board/tests/read_only_guard.test.mjs`、`docs/交接-P2-CU到C.md`，`git show --stat` 确认 4 files changed / 483 insertions / 1 deletion，无混入并行会话文件）。
+- 回填提交：本交接文档回填主提交哈希与台账状态（`docs(handoff): CU 交接回填主提交哈希 72ba4b4（plan-115 / AB-067）`）。
+- dev-board 台账回填结果（真实记录，未直改库）：
+  - `[AB-067]`（`bug_4a7af3e1-fc7e-46c5-a26f-60092b723f88`）→ **`fixed`**，`fix_info` 已写入 `fix_date=2026-12-30` / `commit=72ba4b4` / `plan_ref=AB-PLAN-115 / AB-REQ-119 / A221` / 涉及文件 / 改动摘要 / 验证命令与真实结果（含 `run_025424da-62e1-4742-ad34-70973e9964d0` passed 97/0，及 consistency 3 条既有失败如实记录）。
+  - `AB-PLAN-115`（`plan_4f8a18ed-695d-4cf0-8862-4956151050cb`）→ **`done`**，`config.checklist` 3 项已置 ☑，测试门槛由 `run_025424da-62e1-4742-ad34-70973e9964d0`（passed）满足；脚本 `script_0fdda88f-9b0d-437e-be89-ea710dc746ef` 已登记并关联 `link_919cf607-42af-40d0-9788-0bd1e7e05f2c`（`source_type=plan`，`relation_type=verify`）。
+  - `A221` → **已验证（2026-12-30；`run_025424da-62e1-4742-ad34-70973e9964d0` passed；AB-PLAN-115 / AB-REQ-119 / AB-067 fixed；11 只读全集 POST/PUT/DELETE/batch 均 403+read_only_reason，可写零回归；commit 72ba4b4；交接 docs/交接-P2-CU到C.md）**（dev-board 自动回写共享文件 `docs/验收清单.md`，按分工不随本会话提交，请 C 统一纳入）。
