@@ -30,6 +30,18 @@
       </div>
     </el-card>
 
+    <!-- 六态占位（AB-PLAN-118 / CX）：加载失败 / 离线 / 无权限 → 可重试；文案统一走 stateModels.STATE_TEXT -->
+    <StatePlaceholder
+      v-if="loadError"
+      :state="errorState"
+      size="full"
+      :title="errorTitle"
+      :error="errorText(loadError)"
+      :retry="true"
+      @retry="load"
+    />
+
+    <template v-else>
     <el-card v-if="selected" shadow="never" class="mb detail-card">
       <template #header>
         <div class="row">
@@ -82,6 +94,7 @@
         small
       />
     </div>
+    </template>
   </div>
 </template>
 
@@ -89,7 +102,9 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api } from '../api.js';
+import StatePlaceholder from '../components/StatePlaceholder.vue';
 import { getProjectId } from '../lib/project.js';
+import { STATE, STATE_TEXT, stateFromError, errorText } from '../lib/stateModels.js';
 
 // <pure-helpers>
 function changeValueText(v) {
@@ -221,6 +236,7 @@ function filterChangeRows(rows, filters = {}) {
 
 const rows = ref([]);
 const loading = ref(false);
+const loadError = ref(null);
 const entity = ref('');
 const action = ref('');
 const keyword = ref('');
@@ -245,6 +261,9 @@ const pagedRows = computed(() => {
 });
 const selectedDiff = computed(() => summarizeChanges(selected.value ? selected.value.changes : null));
 const hasActiveFilter = computed(() => !!(entity.value || action.value || keyword.value || (Array.isArray(dateRange.value) && dateRange.value.length)));
+// 六态（AB-PLAN-118 / CX）：403→forbidden / 断网→offline / 5xx→error，统一走 CF stateModels
+const errorState = computed(() => (loadError.value ? stateFromError(loadError.value) : STATE.ERROR));
+const errorTitle = computed(() => STATE_TEXT[errorState.value] || STATE_TEXT[STATE.ERROR]);
 
 const fmtTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—');
 const rowClass = ({ row }) => (selected.value && row && row.id === selected.value.id ? 'row-selected' : '');
@@ -265,6 +284,7 @@ watch(filtered, (list) => {
 
 async function load() {
   loading.value = true;
+  loadError.value = null;
   try {
     const pid = getProjectId();
     if (!pid) { rows.value = []; entities.value = []; selected.value = null; return; }
@@ -275,7 +295,7 @@ async function load() {
     rows.value = list || [];
     entities.value = (ents || []).map((x) => x.entity);
     if (selected.value) selected.value = rows.value.find((r) => r.id === selected.value.id) || null;
-  } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
+  } catch (e) { loadError.value = e; ElMessage.error(e.message); } finally { loading.value = false; }
 }
 onMounted(load);
 </script>

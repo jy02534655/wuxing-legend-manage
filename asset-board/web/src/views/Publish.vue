@@ -1,5 +1,16 @@
 <template>
   <div>
+    <!-- 六态占位（AB-PLAN-118 / CX）：加载失败 / 离线 / 无权限 → 可重试；文案统一走 stateModels.STATE_TEXT -->
+    <StatePlaceholder
+      v-if="loadError"
+      :state="errorState"
+      size="full"
+      :title="errorTitle"
+      :error="errorText(loadError)"
+      :retry="true"
+      @retry="load"
+    />
+    <div v-if="!loadError">
     <el-card shadow="never" class="mb">
       <el-alert v-if="assetScope" type="info" :closable="false" show-icon style="margin-bottom: 10px"
         :title="`仅处理单个资产：${assetScopeLabel}（来自卡片/详情弹窗「去发布」预选）`">
@@ -19,6 +30,24 @@
       <el-alert v-if="diff && diff.blocked && diff.blocked.length" type="warning" :closable="false" style="margin-top: 10px"
         :title="`只读 / 受限分类（${blockedGroups.map((g) => g.category).join('、')}）不参与发布，已从可发布列表分离；真实原因见下方分组`" show-icon />
     </el-card>
+
+    <!-- 409 冲突提示（AB-PLAN-118 / CX）：发布互斥锁 / 回滚外部漂移冲突，本次不写入任何文件 -->
+    <el-alert v-if="conflict" type="warning" :closable="false" show-icon class="mb conflict-alert" data-conflict="409"
+      :title="`发布冲突（409）：${conflict.message}`">
+      <div class="row">
+        <span class="hint">{{ conflict.code === 'rollback_conflict' ? '回滚被拒绝：源文件在发布后被外部改动（外部漂移），默认不覆盖；请核对冲突文件后重试或人工处理。' : '另一个发布任务正在进行（发布互斥锁），本次未写入任何文件；请等待其完成后刷新待发布变更并重试。' }}</span>
+        <el-button size="small" @click="load">刷新待发布变更</el-button>
+      </div>
+    </el-alert>
+
+    <!-- 只读 / 禁止写回分类统一占位（readonly_blocked，不阻断只读 diff 预览） -->
+    <StatePlaceholder
+      v-if="readonlyBlocked.blocked"
+      :state="STATE.READONLY_BLOCKED"
+      :title="STATE_TEXT[STATE.READONLY_BLOCKED]"
+      :description="readonlyBlocked.reason"
+      class="mb"
+    />
 
     <el-alert v-if="failedJob" type="error" :closable="false" show-icon class="mb"
       :title="`发布后回归未通过（发布记录 ${failedJob.id}）：退出码 ${failedJob.verify.exit_code ?? '?'}${failedJob.verify.timed_out ? '（超时）' : ''}`">
@@ -170,6 +199,7 @@
         </el-table-column>
       </el-table>
     </el-card>
+    </div>
   </div>
 </template>
 
@@ -178,8 +208,10 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
+import StatePlaceholder from '../components/StatePlaceholder.vue';
 import { summarizeRemoved, removedConfirmText, buildPublishScope } from '../lib/publishScope.js';
 import { formatJobStats } from '../lib/publishStats.js';
+import { STATE, STATE_TEXT, stateFromError, errorText } from '../lib/stateModels.js';
 
 // <pure-helpers>
 const VERIFY_STATUS_TEXT = Object.freeze({ passed: '回归通过', failed: '回归未通过', running: '回归中', skipped: '已跳过' });
@@ -251,10 +283,16 @@ function groupBlocked(blocked) {
     const key = String((b && b.category) || 'unknown');
     if (!map.has(key)) map.set(key, { category: key, count: 0, reasons: [], items: [] });
     const g = map.get(key);
-    g.count += 1;
+    // AB-057：后端全局 diff 的 blocked 为按分类汇总（带 count/items）；旧版明细逐条无 count，按 1 计
+    const weight = Number(b && b.count);
+    g.count += Number.isFinite(weight) && weight > 0 ? weight : 1;
     const reason = String((b && b.reason) || '只读分类，不参与发布写回');
     if (!g.reasons.includes(reason)) g.reasons.push(reason);
-    g.items.push({ asset_id: b && b.asset_id, biz_key: b && b.biz_key, name: b && b.name });
+    if (b && Array.isArray(b.items)) {
+      for (const it of b.items) g.items.push({ asset_id: it && it.asset_id, biz_key: it && it.biz_key, name: it && it.name });
+    } else {
+      g.items.push({ asset_id: b && b.asset_id, biz_key: b && b.biz_key, name: b && b.name });
+    }
   }
   return [...map.values()].sort((a, b) => b.count - a.count || a.category.localeCompare(b.category));
 }
@@ -317,6 +355,9 @@ const allowRestore = ref(false);
 const removed = computed(() => summarizeRemoved(diff.value ? diff.value.removed_in_source : null));
 const publishing = ref(false);
 const verifying = ref('');
+const loadError = ref(null);
+// 409 冲突（publish_conflict 发布互斥锁 / rollback_conflict 回滚外部漂移）：只提示，不自动重试、不绕过
+const conflict = ref(null);
 
 const blockedGroups = computed(() => groupBlocked(diff.value ? diff.value.blocked : []));
 const blockedCount = computed(() => blockedGroups.value.reduce((n, g) => n + g.count, 0));
@@ -362,6 +403,26 @@ const scopeBlockedReasons = computed(() => {
 
 // 最近一次「已发布但回归失败」的任务：红色横幅 + 一键回滚（§6.7）
 const failedJob = computed(() => jobs.value.find((j) => j.type === 'publish' && j.status === 'done' && j.verify_status === 'failed'));
+
+// 六态（AB-PLAN-118 / CX）：403→forbidden / 断网→offline / 5xx→error，统一走 CF stateModels
+const errorState = computed(() => (loadError.value ? stateFromError(loadError.value) : STATE.ERROR));
+const errorTitle = computed(() => STATE_TEXT[errorState.value] || STATE_TEXT[STATE.ERROR]);
+// 只读 / 禁止写回分类统一占位（readonly_blocked）：不进入可发布变更、不写回源文件
+const readonlyBlocked = computed(() => {
+  if (scopeBlockedReasons.value.length) return { blocked: true, reason: `该资产所属分类只读 / 禁止写回：${scopeBlockedReasons.value.join('；')}` };
+  if (blockedGroups.value.length) return { blocked: true, reason: `只读 / 禁止写回分类 ${blockedGroups.value.length} 个（${blockedCount.value} 条资产）不参与发布写回，已从可发布列表分离；真实原因见下方分组` };
+  return { blocked: false, reason: '' };
+});
+
+// 409 冲突归类：仅在服务端明确返回 409 时记录，不伪造、不吞掉原始错误提示
+function markConflict(e) {
+  if (!e || typeof e !== 'object' || Number(e.status) !== 409) return;
+  conflict.value = {
+    status: 409,
+    code: e.code === 'rollback_conflict' ? 'rollback_conflict' : 'publish_conflict',
+    message: String(e.message || '发布冲突：另一个发布任务正在进行'),
+  };
+}
 
 let pollTimer = null;
 function pollVerify() {
@@ -411,11 +472,13 @@ function clearScope() {
 }
 
 async function load() {
+  loadError.value = null;
   try {
     const body = assetScope.value ? { asset_ids: [assetScope.value] } : {};
     diff.value = await api('/publish/diff', { method: 'POST', body });
     jobs.value = await api('/publish/jobs');
-  } catch (e) { ElMessage.error(e.message); }
+    conflict.value = null;
+  } catch (e) { loadError.value = e; ElMessage.error(e.message); }
 }
 
 async function doPublish(scope, label) {
@@ -441,7 +504,7 @@ async function doPublish(scope, label) {
     else ElMessage.success(`发布成功：${r.stats.files} 个文件 / ${r.stats.changes} 处变更，job ${r.job_id}`);
     await load();
     pollVerify();
-  } catch (e) { ElMessage.error(e.message); } finally { publishing.value = false; }
+  } catch (e) { markConflict(e); ElMessage.error(e.message); } finally { publishing.value = false; }
 }
 
 function publishAll() {
@@ -456,7 +519,7 @@ async function rollback(row) {
     const r = await api(`/publish/${row.id}/rollback`, { method: 'POST', body: {} });
     ElMessage.success(`已恢复 ${r.restored.length} 个文件`);
     await load();
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message || String(e)); }
+  } catch (e) { if (e !== 'cancel') { markConflict(e); ElMessage.error(e.message || String(e)); } }
 }
 
 watch(assetScope, (n, o) => { if (n !== o) load(); });
@@ -486,4 +549,5 @@ onMounted(load);
 .rep code { font-size: 12px; }
 .tail { background: #1f2329; color: #d4d4d4; padding: 8px; border-radius: 4px; max-height: 200px; overflow: auto; font-size: 11px; white-space: pre-wrap; margin: 6px 0 0; }
 .blocked-card { border-left: 3px solid var(--warning); }
+.conflict-alert { border-left: 3px solid var(--warning); }
 </style>

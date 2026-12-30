@@ -29,6 +29,40 @@
       <span class="hint">主数据来自运行期 original/monsters.json（410），演示层 mob_wolf_01 标「演示」；缺头像显示占位，不伪造。</span>
     </div>
 
+    <!-- 只读分类统一占位（readonly_blocked，不阻断只读浏览；来源 /api/categories/monster/editor 动态字段） -->
+    <StatePlaceholder
+      v-if="readonlyBlocked.blocked"
+      :state="STATE.READONLY_BLOCKED"
+      :title="STATE_TEXT[STATE.READONLY_BLOCKED]"
+      :description="readonlyBlocked.reason || STATE_SUGGESTION[STATE.READONLY_BLOCKED]"
+      class="state-banner"
+    />
+
+    <!-- 六态占位（AB-PLAN-118 / CX）：loading / error(retry) / empty 统一走 CF 基座 -->
+    <StatePlaceholder
+      v-if="loading && !items.length"
+      :state="STATE.LOADING"
+      size="full"
+      :title="STATE_TEXT[STATE.LOADING]"
+    />
+    <StatePlaceholder
+      v-else-if="loadError"
+      :state="errorState"
+      size="full"
+      :title="errorTitle"
+      :error="errorText(loadError)"
+      :retry="true"
+      @retry="load"
+    />
+    <StatePlaceholder
+      v-else-if="!items.length"
+      :state="STATE.EMPTY"
+      size="full"
+      :title="STATE_TEXT[STATE.EMPTY]"
+      :description="emptyDesc"
+    />
+
+    <template v-else>
     <CardGrid
       v-if="view === 'card'"
       :items="items"
@@ -87,6 +121,7 @@
         <el-pagination :current-page="page" :page-size="60" :total="total" layout="total, prev, pager, next, jumper" background @current-change="onPageChange" />
       </div>
     </template>
+    </template>
 
     <AssetCreateDialog v-model="createOpen" category="monster" @created="onCreated" />
 
@@ -129,10 +164,15 @@ import { ElMessage } from 'element-plus';
 import { api, qs } from '../api.js';
 import AssetCreateDialog from '../components/AssetCreateDialog.vue';
 import CardGrid from '../components/CardGrid.vue';
+import StatePlaceholder from '../components/StatePlaceholder.vue';
 import DetailDialog from '../components/DetailDialog.vue';
 import PreviewImage from '../components/PreviewImage.vue';
 import MonsterDetailPanel from '../components/panels/MonsterDetailPanel.vue';
 import { buildBadges, emptyStateText } from '../lib/cardModels.js';
+import { isInlineEditBlocked } from '../lib/inlineEdit.js';
+import {
+  STATE, STATE_TEXT, STATE_SUGGESTION, stateFromError, errorText,
+} from '../lib/stateModels.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -151,6 +191,8 @@ const total = ref(0);
 const facets = ref({ groups: [], sources: { runtime: 0, merged: 0, demo: 0 }, missing_image: 0, boss: 0 });
 const meta = ref(null);
 const loading = ref(false);
+const loadError = ref(null);
+const readOnlyMap = ref({});
 const createOpen = ref(false);
 
 const dialogOpen = ref(false);
@@ -169,6 +211,18 @@ const tabs = [
 ];
 
 const empty = computed(() => emptyStateText({ meta: meta.value, q: q.value.trim(), group: '', total: total.value }));
+// 六态（AB-PLAN-118 / CX）：错误态走 stateModels.stateFromError（403→forbidden / 断网→offline / 5xx→error）
+const errorState = computed(() => (loadError.value ? stateFromError(loadError.value) : STATE.ERROR));
+const errorTitle = computed(() => STATE_TEXT[errorState.value] || STATE_TEXT[STATE.ERROR]);
+const readonlyBlocked = computed(() => {
+  const ro = isInlineEditBlocked(readOnlyMap.value.monster);
+  return { blocked: !!ro.blocked, reason: ro.blocked ? String(ro.reason || '') : '' };
+});
+const emptyDesc = computed(() => {
+  const t = String(empty.value.title || '').trim();
+  const h = String(empty.value.hint || '').trim();
+  return [t && t !== STATE_TEXT[STATE.EMPTY] ? t : '', h].filter(Boolean).join('；') || STATE_SUGGESTION[STATE.EMPTY];
+});
 const dialogTitle = computed(() => detail.value?.card?.title || (detailLoading.value ? '加载中…' : '怪物详情'));
 const dialogSubtitle = computed(() => {
   const c = detail.value?.card;
@@ -206,6 +260,7 @@ function applyUrl() {
 
 async function load() {
   loading.value = true;
+  loadError.value = null;
   try {
     const d = await api('/domain/monsters' + qs({
       boss: bossOnly.value ? '1' : '',
@@ -222,6 +277,7 @@ async function load() {
     meta.value = d.meta || null;
     if (d.page && d.page !== page.value) page.value = d.page;
   } catch (e) {
+    loadError.value = e;
     ElMessage.error(e.message);
     items.value = [];
     total.value = 0;
@@ -318,6 +374,8 @@ watch(() => route.query.detailAsset, (v) => { if (v) resolveDetailAsset(String(v
 
 onMounted(() => {
   load();
+  // 只读口径由后端动态下发（怪物 .tres 源未开放写回时 read_only=true），不硬编码分类清单
+  api('/categories/monster/editor').then((m) => { readOnlyMap.value = { monster: m }; }).catch(() => {});
   const qDetail = route.query.detail ? String(route.query.detail) : '';
   const qAsset = route.query.detailAsset ? String(route.query.detailAsset) : '';
   if (qDetail) {
@@ -339,5 +397,6 @@ onMounted(() => {
 .mini { width: 36px; height: 36px; }
 .mini :deep(.preview-image) { width: 36px; height: 36px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 10px; }
+.state-banner { margin-bottom: 10px; }
 :deep(.clickable) { cursor: pointer; }
 </style>

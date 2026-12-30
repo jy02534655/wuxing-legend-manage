@@ -1,5 +1,16 @@
 <template>
-  <div class="config-layout">
+  <div>
+    <!-- 六态占位（AB-PLAN-118 / CX）：加载失败 / 离线 / 无权限 → 可重试；文案统一走 stateModels.STATE_TEXT -->
+    <StatePlaceholder
+      v-if="loadError"
+      :state="errorState"
+      size="full"
+      :title="errorTitle"
+      :error="errorText(loadError)"
+      :retry="true"
+      @retry="load"
+    />
+    <div v-else class="config-layout">
     <el-card shadow="never" class="group-nav">
       <div class="group-nav__title">业务分组</div>
       <button type="button" class="group-nav__item" :class="{ active: !group }" @click="group = ''">
@@ -138,6 +149,7 @@
         <el-button @click="previewOpen = false">关闭</el-button>
       </template>
     </el-dialog>
+    </div>
   </div>
 </template>
 
@@ -145,9 +157,11 @@
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
+import StatePlaceholder from '../components/StatePlaceholder.vue';
 import {
   UNGROUPED_KEY, buildGroupNav, groupInfoOf, labelOf, descriptionOf,
 } from '../lib/configGroups.js';
+import { STATE, STATE_TEXT, stateFromError, errorText } from '../lib/stateModels.js';
 
 // <pure-helpers>
 // 可发布口径由后端下发（JSON 配置源 + .tres 数值表），前端不再硬编码清单
@@ -187,6 +201,7 @@ function formatConfigValue(v) {
 // </pure-helpers>
 
 const loading = ref(false);
+const loadError = ref(null);
 const q = ref('');
 const group = ref('');
 const allItems = ref([]);
@@ -218,6 +233,9 @@ const items = computed(() => {
   return scoped;
 });
 const groupNav = computed(() => buildGroupNav(allItems.value));
+// 六态（AB-PLAN-118 / CX）：403→forbidden / 断网→offline / 5xx→error，统一走 CF stateModels
+const errorState = computed(() => (loadError.value ? stateFromError(loadError.value) : STATE.ERROR));
+const errorTitle = computed(() => STATE_TEXT[errorState.value] || STATE_TEXT[STATE.ERROR]);
 
 const short = (v) => {
   const s = typeof v === 'string' ? v : JSON.stringify(v);
@@ -244,11 +262,12 @@ function resetEdit() {
 
 async function load() {
   loading.value = true;
+  loadError.value = null;
   try {
     // 全量加载后在本地按业务组/关键词筛选（配置项 330 条以内；分组导航不会因筛选丢失）
     const d = await api('/configs?limit=500');
     allItems.value = d.items || [];
-  } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
+  } catch (e) { loadError.value = e; ElMessage.error(e.message); } finally { loading.value = false; }
 }
 
 async function loadHistory(key) {

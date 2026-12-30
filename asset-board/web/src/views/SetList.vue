@@ -60,6 +60,40 @@
       <span class="hint">套装本期只读；成员可跳转到对应道具弹窗（R 层 original_item），反向从道具的「所属套装」chip 跳回。</span>
     </div>
 
+    <!-- 只读分类统一占位（readonly_blocked，不阻断只读浏览；来源 /api/categories/equip_set/editor 动态字段） -->
+    <StatePlaceholder
+      v-if="readonlyBlocked.blocked"
+      :state="STATE.READONLY_BLOCKED"
+      :title="STATE_TEXT[STATE.READONLY_BLOCKED]"
+      :description="readonlyBlocked.reason || STATE_SUGGESTION[STATE.READONLY_BLOCKED]"
+      class="state-banner"
+    />
+
+    <!-- 六态占位（AB-PLAN-118 / CX）：loading / error(retry) / empty 统一走 CF 基座 -->
+    <StatePlaceholder
+      v-if="loading && !records.length"
+      :state="STATE.LOADING"
+      size="full"
+      :title="STATE_TEXT[STATE.LOADING]"
+    />
+    <StatePlaceholder
+      v-else-if="loadError"
+      :state="errorState"
+      size="full"
+      :title="errorTitle"
+      :error="errorText(loadError)"
+      :retry="true"
+      @retry="load"
+    />
+    <StatePlaceholder
+      v-else-if="!items.length"
+      :state="STATE.EMPTY"
+      size="full"
+      :title="STATE_TEXT[STATE.EMPTY]"
+      :description="emptyDesc"
+    />
+
+    <template v-else>
     <CardGrid
       v-if="view === 'card'"
       :items="items"
@@ -116,6 +150,7 @@
         <el-pagination :current-page="pageInfo.page" :page-size="PAGE_SIZE" :total="total" layout="total, prev, pager, next, jumper" background @current-change="onPageChange" />
       </div>
     </template>
+    </template>
 
     <DetailDialog
       v-model="dialogOpen"
@@ -156,11 +191,16 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, qs } from '../api.js';
 import CardGrid from '../components/CardGrid.vue';
+import StatePlaceholder from '../components/StatePlaceholder.vue';
 import DetailDialog from '../components/DetailDialog.vue';
 import PreviewImage from '../components/PreviewImage.vue';
 import SetDetailPanel from '../components/panels/SetDetailPanel.vue';
 import { buildBadges, emptyStateText } from '../lib/cardModels.js';
+import { isInlineEditBlocked } from '../lib/inlineEdit.js';
 import { countMissing, filterMissing } from '../lib/missingFilter.js';
+import {
+  STATE, STATE_TEXT, STATE_SUGGESTION, stateFromError, errorText,
+} from '../lib/stateModels.js';
 import {
   PAGE_SIZE,
   buildSetRecords,
@@ -194,6 +234,8 @@ const itemsLoaded = ref(false);
 const serverTotal = ref(0);
 const meta = ref(null);
 const loading = ref(false);
+const loadError = ref(null);
+const setEditor = ref(null);
 
 const dialogOpen = ref(false);
 const detailUid = ref('');
@@ -255,12 +297,14 @@ async function fetchItemIdSet() {
 
 async function load() {
   loading.value = true;
+  loadError.value = null;
   try {
     const res = await fetchAllSetCards();
     cards.value = res.cards;
     serverTotal.value = res.total;
     meta.value = { imported: (res.total || 0) > 0 };
   } catch (e) {
+    loadError.value = e;
     ElMessage.error(e.message);
     cards.value = [];
     serverTotal.value = 0;
@@ -334,6 +378,19 @@ const empty = computed(() => {
     return { title: '没有匹配的套装', hint: '可调整职业 / 部件数 / 加成属性 / 成员完整性 / 只看缺图筛选，或点击「重置筛选」' };
   }
   return emptyStateText({ meta: meta.value, q: filters.value.q, group: '', total: total.value });
+});
+// 六态（AB-PLAN-118 / CX）：错误态走 stateModels.stateFromError（403→forbidden / 断网→offline / 5xx→error）
+const errorState = computed(() => (loadError.value ? stateFromError(loadError.value) : STATE.ERROR));
+const errorTitle = computed(() => STATE_TEXT[errorState.value] || STATE_TEXT[STATE.ERROR]);
+const readonlyBlocked = computed(() => {
+  if (!setEditor.value) return { blocked: true, reason: '套装本期只读：equip_set 未开放写回，列表与详情仅提供只读浏览' };
+  const ro = isInlineEditBlocked(setEditor.value);
+  return { blocked: !!ro.blocked, reason: ro.blocked ? String(ro.reason || '') : '' };
+});
+const emptyDesc = computed(() => {
+  const t = String(empty.value.title || '').trim();
+  const h = String(empty.value.hint || '').trim();
+  return [t && t !== STATE_TEXT[STATE.EMPTY] ? t : '', h].filter(Boolean).join('；') || STATE_SUGGESTION[STATE.EMPTY];
 });
 const dialogTitle = computed(() => detail.value?.name || detail.value?.card?.title || (detailLoading.value ? '加载中…' : '套装详情'));
 const dialogSubtitle = computed(() => detail.value?.card?.subtitle || '');
@@ -422,6 +479,8 @@ watch(() => route.query.detail, (v) => {
 
 onMounted(() => {
   load();
+  // 只读口径由后端动态下发（/api/categories/equip_set/editor 的 read_only）；拉取失败时保持只读默认提示
+  api('/categories/equip_set/editor').then((m) => { setEditor.value = m; }).catch(() => {});
   const qDetail = route.query.detail ? String(route.query.detail) : '';
   if (qDetail) {
     dialogOpen.value = true;
@@ -446,6 +505,7 @@ onMounted(() => {
 .mini { width: 36px; height: 36px; }
 .mini :deep(.preview-image) { width: 36px; height: 36px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 10px; }
+.state-banner { margin-bottom: 10px; }
 .footer-hint { margin-left: 10px; }
 :deep(.clickable) { cursor: pointer; }
 </style>

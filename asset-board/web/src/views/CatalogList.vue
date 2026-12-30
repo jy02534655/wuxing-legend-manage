@@ -39,11 +39,45 @@
       description="只读分类不提供新建 / 编辑 / 保存入口，发布页同样标记为 blocked（与后端 blocked 口径一致）。"
     />
 
+    <!-- 只读分类统一占位（readonly_blocked，保留上方既有只读提示，不阻断只读浏览） -->
+    <StatePlaceholder
+      v-if="readonlyBlocked.blocked"
+      :state="STATE.READONLY_BLOCKED"
+      :title="STATE_TEXT[STATE.READONLY_BLOCKED]"
+      :description="readonlyBlocked.reason || STATE_SUGGESTION[STATE.READONLY_BLOCKED]"
+      class="state-banner"
+    />
+
     <!-- 成就 8 表合并入口：内部页签切换 -->
     <el-tabs v-if="isAchievement" v-model="activeCat" class="ach-tabs" @tab-change="onAchTabChange">
       <el-tab-pane v-for="t in achTabs" :key="t.key" :name="t.key" :label="`${t.name}（${t.count}）`" />
     </el-tabs>
 
+    <!-- 六态占位（AB-PLAN-118 / CX）：loading / error(retry) / empty 统一走 CF 基座 -->
+    <StatePlaceholder
+      v-if="loading && !rows.length"
+      :state="STATE.LOADING"
+      size="full"
+      :title="STATE_TEXT[STATE.LOADING]"
+    />
+    <StatePlaceholder
+      v-else-if="loadError"
+      :state="errorState"
+      size="full"
+      :title="errorTitle"
+      :error="errorText(loadError)"
+      :retry="true"
+      @retry="load"
+    />
+    <StatePlaceholder
+      v-else-if="view === 'card' ? !cards.length : !rows.length"
+      :state="STATE.EMPTY"
+      size="full"
+      :title="STATE_TEXT[STATE.EMPTY]"
+      :description="emptyDesc"
+    />
+
+    <template v-else>
     <!-- 卡片视图（复用 CardGrid / AssetCard / PreviewImage；缺图显式占位） -->
     <CardGrid
       v-if="view === 'card'"
@@ -88,6 +122,7 @@
       <div class="pager">
         <el-pagination v-model:current-page="page" :page-size="limit" :total="total" layout="prev, pager, next, jumper" @current-change="onPageChange" />
       </div>
+    </template>
     </template>
 
     <!-- 新建：只读分类不挂载（且 AssetCreateDialog 自身对 read_only 兜底禁提交） -->
@@ -162,6 +197,7 @@ import { ElMessage } from 'element-plus';
 import { api, qs, mediaUrl } from '../api.js';
 import AssetCreateDialog from '../components/AssetCreateDialog.vue';
 import CardGrid from '../components/CardGrid.vue';
+import StatePlaceholder from '../components/StatePlaceholder.vue';
 import DetailDialog from '../components/DetailDialog.vue';
 import ObjectEditor from '../components/ObjectEditor.vue';
 import PreviewImage from '../components/PreviewImage.vue';
@@ -178,6 +214,9 @@ import {
   VIEW_STORAGE_KEY,
 } from '../lib/catalogCardModel.js';
 import { countMissing, filterMissing } from '../lib/missingFilter.js';
+import {
+  STATE, STATE_TEXT, STATE_SUGGESTION, stateFromError, errorText,
+} from '../lib/stateModels.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -191,6 +230,7 @@ const total = ref(0);
 const page = ref(Math.max(Number(route.query.page) || 1, 1));
 const limit = ref(50);
 const loading = ref(false);
+const loadError = ref(null);
 const q = ref(String(route.query.q || ''));
 // 缺图筛选（AB-PLAN-50）：卡片视图专用；计数口径 = 当前页（服务端分页未提供缺图筛选参数）
 const missingOnly = ref(route.query.missing === '1' || route.query.missing === 'true');
@@ -270,6 +310,18 @@ const empty = computed(() => {
 });
 const emptyText = computed(() => empty.value.title);
 const emptyHint = computed(() => empty.value.hint);
+// 六态（AB-PLAN-118 / CX）：错误态走 stateModels.stateFromError（403→forbidden / 断网→offline / 5xx→error）
+const errorState = computed(() => (loadError.value ? stateFromError(loadError.value) : STATE.ERROR));
+const errorTitle = computed(() => STATE_TEXT[errorState.value] || STATE_TEXT[STATE.ERROR]);
+const readonlyBlocked = computed(() => ({
+  blocked: !!readOnlyInfo.value.readOnly,
+  reason: String(readOnlyInfo.value.reason || ''),
+}));
+const emptyDesc = computed(() => {
+  const t = String(empty.value.title || '').trim();
+  const h = String(empty.value.hint || '').trim();
+  return [t && t !== STATE_TEXT[STATE.EMPTY] ? t : '', h].filter(Boolean).join('；') || STATE_SUGGESTION[STATE.EMPTY];
+});
 
 const detailReadOnly = computed(() => {
   const d = detail.value;
@@ -316,6 +368,7 @@ function applyUrl() {
 async function load() {
   if (!activeCat.value) return;
   loading.value = true;
+  loadError.value = null;
   try {
     const filter = {};
     for (const [k, v] of Object.entries(filterVals)) if (v !== '' && v !== null && v !== undefined) filter[k] = v;
@@ -326,7 +379,7 @@ async function load() {
     }));
     rows.value = d.items || [];
     total.value = d.total || 0;
-  } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
+  } catch (e) { loadError.value = e; ElMessage.error(e.message); } finally { loading.value = false; }
 }
 function reload() { page.value = 1; applyUrl(); load(); }
 // 缺图筛选变化：回到第 1 页重取当前页结果（计数口径 = 当前页）
@@ -505,6 +558,8 @@ if (route.params.category === 'achievement') {
 .pager { display: flex; justify-content: flex-end; margin-top: 10px; }
 .ach-tabs { margin-bottom: 8px; }
 .ro-alert { margin-bottom: 10px; }
+.ro-state { margin-bottom: 10px; }
+.state-banner { margin-bottom: 10px; }
 .ro-group { margin-bottom: 8px; }
 .ro-count { margin-left: 8px; color: var(--text-secondary); font-size: 12px; }
 .hint { color: var(--text-secondary); font-size: 12px; }

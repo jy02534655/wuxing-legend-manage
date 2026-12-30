@@ -8,7 +8,41 @@
       <span class="total">共 {{ total }} 位 NPC</span>
     </div>
 
+    <!-- 只读分类统一占位（readonly_blocked，不阻断只读浏览；来源 /api/categories/npc/editor 动态字段） -->
+    <StatePlaceholder
+      v-if="readonlyBlocked.blocked"
+      :state="STATE.READONLY_BLOCKED"
+      :title="STATE_TEXT[STATE.READONLY_BLOCKED]"
+      :description="readonlyBlocked.reason || STATE_SUGGESTION[STATE.READONLY_BLOCKED]"
+      class="state-banner"
+    />
+
+    <!-- 六态占位（AB-PLAN-118 / CX）：loading / error(retry) / empty 统一走 CF 基座 -->
+    <StatePlaceholder
+      v-if="loading && !items.length"
+      :state="STATE.LOADING"
+      size="full"
+      :title="STATE_TEXT[STATE.LOADING]"
+    />
+    <StatePlaceholder
+      v-else-if="loadError"
+      :state="errorState"
+      size="full"
+      :title="errorTitle"
+      :error="errorText(loadError)"
+      :retry="true"
+      @retry="load"
+    />
+    <StatePlaceholder
+      v-else-if="!items.length"
+      :state="STATE.EMPTY"
+      size="full"
+      :title="STATE_TEXT[STATE.EMPTY]"
+      :description="emptyDesc"
+    />
+
     <CardGrid
+      v-else
       :items="items"
       :loading="loading"
       :total="total"
@@ -60,9 +94,14 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, qs } from '../api.js';
 import CardGrid from '../components/CardGrid.vue';
+import StatePlaceholder from '../components/StatePlaceholder.vue';
 import DetailDialog from '../components/DetailDialog.vue';
 import NpcDetailPanel from '../components/panels/NpcDetailPanel.vue';
 import { buildBadges } from '../lib/cardModels.js';
+import { isInlineEditBlocked } from '../lib/inlineEdit.js';
+import {
+  STATE, STATE_TEXT, STATE_SUGGESTION, stateFromError, errorText,
+} from '../lib/stateModels.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -74,7 +113,18 @@ const items = ref([]);
 const total = ref(0);
 const facets = ref({ missing_image: 0 });
 const loading = ref(false);
+const loadError = ref(null);
+const readOnlyMap = ref({});
 const maps = ref({});
+
+// 六态（AB-PLAN-118 / CX）：错误态走 stateModels.stateFromError（403→forbidden / 断网→offline / 5xx→error）
+const errorState = computed(() => (loadError.value ? stateFromError(loadError.value) : STATE.ERROR));
+const errorTitle = computed(() => STATE_TEXT[errorState.value] || STATE_TEXT[STATE.ERROR]);
+const readonlyBlocked = computed(() => {
+  const ro = isInlineEditBlocked(readOnlyMap.value.npc);
+  return { blocked: !!ro.blocked, reason: ro.blocked ? String(ro.reason || '') : '' };
+});
+const emptyDesc = computed(() => '请到 系统 → 导入与备份 执行导入，或调整搜索 / 只看缺图筛选');
 
 function syncQuery(extra = {}) {
   const query = {};
@@ -87,12 +137,13 @@ function onPage(p) { page.value = p; syncQuery({}); load(); }
 
 async function load() {
   loading.value = true;
+  loadError.value = null;
   try {
     const d = await api('/domain/npcs' + qs({ q: q.value, missing: missing.value ? '1' : '', page: page.value, limit }));
     items.value = d.items || [];
     total.value = d.total || 0;
     facets.value = d.facets || facets.value;
-  } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
+  } catch (e) { loadError.value = e; ElMessage.error(e.message); } finally { loading.value = false; }
   // 地图真实网格尺寸（map 分类资产）：供 NPC 位置页按 map_id/grid 绘制简化网格
   try {
     const md = await api('/assets' + qs({ category: 'map', limit: 500, columns: 'map_id,grid_w,grid_h' }));
@@ -200,11 +251,16 @@ watch(() => [route.query.detail, route.query.detailAsset], async ([key, assetId]
   }
 }, { immediate: true });
 
-onMounted(load);
+onMounted(() => {
+  load();
+  // 只读口径由后端动态下发（/api/categories/npc/editor 的 read_only），不硬编码分类清单
+  api('/categories/npc/editor').then((m) => { readOnlyMap.value = { npc: m }; }).catch(() => {});
+});
 </script>
 
 <style scoped>
 .npc-board { padding: 12px 16px 20px; }
 .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--bg-card); padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
 .total { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
+.state-banner { margin-bottom: 10px; }
 </style>

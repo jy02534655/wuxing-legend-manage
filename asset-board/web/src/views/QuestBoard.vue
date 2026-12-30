@@ -16,6 +16,40 @@
       <el-button type="success" @click="openCreate">新增任务</el-button>
     </div>
 
+    <!-- 只读分类统一占位（readonly_blocked，不阻断只读浏览；来源 /api/categories/quest/editor 动态字段） -->
+    <StatePlaceholder
+      v-if="readonlyBlocked.blocked"
+      :state="STATE.READONLY_BLOCKED"
+      :title="STATE_TEXT[STATE.READONLY_BLOCKED]"
+      :description="readonlyBlocked.reason || STATE_SUGGESTION[STATE.READONLY_BLOCKED]"
+      class="state-banner"
+    />
+
+    <!-- 六态占位（AB-PLAN-118 / CX）：loading / error(retry) / empty 统一走 CF 基座 -->
+    <StatePlaceholder
+      v-if="loading && !chain.quests.length"
+      :state="STATE.LOADING"
+      size="full"
+      :title="STATE_TEXT[STATE.LOADING]"
+    />
+    <StatePlaceholder
+      v-else-if="loadError"
+      :state="errorState"
+      size="full"
+      :title="errorTitle"
+      :error="errorText(loadError)"
+      :retry="true"
+      @retry="load"
+    />
+    <StatePlaceholder
+      v-else-if="!filteredCards.length"
+      :state="STATE.EMPTY"
+      size="full"
+      :title="STATE_TEXT[STATE.EMPTY]"
+      :description="emptyDesc"
+    />
+
+    <template v-else>
     <CardGrid
       v-if="view === 'card'"
       :items="pagedCards"
@@ -113,6 +147,7 @@
         </template>
       </aside>
     </div>
+    </template>
 
     <!-- 任务大弹窗 -->
     <DetailDialog
@@ -437,9 +472,14 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, qs } from '../api.js';
 import CardGrid from '../components/CardGrid.vue';
+import StatePlaceholder from '../components/StatePlaceholder.vue';
 import DetailDialog from '../components/DetailDialog.vue';
 import QuestGraph from '../components/QuestGraph.vue';
 import QuestDetailPanel from '../components/panels/QuestDetailPanel.vue';
+import { isInlineEditBlocked } from '../lib/inlineEdit.js';
+import {
+  STATE, STATE_TEXT, STATE_SUGGESTION, stateFromError, errorText,
+} from '../lib/stateModels.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -448,6 +488,8 @@ const view = ref(route.query.view === 'graph' ? 'graph' : 'card');
 const q = ref(String(route.query.q || ''));
 const page = ref(Number(route.query.page) || 1);
 const loading = ref(false);
+const loadError = ref(null);
+const questEditor = ref(null);
 
 const chain = ref({ quests: [], issues: [], chapters: [], summary: { quests: 0, edges: 0, missing: 0, cycles: 0, retired: 0 } });
 const npcNames = ref({});
@@ -504,6 +546,18 @@ const filteredCards = computed(() => {
   return cards.value.filter((c) => `${c.title} ${c.biz_key} ${c.subtitle}`.toLowerCase().includes(needle));
 });
 const pagedCards = computed(() => filteredCards.value.slice((page.value - 1) * limit, page.value * limit));
+// 六态（AB-PLAN-118 / CX）：错误态走 stateModels.stateFromError（403→forbidden / 断网→offline / 5xx→error）
+const errorState = computed(() => (loadError.value ? stateFromError(loadError.value) : STATE.ERROR));
+const errorTitle = computed(() => STATE_TEXT[errorState.value] || STATE_TEXT[STATE.ERROR]);
+const readonlyBlocked = computed(() => {
+  const ro = isInlineEditBlocked(questEditor.value);
+  return { blocked: !!ro.blocked, reason: ro.blocked ? String(ro.reason || '') : '' };
+});
+const emptyDesc = computed(() => {
+  const kw = String(q.value || '').trim();
+  if (kw) return `未找到与「${kw}」匹配的任务，可清空搜索或切换视图`;
+  return '请到 系统 → 导入与备份 执行导入，或点击「新增任务」';
+});
 
 function syncQuery(extra = {}) {
   const query = {};
@@ -523,6 +577,7 @@ function onPage(p) { page.value = p; syncQuery({}); }
 
 async function load() {
   loading.value = true;
+  loadError.value = null;
   try {
     const [c, npc, cat] = await Promise.all([
       api('/quests/chain'),
@@ -539,7 +594,7 @@ async function load() {
     npcNames.value = map;
     const giverField = (cat.schema || []).find((f) => f.key === 'giver_npc');
     questNpcOptions.value = (giverField && Array.isArray(giverField.options) ? giverField.options : []).map(String);
-  } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
+  } catch (e) { loadError.value = e; ElMessage.error(e.message); } finally { loading.value = false; }
 }
 
 // 详情
@@ -897,6 +952,8 @@ function goPublishCreated() {
 }
 
 onMounted(async () => {
+  // 只读口径由后端动态下发（/api/categories/quest/editor 的 read_only），不硬编码分类清单
+  api('/categories/quest/editor').then((m) => { questEditor.value = m; }).catch(() => {});
   await load();
   if (route.query.detail) fetchDetail(String(route.query.detail));
 });
@@ -906,6 +963,7 @@ onMounted(async () => {
 .quest-board { padding: 12px 16px 20px; }
 .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--bg-card); padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
 .spacer { margin-left: auto; }
+.state-banner { margin-bottom: 10px; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 14px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label { color: var(--text-secondary); font-size: 12px; }

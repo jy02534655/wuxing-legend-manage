@@ -23,6 +23,40 @@
       <span class="total">共 {{ total }} 条<span v-if="mode === 'map' && facets.missing_image"> · 缺图 {{ facets.missing_image }}</span></span>
     </div>
 
+    <!-- 只读分类统一占位（readonly_blocked，不阻断只读浏览；来源 /api/categories/:key/editor 动态字段） -->
+    <StatePlaceholder
+      v-if="readonlyBlocked.blocked"
+      :state="STATE.READONLY_BLOCKED"
+      :title="STATE_TEXT[STATE.READONLY_BLOCKED]"
+      :description="readonlyBlocked.reason || STATE_SUGGESTION[STATE.READONLY_BLOCKED]"
+      class="state-banner"
+    />
+
+    <!-- 六态占位（AB-PLAN-118 / CX）：loading / error(retry) / empty 统一走 CF 基座 -->
+    <StatePlaceholder
+      v-if="loading && !hasRows"
+      :state="STATE.LOADING"
+      size="full"
+      :title="STATE_TEXT[STATE.LOADING]"
+    />
+    <StatePlaceholder
+      v-else-if="loadError"
+      :state="errorState"
+      size="full"
+      :title="errorTitle"
+      :error="errorText(loadError)"
+      :retry="true"
+      @retry="load"
+    />
+    <StatePlaceholder
+      v-else-if="!hasRows"
+      :state="STATE.EMPTY"
+      size="full"
+      :title="STATE_TEXT[STATE.EMPTY]"
+      :description="emptyDesc"
+    />
+
+    <template v-else>
     <template v-if="mode === 'map'">
       <div class="source-hints">
         <el-tag size="small" type="success" effect="plain">安全区 {{ facets.safe || 0 }}</el-tag>
@@ -110,6 +144,7 @@
         <el-pagination :current-page="page" :page-size="60" :total="total" layout="total, prev, pager, next, jumper" background @current-change="onSpawnPageChange" />
       </div>
     </template>
+    </template>
 
     <AssetCreateDialog v-model="createOpen" :category="mode" @created="onCreated" />
 
@@ -151,10 +186,15 @@ import { ElMessage } from 'element-plus';
 import { api, qs } from '../api.js';
 import AssetCreateDialog from '../components/AssetCreateDialog.vue';
 import CardGrid from '../components/CardGrid.vue';
+import StatePlaceholder from '../components/StatePlaceholder.vue';
 import DetailDialog from '../components/DetailDialog.vue';
 import PreviewImage from '../components/PreviewImage.vue';
 import MapDetailPanel from '../components/panels/MapDetailPanel.vue';
 import { buildBadges, emptyStateText } from '../lib/cardModels.js';
+import { isInlineEditBlocked } from '../lib/inlineEdit.js';
+import {
+  STATE, STATE_TEXT, STATE_SUGGESTION, stateFromError, errorText,
+} from '../lib/stateModels.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -175,6 +215,8 @@ const total = ref(0);
 const facets = ref({ groups: [], sources: {}, missing_image: 0, safe: 0, boss: 0 });
 const meta = ref(null);
 const loading = ref(false);
+const loadError = ref(null);
+const readOnlyMap = ref({});
 const createOpen = ref(false);
 
 const dialogOpen = ref(false);
@@ -194,6 +236,21 @@ const tabs = [
 ];
 
 const empty = computed(() => emptyStateText({ meta: meta.value, q: q.value.trim(), group: '', total: total.value }));
+// 六态（AB-PLAN-118 / CX）：错误态走 stateModels.stateFromError（403→forbidden / 断网→offline / 5xx→error）
+const hasRows = computed(() => (mode.value === 'map' ? items.value.length > 0 : spawnRows.value.length > 0));
+const errorState = computed(() => (loadError.value ? stateFromError(loadError.value) : STATE.ERROR));
+const errorTitle = computed(() => STATE_TEXT[errorState.value] || STATE_TEXT[STATE.ERROR]);
+const readonlyBlocked = computed(() => {
+  const key = mode.value === 'spawn' ? 'spawn' : 'map';
+  const ro = isInlineEditBlocked(readOnlyMap.value[key]);
+  return { blocked: !!ro.blocked, reason: ro.blocked ? String(ro.reason || '') : '' };
+});
+const emptyDesc = computed(() => {
+  if (mode.value === 'spawn') return '当前筛选下没有刷怪配置；可清空搜索，或到 系统 → 导入与备份 执行导入';
+  const t = String(empty.value.title || '').trim();
+  const h = String(empty.value.hint || '').trim();
+  return [t && t !== STATE_TEXT[STATE.EMPTY] ? t : '', h].filter(Boolean).join('；') || STATE_SUGGESTION[STATE.EMPTY];
+});
 const dialogTitle = computed(() => detail.value?.card?.title || (detailLoading.value ? '加载中…' : '地图详情'));
 const dialogSubtitle = computed(() => detail.value?.card?.subtitle || '');
 const dialogImage = computed(() => detail.value?.card?.image || null);
@@ -235,6 +292,7 @@ function applyUrl() {
 
 async function load() {
   loading.value = true;
+  loadError.value = null;
   try {
     if (mode.value === 'map') {
       const d = await api('/domain/maps' + qs({
@@ -256,6 +314,7 @@ async function load() {
       total.value = d.total || 0;
     }
   } catch (e) {
+    loadError.value = e;
     ElMessage.error(e.message);
     if (mode.value === 'map') items.value = []; else spawnRows.value = [];
     total.value = 0;
@@ -354,6 +413,10 @@ watch(() => route.query.detailAsset, (v) => { if (v) resolveDetailAsset(String(v
 
 onMounted(() => {
   load();
+  // 只读口径由后端动态下发（/api/categories/:key/editor 的 read_only），不硬编码分类清单
+  for (const key of ['map', 'spawn']) {
+    api(`/categories/${key}/editor`).then((m) => { readOnlyMap.value = { ...readOnlyMap.value, [key]: m }; }).catch(() => {});
+  }
   const qDetail = route.query.detail ? String(route.query.detail) : '';
   const qAsset = route.query.detailAsset ? String(route.query.detailAsset) : '';
   if (qDetail) {
@@ -377,5 +440,6 @@ onMounted(() => {
 .mini-map { width: 64px; height: 36px; }
 .mini-map :deep(.preview-image) { width: 64px; height: 36px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 10px; }
+.state-banner { margin-bottom: 10px; }
 :deep(.clickable) { cursor: pointer; }
 </style>
