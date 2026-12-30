@@ -31,11 +31,9 @@
           :current-page="page"
           :page-size="pageSize || 60"
           :total="total"
-          :page-sizes="[24, 60, 120]"
-          layout="total, sizes, prev, pager, next, jumper"
+          layout="total, prev, pager, next, jumper"
           background
           @current-change="onPage"
-          @size-change="onSize"
         />
       </div>
     </template>
@@ -50,7 +48,9 @@
 
 <script setup>
 // CardGrid — 卡片网格容器：内部渲染 AssetCard；分页（每页 60）；加载骨架；空态；滚动位置保存。
-import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+// 契约（§4.4）：props items/loading/total/page/pageSize/selectable/selected/emptyText/emptyHint；
+// emits update:page / open(item) / update:selected(ids)。
+import { computed, onActivated, onBeforeUnmount, onMounted, watch } from 'vue';
 import AssetCard from './AssetCard.vue';
 import { useRoute } from 'vue-router';
 
@@ -111,9 +111,10 @@ function onToggle(item) {
 }
 function onPage(p) {
   saveScroll();
+  // 翻页后回到顶部，避免新页停在上页底部
+  try { const el = scrollEl(); if (el) el.scrollTop = 0; } catch { /* 忽略 */ }
   emit('update:page', p);
 }
-function onSize() { /* 保持契约：pageSize 由页面固定 60，不在此改 */ }
 </script>
 
 <style scoped>

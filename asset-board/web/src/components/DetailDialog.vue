@@ -6,6 +6,7 @@
     top="5vh"
     :show-close="false"
     :close-on-click-modal="false"
+    :close-on-press-escape="false"
     append-to-body
     destroy-on-close
     @update:model-value="onVisible"
@@ -28,19 +29,14 @@
     </template>
 
     <div v-loading="loading" class="ad-body">
-      <template v-if="(tabs || []).length">
-        <el-tabs :model-value="activeTab" class="ad-tabs" @update:model-value="onTab">
-          <el-tab-pane v-for="tab in tabs" :key="tab.name" :name="tab.name" :label="tab.label">
-            <div class="detail-scroll ad-scroll">
-              <slot :name="`tab-${tab.name}`" :tab="tab">
-                <slot :active-tab="activeTab" :tab="tab" />
-              </slot>
-            </div>
-          </el-tab-pane>
-        </el-tabs>
-      </template>
-      <div v-else class="detail-scroll ad-scroll">
-        <slot :active-tab="activeTab" />
+      <el-tabs v-if="(tabs || []).length" :model-value="localTab" class="ad-tabs ad-tabs--bar" @update:model-value="onTab">
+        <el-tab-pane v-for="tab in tabs" :key="tab.name" :name="tab.name" :label="tab.label" />
+      </el-tabs>
+      <!-- 页签内容只实例化一次（面板内状态在切换页签时保持：如地图区域点选联动） -->
+      <div class="detail-scroll ad-scroll">
+        <slot :name="`tab-${localTab}`" :tab="currentTab">
+          <slot :active-tab="localTab" :tab="currentTab" />
+        </slot>
       </div>
     </div>
 
@@ -71,11 +67,13 @@ const props = defineProps({
   activeTab: { type: String, default: '' },
   loading: { type: Boolean, default: false },
   size: { type: String, default: 'default' },
+  dirty: { type: Boolean, default: false },
 });
 const emit = defineEmits(['update:modelValue', 'update:activeTab', 'close']);
 
 const width = computed(() => (props.size === 'wide' ? 'min(1480px, 96vw)' : 'min(1280px, 94vw)'));
 const localTab = ref(props.activeTab || (props.tabs[0] && props.tabs[0].name) || '');
+const currentTab = computed(() => (props.tabs || []).find((t) => t.name === localTab.value) || props.tabs[0] || { name: '', label: '' });
 // 内部记录是否有未保存更改由面板通过 slot 自行提示；这里提供显式 dirty 标记供页面使用
 const dirty = ref(false);
 defineExpose({ setDirty: (v) => { dirty.value = !!v; } });
@@ -92,8 +90,10 @@ function onTab(name) {
   emit('update:activeTab', name);
 }
 
+const isDirty = computed(() => props.dirty || dirty.value);
+
 async function requestClose() {
-  if (dirty.value) {
+  if (isDirty.value) {
     try {
       await ElMessageBox.confirm('有未保存的修改，确定关闭？', '关闭确认', { type: 'warning', confirmButtonText: '关闭', cancelButtonText: '继续编辑' });
     } catch { return; }
@@ -116,10 +116,9 @@ function onClose() {
 .ad-head__subtitle { color: var(--text-secondary); font-size: 12px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ad-head__close { flex: none; font-size: 16px; }
 .ad-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.ad-tabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.ad-tabs :deep(.el-tabs__content) { flex: 1; min-height: 0; overflow: hidden; }
-.ad-tabs :deep(.el-tab-pane) { height: 100%; overflow: hidden; }
-.ad-scroll { height: 100%; overflow-y: auto; padding-right: 4px; padding-bottom: 8px; }
+.ad-tabs--bar { flex: none; }
+.ad-tabs--bar :deep(.el-tabs__header) { margin-bottom: 6px; }
+.ad-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; padding-bottom: 8px; }
 .ad-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 </style>
 

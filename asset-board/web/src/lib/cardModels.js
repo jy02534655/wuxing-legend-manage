@@ -77,26 +77,17 @@ export function buildBadges(item) {
   return out;
 }
 
-// 关键属性裁剪：过滤空值、去重 label、按 kind 优先顺序、最多 2–4 项（缺则如实少给）
+// 关键属性裁剪：过滤空值、去重 label、按 kind 限制 2–4 项（缺则如实少给）
+// 服务端已按 kind/group 裁剪并排好关键属性顺序，这里保留原顺序，只做上限与空值兜底。
 export function pickStats(item, max) {
   const src = item || {};
   const list = (Array.isArray(src.stats) ? src.stats : [])
     .filter((s) => s && !isEmpty(s.label) && !isEmpty(s.value))
     .map((s) => ({ label: String(s.label), value: String(s.value) }));
   const limit = Number.isFinite(max) ? max : (KIND_STAT_LIMIT[src.kind] || 4);
-  const priority = STAT_PRIORITY[src.kind] || [];
-  const rank = (label) => {
-    const i = priority.indexOf(label);
-    return i < 0 ? 999 : i;
-  };
-  // 稳定排序：优先保留已知关键属性顺序，未知 label 保持原顺序；group=skillbook 等给服务端已裁剪结果原样
-  const ordered = list
-    .map((s, i) => ({ ...s, _i: i }))
-    .sort((a, b) => rank(a.label) - rank(b.label) || a._i - b._i)
-    .map(({ _i, ...s }) => s);
   const seen = new Set();
   const out = [];
-  for (const s of ordered) {
+  for (const s of list) {
     if (seen.has(s.label)) continue;
     seen.add(s.label);
     out.push(s);

@@ -18,6 +18,11 @@ import Categories from './views/Categories.vue';
 import Publish from './views/Publish.vue';
 import Saves from './views/Saves.vue';
 import Gm from './views/Gm.vue';
+import {
+  legacyItemRedirect, legacyItemDetailRedirect, legacyMonsterRedirect, legacyMonsterDetailRedirect,
+  legacyMapDetailRedirect, legacyQuestChainRedirect, LEGACY_SHOPS_REDIRECT,
+  LEGACY_CATALOG_QUEST_REDIRECT, LEGACY_CATALOG_NPC_REDIRECT,
+} from './lib/routeMap.js';
 
 // 信息架构（AB-PLAN-18 §4.5）：
 // 固定一级 9 项 + 系统分组（/system/* 不变）+ 更多分类（/catalog/:category）。
@@ -31,29 +36,29 @@ export default createRouter({
 
     // ── 固定一级：道具 / 怪物 / 套装 / 地图 / 任务 / NPC / 商店 / 素材 ──
     { path: '/items', component: ItemList, meta: { title: '道具', menu: '/items', kind: 'item' } },
-    { path: '/items/:id', redirect: (to) => ({ path: '/items', query: { detailAsset: to.params.id } }) },
+    { path: '/items/:id', redirect: (to) => legacyItemDetailRedirect(to.params.id) },
     { path: '/monsters', component: MonsterList, meta: { title: '怪物', menu: '/monsters', kind: 'monster' } },
-    { path: '/monsters/:id', redirect: (to) => ({ path: '/monsters', query: { detailAsset: to.params.id } }) },
+    { path: '/monsters/:id', redirect: (to) => legacyMonsterDetailRedirect(to.params.id) },
     { path: '/sets', component: SetList, meta: { title: '套装', menu: '/sets' } },
     { path: '/maps', component: MapList, meta: { title: '地图', menu: '/maps' } },
-    { path: '/maps/:id', redirect: (to) => ({ path: '/maps', query: { detailAsset: to.params.id } }) },
+    { path: '/maps/:id', redirect: (to) => legacyMapDetailRedirect(to.params.id) },
     { path: '/quests', component: QuestBoard, meta: { title: '任务', menu: '/quests' } },
     { path: '/npcs', component: NpcBoard, meta: { title: 'NPC', menu: '/npcs' } },
     { path: '/media', component: Media, meta: { title: '素材', menu: '/media' } },
 
     // ── 其余分类（商店 / 技能 / 成就 / 挖宝点 / 卜卦 / 刷怪密度 / 图鉴 / 副本 / 传送档案等）──
-    { path: '/shops', redirect: '/catalog/shop' },
-    { path: '/catalog/quest', redirect: '/quests' },
-    { path: '/catalog/npc', redirect: '/npcs' },
+    { path: '/shops', redirect: LEGACY_SHOPS_REDIRECT },
+    { path: '/catalog/quest', redirect: LEGACY_CATALOG_QUEST_REDIRECT },
+    { path: '/catalog/npc', redirect: LEGACY_CATALOG_NPC_REDIRECT },
     { path: '/catalog/:category', component: CatalogList, meta: { title: '分类列表', menu: (to) => `/catalog/${to.params.category}` } },
     { path: '/catalog/:category/:id', component: CatalogDetail, meta: { title: '记录详情', menu: (to) => `/catalog/${to.params.category}` } },
 
     // ── 旧路由兼容（保留 id / 参数；不 404）──
-    { path: '/original-items', redirect: '/items' },
-    { path: '/original-items/:id', redirect: (to) => ({ path: '/items', query: { detailAsset: to.params.id } }) },
-    { path: '/original-monsters', redirect: '/monsters' },
-    { path: '/original-monsters/:id', redirect: (to) => ({ path: '/monsters', query: { detailAsset: to.params.id } }) },
-    { path: '/quests/chain', redirect: (to) => ({ path: '/quests', query: { ...to.query, view: 'graph' } }) },
+    { path: '/original-items', redirect: () => legacyItemRedirect() },
+    { path: '/original-items/:id', redirect: (to) => legacyItemDetailRedirect(to.params.id) },
+    { path: '/original-monsters', redirect: () => legacyMonsterRedirect() },
+    { path: '/original-monsters/:id', redirect: (to) => legacyMonsterDetailRedirect(to.params.id) },
+    { path: '/quests/chain', redirect: (to) => legacyQuestChainRedirect(to) },
 
     // ── 系统分组（/system/* 不变）──
     { path: '/system/publish', component: Publish, meta: { title: '发布回写', menu: '/system/publish' } },

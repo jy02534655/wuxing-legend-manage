@@ -1,9 +1,12 @@
 <template>
   <div>
     <el-card shadow="never" class="mb">
+      <el-alert v-if="assetScope" type="info" :closable="false" show-icon style="margin-bottom: 10px" :title="`仅处理单个资产：${assetScope}（来自详情弹窗「去发布」）`">
+        <el-button size="small" link type="primary" @click="clearScope">清除范围，查看全部 diff</el-button>
+      </el-alert>
       <div class="row">
         <el-button type="primary" @click="load">刷新 diff</el-button>
-        <el-button type="success" :disabled="!diff || diff.total_changes === 0" :loading="publishing" @click="publishAll">发布全部（{{ diff ? diff.total_changes : 0 }} 处变更）</el-button>
+        <el-button type="success" :disabled="!diff || diff.total_changes === 0" :loading="publishing" @click="publishAll">{{ assetScope ? '发布该资产' : '发布全部' }}（{{ diff ? diff.total_changes : 0 }} 处变更）</el-button>
         <span class="hint">发布 = 备份原文件 → 原子替换 → 更新哈希 → 记 publish_job / change_log</span>
       </div>
       <el-alert v-if="diff && diff.blocked.length" type="warning" :closable="false" style="margin-top: 10px"
@@ -90,8 +93,8 @@
         </el-table-column>
         <el-table-column prop="created_at" label="时间" width="190" />
         <el-table-column prop="id" label="job" width="160" show-overflow-tooltip />
-        <el-table-column label="统计" min-width="170">
-          <template #default="{ row }">{{ row.stats.files || 0 }} 文件 / {{ row.stats.assets || 0 }} 资产 / {{ row.stats.changes || 0 }} 处变更</template>
+        <el-table-column label="统计" min-width="230">
+          <template #default="{ row }">{{ statsText(row.stats, row.type) }}</template>
         </el-table-column>
         <el-table-column prop="status" label="状态" width="100">
           <template #default="{ row }"><el-tag :type="row.status === 'done' ? 'success' : row.status === 'rolled_back' ? 'warning' : 'info'" size="small">{{ row.status }}</el-tag></template>
@@ -121,10 +124,15 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
 import { summarizeRemoved, removedConfirmText, buildPublishScope } from '../lib/publishScope.js';
+import { formatJobStats } from '../lib/publishStats.js';
 
+const route = useRoute();
+const router = useRouter();
+const assetScope = computed(() => String(route.query.asset || '').trim());
 const diff = ref(null);
 const jobs = ref([]);
 // 源文件中已删除的条目：默认不写回，用户显式打开开关并二次确认才写回（AB-024）
@@ -168,9 +176,25 @@ const fmt = (v) => {
   return s && s.length > 60 ? s.slice(0, 60) + '…' : s;
 };
 
+// AB-030：导入记录 stats.assets 是对象 {inserted,updated,unchanged}，changes 可能是数字/数组/对象；
+// 统一由 publishStats.formatJobStats 语义化渲染，绝不把对象直接拼成 JSON 串。
+function statsText(stats, type) {
+  const s = stats || {};
+  const hasAny = ['files', 'assets', 'changes'].some((k) => s[k] !== undefined && s[k] !== null);
+  if (!hasAny) return type === 'import' ? '导入任务（无统计）' : '—';
+  return formatJobStats(s);
+}
+
+function clearScope() {
+  const q = { ...route.query };
+  delete q.asset;
+  router.replace({ path: '/system/publish', query: q });
+}
+
 async function load() {
   try {
-    diff.value = await api('/publish/diff', { method: 'POST', body: {} });
+    const body = assetScope.value ? { asset_ids: [assetScope.value] } : {};
+    diff.value = await api('/publish/diff', { method: 'POST', body });
     jobs.value = await api('/publish/jobs');
   } catch (e) { ElMessage.error(e.message); }
 }
@@ -195,7 +219,10 @@ async function doPublish(scope, label) {
   } catch (e) { ElMessage.error(e.message); } finally { publishing.value = false; }
 }
 
-function publishAll() { return doPublish({}, '发布全部'); }
+function publishAll() {
+  if (assetScope.value) return doPublish({ asset_ids: [assetScope.value] }, '发布该资产');
+  return doPublish({}, '发布全部');
+}
 function publishOne(ids) { return doPublish({ asset_ids: ids }, '发布本文件'); }
 
 async function rollback(row) {

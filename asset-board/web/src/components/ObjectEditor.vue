@@ -113,9 +113,14 @@ import { computed, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
 import { saveWithRename, SAVED, CANCELLED } from '../lib/renameFlow.js';
+import { filterVisibleFields } from '../lib/panelFields.js';
 
-const props = defineProps({ asset: { type: Object, required: true } });
-const emit = defineEmits(['saved']);
+const props = defineProps({
+  asset: { type: Object, required: true },
+  // 可选：只显示白名单字段（玩家可见属性）；不传 = 全部字段
+  visibleFields: { type: Array, default: null },
+});
+const emit = defineEmits(['saved', 'dirty']);
 
 const form = reactive({});
 const jsonText = reactive({});
@@ -136,7 +141,10 @@ const displayGroups = computed(() => {
   const ro = [];
   const out = [];
   for (const g of editor.value.groups) {
-    const fields = g.fields.filter((f) => (f.readonly ? (ro.push(f), false) : true));
+    const visible = props.visibleFields && props.visibleFields.length
+      ? filterVisibleFields(g.fields, props.visibleFields)
+      : g.fields;
+    const fields = visible.filter((f) => (f.readonly ? (ro.push(f), false) : true));
     if (fields.length) out.push({ name: g.name, quick: quick.has(g.name), fields });
   }
   out.sort((a, b) => (b.quick ? 1 : 0) - (a.quick ? 1 : 0));
@@ -173,6 +181,7 @@ function reset() {
   nameConflict.value = false;
   saveError.value = '';
   open.value = displayGroups.value.filter((g) => g.quick).map((g) => g.name);
+  emit('dirty', false);
 }
 reset();
 // 任何一次保存（updated_at 变化）都重新 hydrate，避免旧表单把专用子表刚保存的字段覆盖回去
@@ -181,7 +190,10 @@ watch(displayGroups, () => {
   if (!open.value.length) open.value = displayGroups.value.filter((g) => g.quick).map((g) => g.name);
 });
 
-function touch() { /* 触发校验重算 */ }
+function touch() {
+  // 触发校验重算 + 通知父级有未保存修改（关闭确认用）
+  emit('dirty', true);
+}
 
 const errors = computed(() => {
   const e = {};
@@ -242,6 +254,7 @@ async function save() {
     });
     if (res.outcome === SAVED) {
       ElMessage.success(res.cascaded ? '已改名并级联更新引用（草稿）' : '已保存到库（草稿）');
+      emit('dirty', false);
       emit('saved', res.asset);
     } else if (res.outcome === CANCELLED) {
       saveError.value = res.message || '已取消改名';
