@@ -57,7 +57,8 @@ Get-ChildItem temp,\.temp -Filter *.log -File   # 顶层应为 0 个（PowerShel
 
 | 提交 | 内容 | message |
 |---|---|---|
-| 见 `git log --oneline`（本节提交后由收尾自检补记哈希） | `.gitignore` + `docs/仓库归口与运维-2026-12-30.md` + `docs/交接-P2-BB到C.md` + `asset-board/tests/repo_hygiene.test.mjs` | `plan-70: BB 会话仓库归口治理与启动运维健壮性（.gitignore 补四项、40 个无主 *.log 迁 log/、归口运维文档、repo_hygiene 5246）` |
+| `40061e5`（主提交） | `.gitignore` + `docs/仓库归口与运维-2026-12-30.md` + `docs/交接-P2-BB到C.md` + `asset-board/tests/repo_hygiene.test.mjs`（486 行新增，仅 BB 独占路径） | `plan-70: BB 会话仓库归口治理与启动运维健壮性（.gitignore 补四项、40 个无主 *.log 迁 log/、归口运维文档、repo_hygiene 5246）` |
+| 哈希补记提交（紧随主提交） | 本节哈希补记（复用 AE 会话先例：不 rebase 他人提交，用小提交补记） | `plan-70: BB 交接补记主提交哈希` |
 
 > 说明：本次提交仅含 BB 独占写范围四个路径；`log/`、`temp/`、`.temp/` 均被 gitignore 不入库；工作区中其他会话的改动未 add、未提交。
 
