@@ -39,6 +39,8 @@ export const JSON_SOURCE_MAP = {
   achievement_reward_pack: { file: 'resources/data/achievements/reward_packs.json', root: 'packs', key: 'id' },
   achievement_milestone: { file: 'resources/data/achievements/milestones.json', root: 'milestones', key: 'id' },
   achievement_shop: { file: 'resources/data/achievements/shop.json', root: 'shop', key: 'id' },
+  // A-1 / A-3：原版套装（只读登记；root.sets 为数组，key=set_id）。注意 publisher.WRITABLE 会剔除它。
+  equip_set: { file: 'resources/data/original/set_bonuses.json', root: 'sets', key: 'set_id' },
 };
 
 /** 条目内容哈希（键序敏感） */

@@ -498,32 +498,8 @@ export function labelOf(category, key) {
   return key;
 }
 
-// 预览：道具图标 / 怪物序列帧首帧
-export function resolvePreview(projectPath, category, data) {
-  if (category === 'item') {
-    const id = data && data.item_id;
-    if (!id) return null;
-    const rel = `assets/ui/icons/item/${id}.png`;
-    return fs.existsSync(path.join(projectPath, rel)) ? { kind: 'icon', path: rel } : null;
-  }
-  if (category === 'monster') {
-    const id = String((data && data.monster_id) || '');
-    const guess = id.replace(/^mob_/, '').replace(/_\d+$/, '');
-    for (const name of [guess, id]) {
-      const rel = `assets/enemy/${name}/strips/idle/idle_d00.png`;
-      if (name && fs.existsSync(path.join(projectPath, rel))) return { kind: 'sprite', path: rel, dir: `assets/enemy/${name}` };
-    }
-    return null;
-  }
-  if (category === 'map') {
-    // 地图没有拼好的整图：用瓦片图集首图做缩略图（前端另画热点示意）
-    const pack = String((data && data.map_pack_id) || '');
-    if (!pack) return null;
-    const rel = `assets/maps/${pack}/atlases/00_000.png`;
-    return fs.existsSync(path.join(projectPath, rel)) ? { kind: 'map_atlas', path: rel, dir: `assets/maps/${pack}` } : null;
-  }
-  return null;
-}
+// 预览：统一转调 core/preview.js（A-4：补 original_item / original_monster / npc + missing 模型）
+export { resolvePreview } from './preview.js';
 
 // 列表卡片上的关键数值
 export function statsOf(category, data) {

@@ -13,6 +13,8 @@ import { parseTres, writeTresFields, TRES_CONFIG_FILES, tresConfigRel, deepEqual
 // JSON 可写回的分类：文件、根节点、主键
 // 与 sourceIndex.JSON_SOURCE_MAP 同一份定义：漂移判定与发布写回必须用同一套定位规则
 export const WRITABLE = { ...JSON_SOURCE_MAP };
+// A-1：equip_set 本期只读登记（sourceIndex 里登记了条目定位以支持漂移判定，但不允许发布写回）
+delete WRITABLE.equip_set;
 // A2：原版掉落组 —— 同一个文件（monsters.json）的 drops 数组，按 (original_monster_id, drop_set) 定位
 export const DROP_GROUP_WRITABLE = { file: 'resources/data/original/monsters.json', root: 'drops', kind: 'drop_group' };
 export const READONLY_CATEGORIES = ['monster']; // map 已开放 spawn_regions / spawn_key 写回（A3）；monster 仍是 .tres 只读

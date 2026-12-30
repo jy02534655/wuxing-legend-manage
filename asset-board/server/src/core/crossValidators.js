@@ -29,26 +29,42 @@ export function validateProject(project, db, opts = {}) {
   const has = (cat, key) => byCat.has(cat) && byCat.get(cat).has(String(key));
   const dataOf = (a) => { try { return JSON.parse(a.data); } catch { return {}; } };
 
-  // 游戏侧「kind」口径：地图 spawn_regions[].pool[].kind + monster 资产 id
-  // 任务 kill 目标、刷怪区都按 kind 引用，而不是 monster .tres 的 id
+  // AB-026：地图刷怪 kind 口径 —— 新表 spawn_regions[].pool[].kind，旧表 spawn_points[].kinds[].kind
   const kinds = new Set();
   for (const m of (byCat.get('map') || new Map()).values()) {
-    for (const r of Array.isArray(dataOf(m).spawn_regions) ? dataOf(m).spawn_regions : []) {
+    const md = dataOf(m);
+    for (const r of Array.isArray(md.spawn_regions) ? md.spawn_regions : []) {
       for (const p of Array.isArray(r.pool) ? r.pool : []) if (p && p.kind) kinds.add(String(p.kind));
+    }
+    for (const sp of Array.isArray(md.spawn_points) ? md.spawn_points : []) {
+      for (const k of Array.isArray(sp.kinds) ? sp.kinds : []) if (k && k.kind) kinds.add(String(k.kind));
     }
   }
   for (const k of (byCat.get('monster') || new Map()).keys()) kinds.add(String(k));
-  // 商店/掉落里用 original_<N> 引用原版编号，映射到 item.original_item_id
+  // 商店/掉落里用 original_<N> 引用原版编号：AB-026 改为查 R 层 original_item（同时兼容 Demo 层 original_item_id）
   const origIndex = new Map();
   for (const a of (byCat.get('item') || new Map()).values()) {
     const oid = dataOf(a).original_item_id;
     if (oid !== undefined && oid !== null) origIndex.set(String(oid), a.biz_key);
   }
   const CURRENCY = new Set(['gold']);
+  const wildcardMatch = (pat, key) => {
+    const re = new RegExp('^' + String(pat).split('*').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
+    return re.test(String(key));
+  };
   const itemExists = (key) => {
     const k = String(key);
     if (CURRENCY.has(k) || has('item', k)) return true;
-    if (k.startsWith('original_')) return origIndex.has(k.slice('original_'.length));
+    if (k.startsWith('original_')) {
+      const oid = k.slice('original_'.length);
+      if (has('original_item', oid) || origIndex.has(oid)) return true;
+      return false;
+    }
+    if (k.includes('*')) {
+      for (const ik of (byCat.get('item') || new Map()).keys()) if (wildcardMatch(k, ik)) return true;
+      for (const ik of (byCat.get('original_item') || new Map()).keys()) if (wildcardMatch(k, ik)) return true;
+      return false;
+    }
     return false;
   };
   const hashCache = new Map();

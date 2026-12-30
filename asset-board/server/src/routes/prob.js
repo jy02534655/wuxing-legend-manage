@@ -5,15 +5,12 @@ import { newId, nowIso, logChange } from '../core/db.js';
 
 const r = express.Router();
 
+// AB-027：概率按整池权重归一（不按 cond 分组）——同一池内所有条目共享分母，池内概率和为 1。
 function entryProb(entries, rollCount) {
-  const groups = new Map();
-  for (const e of entries) {
-    const k = e.cond || '{}';
-    groups.set(k, (groups.get(k) || 0) + Number(e.weight || 0));
-  }
+  const total = entries.reduce((sum, e) => sum + Number(e.weight || 0), 0);
+  const denom = total > 0 ? total : 1;
   return entries.map((e) => {
-    const sum = groups.get(e.cond || '{}') || 1;
-    const p = Number(e.weight || 0) / sum;
+    const p = Number(e.weight || 0) / denom;
     return { ...e, cond: JSON.parse(e.cond || '{}'), probability: Number(p.toFixed(6)), expected: Number((p * (rollCount || 1)).toFixed(4)) };
   });
 }

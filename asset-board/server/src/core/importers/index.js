@@ -23,6 +23,8 @@ export const CATEGORIES = [
   { key: 'original_monster', name: '原版怪物', group_name: '素材', id_prefix: 'ORIGM', key_field: 'original_monster_id', editor: 'generic', source_glob: `${R}/original/monsters.json`, sort: 12, name_field: 'display_name', subtype_field: 'is_boss' },
   // A2：原版掉落组（按 original_monster_id + drop_set 分组，一个组一条资产）
   { key: 'original_drop', name: '原版掉落', group_name: '玩法', id_prefix: 'ORIGD', key_field: 'drop_group', editor: 'drop_group', source_glob: `${R}/original/monsters.json`, sort: 13, name_field: 'monster_name', subtype_field: 'drop_set' },
+  // A-1 / A-3：原版套装（root.sets 数组，key=set_id；本期只读登记，publisher 跳过写回并给 blocked 文案）
+  { key: 'equip_set', name: '套装', group_name: '玩法', id_prefix: 'ESET', key_field: 'set_id', editor: 'generic', source_glob: `${R}/original/set_bonuses.json`, sort: 14, name_field: 'name', subtype_field: '' },
   { key: 'card', name: '卡牌', group_name: '玩法', id_prefix: 'CARD', key_field: 'card_id', editor: 'card', source_glob: `${R}/cards/cards.json`, sort: 20, name_field: 'name', subtype_field: 'quality' },
   { key: 'quest', name: '任务', group_name: '玩法', id_prefix: 'QUEST', key_field: 'quest_id', editor: 'quest', source_glob: `${R}/quests/quests.json`, sort: 30, name_field: 'title_key', subtype_field: 'quest_type' },
   { key: 'npc', name: 'NPC', group_name: '素材', id_prefix: 'NPC', key_field: 'npc_id', editor: 'generic', source_glob: `${R}/npcs/npcs.json`, sort: 40, name_field: 'display_name', subtype_field: 'category' },
@@ -153,6 +155,15 @@ const LOADERS = {
         return makeAsset('original_drop', `${g.monster_id}#${g.drop_set}`, `${monster.display_name || g.monster_id} #${g.drop_set}`, g.drop_set,
           { original_monster_id: g.monster_id, drop_set: g.drop_set, monster_name: monster.display_name || '', drops: rows }, rel, h);
       }),
+    };
+  },
+  // A-1 / A-3：原版套装。set_bonuses.json 的 sets 是数组，key = set_id（字符串）。
+  equip_set(ctx) {
+    const rel = `${R}/original/set_bonuses.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);
+    const sets = Array.isArray(raw.sets) ? raw.sets : [];
+    return {
+      entries: sets.filter((e) => e && typeof e === 'object' && e.set_id !== undefined && e.set_id !== null)
+        .map((e) => makeAsset('equip_set', e.set_id, e.name, '', e, rel, h)),
     };
   },
   card(ctx) {
@@ -322,7 +333,7 @@ function loadConfigs(ctx) {
 export function importSources(project, db, opts = {}) {
   const only = opts.categories ? new Set(opts.categories) : null;
   const ctx = { projectPath: project.path, derived: null };
-  const stats = { categories: {}, assets: { inserted: 0, updated: 0, unchanged: 0, removed: 0 }, probTables: 0, probEntries: 0, configs: 0, errors: [] };
+  const stats = { categories: { inserted: 0, updated: 0, unchanged: 0 }, by_category: {}, assets: { inserted: 0, updated: 0, unchanged: 0, removed: 0 }, probTables: 0, probEntries: 0, configs: 0, errors: [], missing_categories: [] };
 
   const upsertCategory = (meta, entries) => {
     const schema = inferSchema(entries.map((e) => e.data), { category: meta.key, keyField: meta.key_field, nameField: meta.name_field, subtypeField: meta.subtype_field });
@@ -374,7 +385,8 @@ export function importSources(project, db, opts = {}) {
           rem++;
         }
       }
-      stats.categories[meta.key] = { loaded: entries.length, inserted: ins, updated: upd, unchanged: same, removed: rem };
+      stats.by_category[meta.key] = { loaded: entries.length, inserted: ins, updated: upd, unchanged: same, removed: rem };
+      stats.categories.inserted += ins; stats.categories.updated += upd; stats.categories.unchanged += same;
       stats.assets.inserted += ins; stats.assets.updated += upd; stats.assets.unchanged += same; stats.assets.removed += rem;
     } catch (err) {
       stats.errors.push({ category: meta.key, error: String(err && err.message || err) });
@@ -457,6 +469,9 @@ export function importSources(project, db, opts = {}) {
 
   ensureRegressionConfig(project, db); // 系统配置：发布后回归钩子（不来自源文件，缺失才补）
 
+  // AB-025：导入后仍没有资产（或导入报错）的分类 → missing_categories（供升级检测 / 页面提示）
+  stats.missing_categories = missingCategories(db, project.id);
+
   db.prepare(`INSERT INTO publish_job (id,project_id,type,scope,status,stats,created_at,finished_at)
               VALUES (?,?,?,?,?,?,?,?)`)
     .run(newId('job_'), project.id, 'import', JSON.stringify(opts.categories || 'all'), stats.errors.length ? 'failed' : 'done', JSON.stringify(stats), nowIso(), nowIso());
@@ -509,4 +524,29 @@ function countConfigStat(stats, outcome) {
 
 export function listSources(projectPath) {
   return CATEGORIES.map((c) => ({ key: c.key, name: c.name, source_glob: c.source_glob, exists: fs.existsSync(path.join(projectPath, c.source_glob.replace('/*.tres', ''))) }));
+}
+
+// AB-025：库里尚未入库（无任何资产）的分类列表
+export function missingCategories(db, projectId) {
+  const counts = new Map(db.prepare('SELECT category, COUNT(*) c FROM asset WHERE project_id = ? GROUP BY category').all(projectId).map((x) => [x.category, x.c]));
+  return CATEGORIES.filter((c) => LOADERS[c.key] && !(counts.get(c.key) > 0)).map((c) => c.key);
+}
+
+// AB-025：导入源与库的覆盖状态（供前端检测「有 N 个分类尚未入库」并一键导入）
+export function importStatus(project, db) {
+  const counts = new Map(db.prepare('SELECT category, COUNT(*) c FROM asset WHERE project_id = ? GROUP BY category').all(project.id).map((x) => [x.category, x.c]));
+  const categories = CATEGORIES.map((c) => ({
+    key: c.key,
+    name: c.name,
+    source_glob: c.source_glob,
+    asset_count: counts.get(c.key) || 0,
+    imported: (counts.get(c.key) || 0) > 0,
+  }));
+  const missing = categories.filter((c) => !c.imported).map((c) => c.key);
+  return {
+    total_categories: categories.length,
+    imported_categories: categories.length - missing.length,
+    missing_categories: missing,
+    categories,
+  };
 }
