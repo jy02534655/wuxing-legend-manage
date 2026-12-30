@@ -45,7 +45,9 @@
 | 地图缩略图与热点 | 地图详情顶部「图集缩略图 + 热点示意」：左侧瓦片图集首图（`assets/maps/<pack>/atlases/00_000.png`），右侧按网格坐标画 SVG（玩家出生点、安全区、入口点、出入口、刷怪点、BOSS 祭坛，悬停看详情）；`/api/assets/:id` 的 `preview.kind = map_atlas` |
 | 序列帧播放 | `GET /api/media/frames?path=` 返回当前动作全部帧 + 同 `strips/` 下其它动作；素材预览对话框支持动作切换（idle / walk / attack / death / hurt）、播放 / 暂停、逐帧、4/6/8/12 fps |
 
-未做（后续分期）：MCP 工具（P1）、NPC 条件台词子表 / 术语表校验、云同步（P3）、`.tres`（map/monster）写回（P3）。
+未做（后续分期）：MCP 工具（P1）、NPC 术语表校验、云同步（P3）、`.tres`（map/monster）写回（P3）。
+
+NPC 条件台词子表（`dialogue_entries`：priority / text / conditions，含 min_level / quest_id / quest_status / flags_all / flags_none）已落地（AB-PLAN-16）：NPC 详情页专用子表编辑，写入与校验中心按游戏侧契约校验，引用图记录对任务的引用，发布写回 `npcs.json` 保留格式指纹。
 
 ## 信息架构（本次重构）
 

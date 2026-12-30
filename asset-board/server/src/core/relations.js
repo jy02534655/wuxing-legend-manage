@@ -58,6 +58,13 @@ function slotsOf(sourceCat, data) {
     if (Array.isArray(data.services)) {
       objectList('services.shop_id', data.services, () => 'shop', (el) => el.shop_id, (el, v) => { el.shop_id = v; });
     }
+    // AB-PLAN-16：条件台词的 quest_id 引用（引用路径 dialogue_entries.conditions.quest_id）
+    if (Array.isArray(data.dialogue_entries)) {
+      objectList('dialogue_entries.conditions.quest_id', data.dialogue_entries,
+        (el) => (el && el.conditions && el.conditions.quest_id ? 'quest' : ''),
+        (el) => (el && el.conditions ? el.conditions.quest_id : undefined),
+        (el, v) => { if (!el.conditions) el.conditions = {}; el.conditions.quest_id = v; });
+    }
   } else if (sourceCat === 'shop') {
     scalar('npc', 'npc_id', () => data.npc_id, (v) => { data.npc_id = v; });
     if (Array.isArray(data.stock_template)) valueList('item', 'stock_template', data.stock_template);

@@ -6,6 +6,7 @@ import { validateAssetData, compileSchema } from './fieldValidator.js';
 import { sha256 } from './db.js';
 import { JSON_SOURCE_MAP, entryHashFromJson } from './sourceIndex.js';
 import { DERIVED_CATEGORIES, computeDerivedEntries } from './derivedSources.js';
+import { validateDialogueEntries } from './npcDialogue.js';
 
 const RES_PREFIX = 'res://';
 
@@ -161,6 +162,13 @@ export function validateProject(project, db, opts = {}) {
     } else if (a.category === 'npc') {
       for (const s of Array.isArray(data.services) ? data.services : []) {
         if (s && s.shop_id) ref('shop', s.shop_id, 'services.shop_id');
+      }
+      // AB-PLAN-16：条件台词 dialogue_entries 的结构 + quest_id 引用校验
+      if (data.dialogue_entries !== undefined) {
+        const questKeys = new Set((byCat.get('quest') || new Map()).keys());
+        for (const e of validateDialogueEntries(data.dialogue_entries, { quests: questKeys })) {
+          add('error', 'dialogue_invalid', a.category, a.id, a.biz_key, e.field, e.message);
+        }
       }
     } else if (a.category === 'shop') {
       ref('npc', data.npc_id, 'npc_id');

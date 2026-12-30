@@ -428,6 +428,7 @@ export function getGenericEditorModel(db, category) {
       required: !!f.required,
       readonly: f.key === cat.key_field,
       group: g,
+      widget: f.widget || undefined,
     });
   }
   const nameField = schema.some((f) => f.key === 'name') ? 'name' : (schema.some((f) => f.key === 'display_name') ? 'display_name' : cat.key_field);

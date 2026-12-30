@@ -84,6 +84,7 @@
                 </div>
                 <el-button link type="primary" size="small" @click="form[f.key].push('')">+ 添加前置</el-button>
               </div>
+              <div v-else-if="f.widget === 'dialogue_entries'" class="hint">条件台词由下方「条件台词（dialogue_entries）」专用子表编辑，此处不重复修改。</div>
               <el-input v-else-if="['object', 'array', 'json', 'string[]'].includes(f.type)" v-model="jsonText[f.key]" type="textarea" :rows="5" class="mono" />
               <el-input v-else v-model="form[f.key]" :disabled="!!f.required && f.key === editor.key_field" @input="touch" />
               <div class="hint" v-if="f.mir3">{{ f.mir3 }}<span v-if="f.hint"> · {{ f.hint }}</span></div>
@@ -145,7 +146,7 @@ const displayGroups = computed(() => {
 
 // 字符串数组（如 NPC 台词 dialog_lines、商店 stock_template）用逐行编辑，而不是整块 JSON
 const isStrList = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
-const isListField = (f) => (f.type === 'array' || f.type === 'string[]') && (isStrList(form[f.key]) || form[f.key] === undefined || form[f.key] === null);
+const isListField = (f) => !f.widget && (f.type === 'array' || f.type === 'string[]') && (isStrList(form[f.key]) || form[f.key] === undefined || form[f.key] === null);
 const isWidgetField = (f) => !!f.widget;
 
 const OBJ_KINDS = ['kill', 'collect', 'talk', 'explore', 'learn_skill', 'skill_train', 'equip_count'];
@@ -174,7 +175,8 @@ function reset() {
   open.value = displayGroups.value.filter((g) => g.quick).map((g) => g.name);
 }
 reset();
-watch(() => props.asset.id, reset);
+// 任何一次保存（updated_at 变化）都重新 hydrate，避免旧表单把专用子表刚保存的字段覆盖回去
+watch(() => `${props.asset.id}|${props.asset.updated_at || ''}`, reset);
 watch(displayGroups, () => {
   if (!open.value.length) open.value = displayGroups.value.filter((g) => g.quick).map((g) => g.name);
 });

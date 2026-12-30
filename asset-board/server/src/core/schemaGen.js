@@ -18,7 +18,7 @@ const LABELS = {
   objectives: '任务目标', rewards: '奖励', repeatable: '可重复', daily_slot: '日常槽位',
   accept_text: '接取文本', progress_text: '进行中文本', completed_text: '完成文本', trigger: '触发条件',
   npc_id: 'NPC ID', map_id: '地图 ID', grid: '坐标', facing: '朝向', services: '服务',
-  dialog_lines: '台词', default_dialog_text: '默认台词', shop_id: '商店 ID', stock_template: '商品模板',
+  dialog_lines: '台词', default_dialog_text: '默认台词', dialogue_entries: '条件台词', shop_id: '商店 ID', stock_template: '商品模板',
   skill_id: '技能 ID', skill_type: '技能类型', mp_cost: '魔法消耗', cooldown: '冷却',
   monster_id: '怪物 ID', element: '元素', max_health: '生命', attack: '攻击',
   grid_w: '宽', grid_h: '高', map_pack_id: '瓦片包', is_safe_zone: '安全区', level_req: '等级要求',
@@ -31,9 +31,15 @@ const GROUPS = {
   item: { 基础: ['item_id', 'display_name', 'item_type', 'equip_slot', 'description', 'icon'], 经济: ['price', 'rarity', 'weight', 'max_stack', 'can_sell'], 战斗: ['min_dc', 'max_dc', 'max_durability', 'ac_min', 'ac_max', 'max_health', 'max_mp', 'required_class', 'required_gender', 'required_type'] },
   quest: { 基础: ['quest_id', 'title_key', 'quest_type', 'chapter', 'giver_npc', 'turn_in_npc', 'min_level', 'max_level'], 目标与奖励: ['objectives', 'rewards', 'prerequisites', 'trigger', 'fail_conditions'], 文本: ['desc_key', 'accept_text', 'progress_text', 'completed_text', 'tracking_text_key'] },
   card: { 基础: ['card_id', 'item_id', 'name', 'quality', 'icon', 'stack_max'], 效果: ['effect_kind', 'effects', 'duration_sec', 'level_scale'] },
-  npc: { 基础: ['npc_id', 'display_name', 'map_id', 'grid', 'facing', 'category'], 交互: ['services', 'interact_hint', 'default_dialog_text', 'dialog_lines'] },
+  npc: { 基础: ['npc_id', 'display_name', 'map_id', 'grid', 'facing', 'category'], 交互: ['services', 'interact_hint', 'default_dialog_text', 'dialog_lines', 'dialogue_entries'] },
   monster: { 基础: ['monster_id', 'display_name', 'element', 'is_elite'], 战斗: ['max_health', 'attack', 'min_dc', 'max_dc', 'ac_min', 'ac_max', 'defense', 'move_speed'], 掉落: ['drop_table_id', 'card_pool', 'exp_reward'] },
   map: { 基础: ['map_id', 'title_text', 'grid_w', 'grid_h', 'map_pack_id', 'is_safe_zone', 'level_req'], 刷怪与连接: ['spawn_key', 'spawn_regions', 'external_links', 'entry_spawns', 'player_spawn_grid'] },
+};
+
+// 真实数据里暂时 0 条、但游戏侧契约已支持的字段：schema 里必须显式保留，
+// 否则通用编辑器不认识该字段、写入校验会按「未知字段」拒绝（AB-PLAN-16）。
+const OPTIONAL_FIELDS = {
+  npc: [{ key: 'dialogue_entries', label: '条件台词', type: 'array', required: false, group: '交互', widget: 'dialogue_entries' }],
 };
 
 // 条件显示（§4.2 visible_if）
@@ -122,6 +128,13 @@ export function inferSchema(entries, opts = {}) {
     }
     if (VISIBLE_IF[category] && VISIBLE_IF[category][k]) field.visible_if = VISIBLE_IF[category][k];
     fields.push(field);
+  }
+
+  // 可选的游戏契约字段：数据里一条都没出现时也补进 schema（AB-PLAN-16）
+  for (const extra of OPTIONAL_FIELDS[category] || []) {
+    const idx = fields.findIndex((f) => f.key === extra.key);
+    if (idx >= 0) Object.assign(fields[idx], { widget: extra.widget });
+    else fields.push({ ...extra });
   }
 
   // 稳定排序：按分组出现顺序，再按字段名

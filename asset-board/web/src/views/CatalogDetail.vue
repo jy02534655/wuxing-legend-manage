@@ -33,6 +33,7 @@
           <el-card shadow="never" header="属性（常改组默认展开，其余折叠）">
             <ObjectEditor :asset="asset" @saved="onSaved" />
           </el-card>
+          <DialogueEntriesEditor v-if="category === 'npc'" :asset="asset" style="margin-top: 12px" @changed="onSaved" />
           <el-card shadow="never" style="margin-top: 12px">
             <el-collapse>
               <el-collapse-item title="完整 JSON（只读）" name="raw">
@@ -59,6 +60,7 @@ import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api } from '../api.js';
 import ObjectEditor from '../components/ObjectEditor.vue';
+import DialogueEntriesEditor from '../components/DialogueEntriesEditor.vue';
 import RefPanel from '../components/RefPanel.vue';
 import DeleteAsset from '../components/DeleteAsset.vue';
 

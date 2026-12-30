@@ -6,6 +6,7 @@ import { validateAssetData, compileSchema } from '../core/fieldValidator.js';
 import { resolvePreview, statsOf, getEditorModel } from '../core/mir3.js';
 import { getImpact, cascadeRename } from '../core/publisher.js';
 import { rebuildRelations, rewriteReferences, monsterKind } from '../core/relations.js';
+import { validateDialogueEntries } from '../core/npcDialogue.js';
 
 const r = express.Router();
 const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -13,6 +14,14 @@ const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 function schemaOf(db, category) {
   const c = db.prepare('SELECT schema_json FROM category_def WHERE key = ?').get(category);
   return c ? compileSchema(category, c.schema_json) : [];
+}
+
+// 分类专属的结构校验（AB-PLAN-16）：npc 条件台词 dialogue_entries
+function validationExtras(project, db, category, data) {
+  if (category !== 'npc') return [];
+  const quests = new Set(db.prepare("SELECT biz_key FROM asset WHERE project_id = ? AND category = 'quest'").all(project.id).map((r) => r.biz_key));
+  return validateDialogueEntries(data && data.dialogue_entries, { quests })
+    .map((e) => ({ severity: 'error', code: 'dialogue_invalid', field: e.field, message: e.message }));
 }
 
 function searchText(name, bizKey, data) {
@@ -162,7 +171,7 @@ r.post('/', (req, res) => withProject(req, res, (project, db) => {
   const data = body.data && typeof body.data === 'object' ? body.data : {};
   const bizKey = String(body.biz_key ?? data[cat.key_field] ?? '');
   if (!bizKey) return badRequest(res, [{ field: cat.key_field, message: '业务主键不能为空' }]);
-  const errors = validateAssetData(data, schema, { mode: 'write' });
+  const errors = [...validateAssetData(data, schema, { mode: 'write' }), ...validationExtras(project, db, category, data)];
   if (errors.some((e) => e.severity === 'error')) return res.status(400).json({ success: false, errors });
   const dup = db.prepare('SELECT id FROM asset WHERE project_id = ? AND category = ? AND biz_key = ?').get(project.id, category, bizKey);
   if (dup) return res.status(409).json({ success: false, errors: [{ field: cat.key_field, message: `已存在：${bizKey}` }] });
@@ -217,7 +226,7 @@ r.put('/:id', (req, res) => withProject(req, res, (project, db) => {
     }
   }
 
-  const errors = validateAssetData(data, schema, { mode: 'write' });
+  const errors = [...validateAssetData(data, schema, { mode: 'write' }), ...validationExtras(project, db, a.category, data)];
   if (errors.some((e) => e.severity === 'error')) return res.status(400).json({ success: false, errors });
   const name = String(body.name ?? data[cat && cat.name_field ? cat.name_field : ''] ?? a.name) || a.name;
   const subtype = String(body.subtype ?? a.subtype);
