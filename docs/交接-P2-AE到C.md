@@ -91,4 +91,4 @@
 - 提交：`git add asset-board/web/src/components/DropReversePanel.vue asset-board/web/src/views/Prob.vue asset-board/tests/drop_reverse.test.mjs docs/交接-P2-AE到C.md`，commit message 带 `plan-49`。
 - 主实现提交哈希：`a4ac57b`（4 文件：DropReversePanel.vue 新增 / Prob.vue 改造 / drop_reverse.test.mjs 新增 / 本交接文档；1214 增 / 82 删）。
 - **message 更正说明（如实记录）**：首次提交时 `temp/commit_msg.txt` 里残留着并行会话的旧 message（AB-PLAN-04「数据覆盖补齐」），AE 未先读取该文件即用于 `git commit -F`，导致 `a4ac57b` 的 message 与本次改动不符。该提交之上已有并行会话的 `b032c24f`（docs 登记药品视图/快捷键两会话），为**避免改写他人提交历史**，AE 不做 rebase，改以本次更正提交纠正（message 正确带 `plan-49`），并在此留痕。
-- 更正提交哈希：（待提交后补记）
+- 更正提交哈希：`27af1ba`（补记本行与上述说明，仅交接文档变更）。
