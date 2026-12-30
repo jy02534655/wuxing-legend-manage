@@ -29,15 +29,90 @@
       @open="openByKey($event.biz_key)"
     />
 
-    <QuestGraph
-      v-else
-      ref="graphRef"
-      :quests="chain.quests"
-      :issues="chain.issues"
-      :npc-names="npcNames"
-      :highlight-key="detailKey"
-      @open="openByKey"
-    />
+    <div v-else class="quest-graph-layout">
+      <div class="quest-graph-main">
+        <QuestGraph
+          ref="graphRef"
+          :quests="chain.quests"
+          :issues="chain.issues"
+          :npc-names="npcNames"
+          :highlight-key="detailKey"
+          :patch-listener="onGraphPatchChange"
+          :select-node-listener="openQuickEdit"
+          @open="openByKey"
+        />
+      </div>
+
+      <!-- BT-2：连线图节点侧「三段台词 + 目标/奖励 + NPC 引用」快捷编辑面板（仅保存 category=quest 草稿） -->
+      <aside v-if="quickEdit.open" class="quest-quick-panel" data-quest-quick-panel="1">
+        <div class="quick-head">
+          <div><strong>节点快捷编辑</strong> <span class="quick-key">{{ quickEdit.key }}</span></div>
+          <el-button link size="small" @click="closeQuickEdit">关闭</el-button>
+        </div>
+        <el-alert v-if="quickSaveError" :title="quickSaveError" type="error" :closable="false" show-icon style="margin-bottom: 8px" />
+        <div v-if="quickEdit.loading" class="quick-loading">加载中…</div>
+        <template v-else>
+          <el-alert type="info" :closable="false" show-icon class="quick-tip" title="仅保存为 category=quest 库内草稿；需到发布页做 diff 二次确认后才会写回只读任务源。" />
+          <div class="quick-section-title">三段台词</div>
+          <div class="field"><label>接取台词（accept_text）</label><el-input v-model="quickForm.accept_text" type="textarea" :rows="3" placeholder="接取任务时显示的文本" /></div>
+          <div class="field"><label>进行中台词（progress_text）</label><el-input v-model="quickForm.progress_text" type="textarea" :rows="2" /></div>
+          <div class="field"><label>完成台词（completed_text）</label><el-input v-model="quickForm.completed_text" type="textarea" :rows="2" /></div>
+
+          <div class="quick-section-title">NPC 引用</div>
+          <div class="quick-grid">
+            <div class="field"><label>发布 NPC（giver_npc）</label>
+              <el-select v-model="quickForm.giver_npc" size="small" filterable clearable allow-create default-first-option placeholder="选择 NPC">
+                <el-option v-for="id in quickNpcOptions" :key="'g-' + id" :label="`${npcNames[id] || '未找到 NPC：' + id}（${id}）`" :value="id" />
+              </el-select>
+            </div>
+            <div class="field"><label>交付 NPC（turn_in_npc）</label>
+              <el-select v-model="quickForm.turn_in_npc" size="small" filterable clearable allow-create default-first-option placeholder="选择 NPC">
+                <el-option v-for="id in quickNpcOptions" :key="'t-' + id" :label="`${npcNames[id] || '未找到 NPC：' + id}（${id}）`" :value="id" />
+              </el-select>
+            </div>
+          </div>
+          <div v-if="quickMissingNpc.length" class="quick-warn">未找到 NPC：{{ quickMissingNpc.join('、') }}</div>
+
+          <div class="quick-section-title">目标（objectives）<el-button link type="primary" size="small" @click="addQuickObjective">+ 添加目标</el-button></div>
+          <div v-if="!quickForm.objectives.length" class="quick-empty">暂无目标条目</div>
+          <div v-for="(o, i) in quickForm.objectives" :key="'qo-' + i" class="quick-row">
+            <el-select v-model="o.kind" size="small" style="width: 96px">
+              <el-option v-for="k in objectiveKinds" :key="k" :label="k" :value="k" />
+            </el-select>
+            <el-input v-model="o.target_id" size="small" placeholder="目标 id" style="flex: 1; min-width: 80px" />
+            <el-input-number v-model="o.required" size="small" :controls="false" :min="0" style="width: 58px" />
+            <el-input v-model="o.map_id" size="small" placeholder="map_id" style="width: 74px" />
+            <el-button link type="danger" size="small" @click="removeQuickObjective(i)">删除</el-button>
+          </div>
+
+          <div class="quick-section-title">奖励（rewards）</div>
+          <div class="quick-grid">
+            <div class="field"><label>金币（gold）</label><el-input-number v-model="quickForm.rewards.gold" :controls="false" :min="0" style="width: 100%" /></div>
+            <div class="field"><label>经验（xp）</label><el-input-number v-model="quickForm.rewards.xp" :controls="false" :min="0" style="width: 100%" /></div>
+          </div>
+          <div v-for="(it, i) in quickForm.rewards.items" :key="'qr-' + i" class="quick-row">
+            <el-input v-model="it.item_id" size="small" placeholder="item_id" style="flex: 1" />
+            <el-input-number v-model="it.count" size="small" :controls="false" :min="1" style="width: 58px" />
+            <el-button link type="danger" size="small" @click="removeQuickRewardItem(i)">删除</el-button>
+          </div>
+          <el-button link type="primary" size="small" @click="addQuickRewardItem">+ 添加物品奖励</el-button>
+
+          <div class="quick-section-title">依赖边变更集（与本次快捷编辑合并保存）</div>
+          <div class="quick-patch">
+            <el-tag size="small" :type="edgePatch.add_edges.length ? 'success' : 'info'">add_edges {{ edgePatch.add_edges.length }}</el-tag>
+            <el-tag size="small" :type="edgePatch.remove_edges.length ? 'danger' : 'info'">remove_edges {{ edgePatch.remove_edges.length }}</el-tag>
+            <span v-if="!edgePatch.add_edges.length && !edgePatch.remove_edges.length" class="quick-empty">（未修改依赖边）</span>
+          </div>
+          <div v-if="quickAffectedKeys.length" class="quick-affected">受影响任务：{{ quickAffectedKeys.join('、') }}</div>
+
+          <div class="quick-actions">
+            <el-button type="primary" :loading="quickEdit.saving" @click="saveQuickDraft">保存草稿（合并依赖边）</el-button>
+            <el-button :disabled="!quickEdit.assetId" @click="goQuickPublish">去发布页确认 diff</el-button>
+          </div>
+          <div v-if="quickEdit.savedMessage" class="quick-saved">{{ quickEdit.savedMessage }}</div>
+        </template>
+      </aside>
+    </div>
 
     <!-- 任务大弹窗 -->
     <DetailDialog
@@ -133,6 +208,227 @@
     </el-dialog>
   </div>
 </template>
+
+<script>
+// QuestBoard 纯逻辑（不依赖 Vue / DOM）：依赖边变更集合并、快捷编辑草稿 payload 计划（AB-PLAN-88 / BT-2 / A194）
+// 红线：仅生成 category=quest 的库内草稿（PUT /api/assets/:id，status=draft；新增沿用 POST /api/assets）；
+// 不调用任何发布 API、不写只读 R 层任务源（quests.json 由发布页 diff 二次确认后写回）。
+export const QUEST_OBJECTIVE_KINDS = ['kill', 'collect', 'talk', 'explore', 'learn_skill', 'skill_train', 'equip_count'];
+
+function qbClone(v) {
+  return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+}
+function qbSortKeys(arr) {
+  return [...new Set((arr || []).map(String))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+}
+function qbQuestKey(q) {
+  return String((q && (q.biz_key ?? q.quest_id)) ?? '');
+}
+
+/** 目标条目清洗（与 QuestDetailPanel.cleanObjectives 同口径：空 map_id 不写回） */
+export function cleanQuestObjectives(list = []) {
+  return (Array.isArray(list) ? list : []).map((o) => {
+    const out = {
+      kind: String(o.kind ?? 'kill'),
+      target_id: String(o.target_id ?? '').trim(),
+      required: Number(o.required ?? 0),
+      optional: !!o.optional,
+    };
+    const mapId = String(o.map_id ?? '').trim();
+    if (mapId) out.map_id = mapId;
+    return out;
+  });
+}
+
+/** 物品奖励清洗（与 QuestDetailPanel.cleanRewardItems 同口径：空 item_id 过滤） */
+export function cleanQuestRewardItems(list = []) {
+  return (Array.isArray(list) ? list : [])
+    .map((it) => ({ item_id: String((it && it.item_id) ?? '').trim(), count: Number((it && it.count) ?? 1) }))
+    .filter((it) => it.item_id);
+}
+
+/**
+ * 将结构化依赖边变更集合并进任务列表：仅返回 prerequisites 发生变化的任务 { [biz_key]: 新前置数组 }。
+ * patch: { add_edges: [{from,to}], remove_edges: [{from,to}] }（边 from→to 表示 to 依赖 from）
+ * 先删后加、去重排序；未知任务/未知前置（断链幽灵可被移除/改指向）不会凭空产生新节点。
+ */
+export function mergeEdgePatchIntoQuests(chainQuests = [], patch = {}) {
+  const chain = Array.isArray(chainQuests) ? chainQuests : [];
+  const byKey = new Map(chain.map((q) => [qbQuestKey(q), q]));
+  const baseOf = (key) => {
+    const q = byKey.get(key);
+    return qbSortKeys(Array.isArray(q && q.prerequisites) ? q.prerequisites : []);
+  };
+  const state = new Map();
+  const setFor = (key) => {
+    if (!state.has(key)) state.set(key, new Set(baseOf(key)));
+    return state.get(key);
+  };
+  for (const e of ((patch && patch.remove_edges) || [])) {
+    if (!e) continue;
+    const to = String(e.to);
+    if (!byKey.has(to)) continue;
+    setFor(to).delete(String(e.from));
+  }
+  for (const e of ((patch && patch.add_edges) || [])) {
+    if (!e) continue;
+    const to = String(e.to);
+    const from = String(e.from);
+    if (!byKey.has(to) || !byKey.has(from)) continue;
+    setFor(to).add(from);
+  }
+  const out = {};
+  for (const [key, set] of state.entries()) {
+    const base = baseOf(key);
+    const next = qbSortKeys([...set]);
+    if (JSON.stringify(next) !== JSON.stringify(base)) out[key] = next;
+  }
+  return out;
+}
+
+/** 校验完整前置图的自环/成环（保存前服务端校验之外的前端兜底）；返回错误文案或 '' */
+export function findQuestPrereqConflict(prereqMap = {}) {
+  const map = prereqMap && typeof prereqMap === 'object' ? prereqMap : {};
+  const keys = Object.keys(map);
+  for (const key of keys) {
+    if ((map[key] || []).map(String).includes(key)) return `任务不能把自己设为前置（自环）：${key}`;
+  }
+  const state = new Map();
+  let err = '';
+  const visit = (k, stack) => {
+    if (err) return;
+    if (state.get(k) === 1) {
+      const idx = stack.indexOf(k);
+      const cycle = (idx >= 0 ? stack.slice(idx) : stack).concat(k);
+      err = `前置关系将形成循环（已拦截）：${cycle.join(' → ')}`;
+      return;
+    }
+    if (state.get(k) === 2) return;
+    state.set(k, 1);
+    for (const p of (map[k] || []).map(String)) {
+      if (!Object.prototype.hasOwnProperty.call(map, p)) continue; // 不存在的任务=断链，不参与环判定
+      visit(p, [...stack, k]);
+      if (err) return;
+    }
+    state.set(k, 2);
+  };
+  for (const k of keys) {
+    if (!state.has(k)) visit(k, []);
+    if (err) break;
+  }
+  return err;
+}
+
+/**
+ * 合并快捷编辑表单 + 依赖边前置列表，生成选中任务的完整 data（保留 baseData 中未编辑的字段，不修改入参）。
+ * form: { accept_text, progress_text, completed_text, giver_npc, turn_in_npc, objectives, rewards:{gold,xp,items} }
+ */
+export function buildQuestDraftData(baseData = {}, form = {}, prerequisites = undefined) {
+  const out = baseData && typeof baseData === 'object' ? qbClone(baseData) : {};
+  const f = form && typeof form === 'object' ? form : {};
+  out.accept_text = String(f.accept_text ?? '');
+  out.progress_text = String(f.progress_text ?? '');
+  out.completed_text = String(f.completed_text ?? '');
+  const giver = String(f.giver_npc ?? '').trim();
+  if (giver) out.giver_npc = giver; else delete out.giver_npc;
+  const turnIn = String(f.turn_in_npc ?? '').trim();
+  if (turnIn) out.turn_in_npc = turnIn; else delete out.turn_in_npc;
+  out.objectives = cleanQuestObjectives(f.objectives);
+  const rw = f.rewards && typeof f.rewards === 'object' ? f.rewards : {};
+  out.rewards = {
+    gold: Number(rw.gold ?? 0) || 0,
+    xp: Number(rw.xp ?? 0) || 0,
+    items: cleanQuestRewardItems(rw.items),
+  };
+  if (Array.isArray(prerequisites)) out.prerequisites = qbSortKeys(prerequisites);
+  return out;
+}
+
+/**
+ * 生成「一次草稿保存」的 PUT 计划（仅 category=quest 草稿；不产生发布调用）：
+ *   - 选中任务：合并快捷编辑表单字段 + 依赖边变更后的 prerequisites；
+ *   - 其它受依赖边变更影响的目标任务：基于其最新 data 仅更新 prerequisites；
+ *   - 任一最终前置图自环/成环 → ok:false（先拦截再保存）。
+ * 返回 { ok:true, payloads:[{assetId,biz_key,method:'PUT',path:'/assets/<id>',body:{data,status:'draft'},changed}], prereqMap }
+ * 或 { ok:false, error }。
+ */
+export function buildQuestSavePlan({ chainQuests = [], assetsDataByKey = {}, selectedKey = '', baseData = null, form = null, patch = {} } = {}) {
+  const chain = Array.isArray(chainQuests) ? chainQuests : [];
+  const selKey = String(selectedKey || '');
+  const selQuest = chain.find((q) => qbQuestKey(q) === selKey);
+  if (!selKey || !selQuest) return { ok: false, error: `未找到任务：${selKey || '（空）'}` };
+  if (!baseData || typeof baseData !== 'object') return { ok: false, error: `缺少选中任务的资产数据：${selKey}` };
+  const updates = mergeEdgePatchIntoQuests(chain, patch || {});
+  const prereqMap = {};
+  for (const q of chain) {
+    const key = qbQuestKey(q);
+    prereqMap[key] = updates[key] !== undefined
+      ? [...updates[key]]
+      : qbSortKeys(Array.isArray(q.prerequisites) ? q.prerequisites : []);
+  }
+  const conflict = findQuestPrereqConflict(prereqMap);
+  if (conflict) return { ok: false, error: conflict };
+  const assetIdOf = (q) => String((q && (q.id || q.asset_id)) || '');
+  const selId = assetIdOf(selQuest);
+  if (!selId) return { ok: false, error: `未找到任务资产 ID：${selKey}` };
+  const selData = buildQuestDraftData(baseData, form || {}, prereqMap[selKey] || []);
+  const payloads = [{
+    assetId: selId,
+    biz_key: selKey,
+    method: 'PUT',
+    path: `/assets/${selId}`,
+    body: { data: selData, status: 'draft' },
+    changed: ['accept_text', 'progress_text', 'completed_text', 'giver_npc', 'turn_in_npc', 'objectives', 'rewards', ...(updates[selKey] !== undefined ? ['prerequisites'] : [])],
+  }];
+  for (const key of Object.keys(updates)) {
+    if (key === selKey) continue;
+    const item = chain.find((q) => qbQuestKey(q) === key);
+    const id = assetIdOf(item);
+    if (!id) return { ok: false, error: `未找到任务资产 ID：${key}` };
+    const base = assetsDataByKey && assetsDataByKey[key];
+    if (!base || typeof base !== 'object') return { ok: false, error: `缺少受影响任务的资产数据：${key}（保存前需先加载最新 data）` };
+    const data = qbClone(base);
+    data.prerequisites = [...prereqMap[key]];
+    payloads.push({
+      assetId: id,
+      biz_key: key,
+      method: 'PUT',
+      path: `/assets/${id}`,
+      body: { data, status: 'draft' },
+      changed: ['prerequisites'],
+    });
+  }
+  return { ok: true, payloads, prereqMap, updates };
+}
+
+/** 新增任务向导的 payload.data（沿用既有 POST /api/assets category=quest 草稿；无发布字段） */
+export function buildQuestCreateDraftData(form = {}) {
+  const f = form || {};
+  const key = String(f.quest_id || '').trim();
+  const data = {
+    quest_id: key,
+    title_key: String(f.title_key || '').trim() || key,
+    quest_type: Number(f.quest_type ?? 0),
+    chapter: f.chapter === null || f.chapter === undefined || f.chapter === '' ? undefined : Number(f.chapter),
+    giver_npc: f.giver_npc || undefined,
+    turn_in_npc: f.turn_in_npc || undefined,
+    min_level: f.min_level === null || f.min_level === undefined ? undefined : Number(f.min_level),
+    max_level: f.max_level === null || f.max_level === undefined ? undefined : Number(f.max_level),
+    prerequisites: Array.isArray(f.prerequisites) ? qbSortKeys(f.prerequisites) : [],
+    objectives: cleanQuestObjectives(f.objectives || []),
+    rewards: {
+      gold: Number(f.rewards?.gold ?? 0) || 0,
+      xp: Number(f.rewards?.xp ?? 0) || 0,
+      items: cleanQuestRewardItems(f.rewards?.items || []),
+    },
+    accept_text: f.accept_text || '',
+    progress_text: f.progress_text || '',
+    completed_text: f.completed_text || '',
+  };
+  for (const [k, v] of Object.entries(data)) if (v === undefined) delete data[k];
+  return data;
+}
+</script>
 
 <script setup>
 // QuestBoard — /quests：卡片 / 连线图切换（?view=graph）、?detail= 深链、三段台词/目标/奖励/NPC/前置后续弹窗、新增任务。
@@ -271,6 +567,151 @@ const detailBadges = computed(() => {
 });
 const panelAssets = computed(() => ({ npcNames: npcNames.value, issues: issueByQuest.value.get(detailKey.value) || [], quests: chain.value.quests }));
 const publishAssetId = computed(() => detail.value?.asset_id || '');
+
+// ─── BT-2（AB-PLAN-88）：连线图节点侧快捷编辑面板（三段台词 + 目标/奖励 + NPC 引用），与依赖边变更集合并为一次草稿保存 ───
+const objectiveKinds = QUEST_OBJECTIVE_KINDS;
+const edgePatch = ref({ add_edges: [], remove_edges: [] });
+const quickEdit = reactive({ open: false, key: '', assetId: '', loading: false, saving: false, savedMessage: '' });
+const quickSaveError = ref('');
+const quickBaseData = ref(null);
+const quickForm = reactive({
+  accept_text: '', progress_text: '', completed_text: '',
+  giver_npc: '', turn_in_npc: '',
+  objectives: [],
+  rewards: { gold: 0, xp: 0, items: [] },
+});
+const quickNpcOptions = computed(() => {
+  const set = new Set([...(questNpcOptions.value || []), ...Object.keys(npcNames.value || {})]);
+  return [...set].filter(Boolean).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+});
+const quickMissingNpc = computed(() => {
+  const ids = [quickForm.giver_npc, quickForm.turn_in_npc].map((x) => String(x || '').trim()).filter(Boolean);
+  return [...new Set(ids.filter((id) => !(npcNames.value && npcNames.value[String(id)])))];
+});
+const quickAffectedKeys = computed(() => {
+  const updates = mergeEdgePatchIntoQuests(chain.value.quests, edgePatch.value);
+  const set = new Set(Object.keys(updates));
+  if (quickEdit.open && quickEdit.key) set.add(quickEdit.key);
+  return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+});
+
+function populateQuickForm(data) {
+  const d = data && typeof data === 'object' ? data : {};
+  quickForm.accept_text = d.accept_text ?? '';
+  quickForm.progress_text = d.progress_text ?? '';
+  quickForm.completed_text = d.completed_text ?? '';
+  quickForm.giver_npc = d.giver_npc ? String(d.giver_npc) : '';
+  quickForm.turn_in_npc = d.turn_in_npc ? String(d.turn_in_npc) : '';
+  quickForm.objectives = Array.isArray(d.objectives) ? JSON.parse(JSON.stringify(d.objectives)) : [];
+  const rw = d.rewards && typeof d.rewards === 'object' ? d.rewards : {};
+  quickForm.rewards = {
+    gold: Number(rw.gold ?? 0) || 0,
+    xp: Number(rw.xp ?? 0) || 0,
+    items: Array.isArray(rw.items) ? JSON.parse(JSON.stringify(rw.items)) : [],
+  };
+}
+async function fetchQuickData(key) {
+  const item = chain.value.quests.find((q) => String(q.biz_key) === String(key));
+  if (!item || !item.id) throw new Error(`未找到任务：${key}`);
+  const asset = await api(`/assets/${item.id}`);
+  quickBaseData.value = asset.data && typeof asset.data === 'object' ? asset.data : {};
+  quickEdit.assetId = asset.id || item.id;
+  populateQuickForm(quickBaseData.value);
+}
+async function openQuickEdit(key) {
+  if (!key) return;
+  quickEdit.open = true;
+  quickEdit.key = String(key);
+  quickEdit.loading = true;
+  quickEdit.savedMessage = '';
+  quickSaveError.value = '';
+  try {
+    await fetchQuickData(key);
+  } catch (e) {
+    quickSaveError.value = e.message || String(e);
+    ElMessage.error(quickSaveError.value);
+  } finally {
+    quickEdit.loading = false;
+  }
+}
+function closeQuickEdit() {
+  quickEdit.open = false;
+  quickEdit.key = '';
+  quickSaveError.value = '';
+}
+function onGraphPatchChange(patch) {
+  const norm = patch && typeof patch === 'object' ? patch : {};
+  edgePatch.value = {
+    add_edges: (norm.add_edges || []).map((e) => ({ from: String(e.from), to: String(e.to) })),
+    remove_edges: (norm.remove_edges || []).map((e) => ({ from: String(e.from), to: String(e.to) })),
+  };
+  quickSaveError.value = '';
+}
+function addQuickObjective() {
+  quickForm.objectives.push({ kind: 'kill', target_id: '', required: 1, optional: false, map_id: '' });
+}
+function removeQuickObjective(i) {
+  if (Array.isArray(quickForm.objectives)) quickForm.objectives.splice(i, 1);
+}
+function addQuickRewardItem() {
+  if (!quickForm.rewards || typeof quickForm.rewards !== 'object') quickForm.rewards = { gold: 0, xp: 0, items: [] };
+  if (!Array.isArray(quickForm.rewards.items)) quickForm.rewards.items = [];
+  quickForm.rewards.items.push({ item_id: '', count: 1 });
+}
+function removeQuickRewardItem(i) {
+  if (quickForm.rewards && Array.isArray(quickForm.rewards.items)) quickForm.rewards.items.splice(i, 1);
+}
+async function saveQuickDraft() {
+  quickSaveError.value = '';
+  if (!quickEdit.open || !quickEdit.key) return;
+  if (!quickBaseData.value) { quickSaveError.value = '尚未加载任务数据'; return; }
+  quickEdit.saving = true;
+  try {
+    const patch = edgePatch.value;
+    const updates = mergeEdgePatchIntoQuests(chain.value.quests, patch);
+    const keys = [...new Set([quickEdit.key, ...Object.keys(updates)])];
+    const assetsDataByKey = { [quickEdit.key]: quickBaseData.value };
+    for (const key of keys) {
+      if (assetsDataByKey[key]) continue;
+      const item = chain.value.quests.find((q) => String(q.biz_key) === key);
+      if (!item || !item.id) throw new Error(`未找到任务资产：${key}`);
+      const asset = await api(`/assets/${item.id}`);
+      assetsDataByKey[key] = asset.data && typeof asset.data === 'object' ? asset.data : {};
+    }
+    const plan = buildQuestSavePlan({
+      chainQuests: chain.value.quests,
+      assetsDataByKey,
+      selectedKey: quickEdit.key,
+      baseData: quickBaseData.value,
+      form: quickForm,
+      patch,
+    });
+    if (!plan.ok) {
+      quickSaveError.value = plan.error || '草稿 payload 校验失败';
+      ElMessage.error(quickSaveError.value);
+      return;
+    }
+    for (const item of plan.payloads) {
+      // 硬红线：仅 PUT 保存 category=quest 草稿（status=draft）；不调用任何发布 API、不写只读任务源
+      await api(item.path, { method: item.method, body: item.body });
+    }
+    quickEdit.savedMessage = `已保存草稿（${plan.payloads.length} 个任务，status=draft）；请到发布页确认 diff 后写回 quests.json`;
+    ElMessage.success('任务草稿已保存，请到发布页完成 diff 二次确认');
+    if (graphRef.value && typeof graphRef.value.resetEdgePatch === 'function') graphRef.value.resetEdgePatch();
+    edgePatch.value = { add_edges: [], remove_edges: [] };
+    await load();
+    await fetchQuickData(quickEdit.key);
+  } catch (e) {
+    quickSaveError.value = e.message || '保存草稿失败';
+    ElMessage.error(quickSaveError.value);
+  } finally {
+    quickEdit.saving = false;
+  }
+}
+function goQuickPublish() {
+  if (!quickEdit.assetId) { ElMessage.warning('未找到草稿资产 ID'); return; }
+  router.push({ path: '/system/publish', query: { asset: quickEdit.assetId } });
+}
 
 function openByKey(key) {
   if (!key) return;
@@ -429,27 +870,7 @@ async function submitCreate() {
   createBusy.value = true;
   try {
     const key = String(form.quest_id).trim();
-    const data = {
-      quest_id: key,
-      title_key: String(form.title_key || '').trim() || key,
-      quest_type: Number(form.quest_type ?? 0),
-      chapter: form.chapter === null || form.chapter === undefined || form.chapter === '' ? undefined : Number(form.chapter),
-      giver_npc: form.giver_npc || undefined,
-      turn_in_npc: form.turn_in_npc || undefined,
-      min_level: form.min_level === null || form.min_level === undefined ? undefined : Number(form.min_level),
-      max_level: form.max_level === null || form.max_level === undefined ? undefined : Number(form.max_level),
-      prerequisites: form.prerequisites || [],
-      objectives: Array.isArray(form.objectives) ? JSON.parse(JSON.stringify(form.objectives)) : [],
-      rewards: {
-        gold: Number(form.rewards?.gold ?? 0),
-        xp: Number(form.rewards?.xp ?? 0),
-        items: Array.isArray(form.rewards?.items) ? JSON.parse(JSON.stringify(form.rewards.items)) : [],
-      },
-      accept_text: form.accept_text || '',
-      progress_text: form.progress_text || '',
-      completed_text: form.completed_text || '',
-    };
-    for (const [k, v] of Object.entries(data)) if (v === undefined) delete data[k];
+    const data = buildQuestCreateDraftData(form);
     const created = await api('/assets', { method: 'POST', body: { category: 'quest', biz_key: key, name: data.title_key, data } });
     createdAsset.value = created;
     createStep.value = 1;
@@ -488,4 +909,20 @@ onMounted(async () => {
 .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 14px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label { color: var(--text-secondary); font-size: 12px; }
+/* BT-2（AB-PLAN-88）：连线图 + 节点侧快捷编辑面板 */
+.quest-graph-layout { display: flex; gap: 10px; align-items: stretch; }
+.quest-graph-main { flex: 1; min-width: 0; }
+.quest-quick-panel { width: 360px; flex: 0 0 360px; max-height: calc(100vh - 205px); overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.quick-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.quick-key { font-family: Consolas, monospace; font-size: 12px; color: var(--text-secondary); }
+.quick-loading, .quick-empty { color: var(--text-secondary); font-size: 12px; }
+.quick-tip { margin-bottom: 2px; }
+.quick-section-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-primary); border-top: 1px solid var(--border); padding-top: 8px; margin-top: 2px; }
+.quick-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.quick-row { display: flex; align-items: center; gap: 6px; }
+.quick-warn { color: var(--danger); font-size: 12px; font-weight: 600; }
+.quick-patch { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.quick-affected { color: var(--text-secondary); font-size: 12px; }
+.quick-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.quick-saved { color: var(--success, #16a34a); font-size: 12px; }
 </style>
