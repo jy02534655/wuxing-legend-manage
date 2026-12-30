@@ -117,4 +117,4 @@ app.use('/api/project-ops', projectOpsRoutes); // GET /compare|status 只读；P
 - 脚本：`asset-board/tests/mount_preflight.test.mjs`（端口 5211，只读源码 + 报告附录 JSON 对拍，不启服务、不碰 5280）；本地直跑 **50 通过 / 0 失败，exit 0**。
 - dev-board 登记：`POST /api/scripts` → `script_fd7a6fa0-8942-4c84-9167-29f1b2557dd3`；`POST /api/links` → `link_4147e386-40c3-4654-b432-2647f1ddb53d`（`source_type=plan`，`source_id=plan_e3a22b8c-efc0-4578-b30c-74b55a5e0f61`，`relation_type=verify`）；经 `POST /api/test-runs/run/script_fd7a6fa0-8942-4c84-9167-29f1b2557dd3` 触发 `run_3ea4839e-d15f-444a-8dd8-73ee58b7af6a` → **status=passed / exit_code=0 / 261ms / 50 通过 0 失败**（触发前 running=0、queued=0，无排队/跳过/绕过）。
 - 关联：`AB-PLAN-105`（`plan_e3a22b8c-efc0-4578-b30c-74b55a5e0f61`，已回填 checklist 并置 `done`）/ `AB-REQ-109` / `A211`。
-- 提交：仅 `git add` 本会话独占路径（`reports/C集成挂载预检-2026-12-30.md`、`docs/交接-P2-CK到C.md`、`asset-board/tests/mount_preflight.test.mjs`），commit message 内联带 `plan-105`。
+- 提交：仅 `git add` 本会话独占路径（`reports/C集成挂载预检-2026-12-30.md`、`docs/交接-P2-CK到C.md`、`asset-board/tests/mount_preflight.test.mjs`），主提交 `e9da561`（message 内联带 `plan-105`）；本行哈希回填为后续文档提交。
