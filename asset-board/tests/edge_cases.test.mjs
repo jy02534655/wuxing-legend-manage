@@ -78,6 +78,14 @@ function buildPatchedServer(destRoot, patches) {
   return applied;
 }
 
+/** 可靠终止子服务：Windows 下 kill() 偶发不生效，需 SIGKILL + 断开 stdio，否则父进程会被管道挂住 */
+function stopServer(srv) {
+  if (!srv) return;
+  try { srv.kill('SIGKILL'); } catch { /* noop */ }
+  try { if (srv.stdout) srv.stdout.destroy(); } catch { /* noop */ }
+  try { if (srv.stderr) srv.stderr.destroy(); } catch { /* noop */ }
+}
+
 /** 取一个空闲端口（负向自检的副本服务用，40000+ 避开 undici 禁用端口与 52xx 会话端口） */
 function findFreePort() {
   return new Promise((resolve, reject) => {
@@ -390,7 +398,17 @@ async function main() {
     const negDirs = [];
     try {
       const NEG_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'assetboard-w-neg-server-'));
-      negDirs.push(NEG_ROOT);
+      const NEG_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'assetboard-w-neg-data-'));
+      negDirs.push(NEG_ROOT, NEG_DATA);
+      const NEG_PROJECT = path.join(NEG_DATA, 'proj');
+      fs.mkdirSync(NEG_PROJECT, { recursive: true });
+      // 越界目标目录：等价 AB-034 修复前，bak_dir='../../outside' 可读到它
+      const negOutside = path.join(NEG_PROJECT, 'outside');
+      fs.mkdirSync(negOutside, { recursive: true });
+      fs.writeFileSync(path.join(negOutside, 'char_ok.sav'), JSON.stringify({ save_version: 2, marker: 'OUTSIDE_TRAVERSAL' }));
+      const negSaves = path.join(NEG_DATA, 'saves');
+      fs.mkdirSync(negSaves, { recursive: true });
+      fs.writeFileSync(path.join(negSaves, 'char_ok.sav'), JSON.stringify({ save_version: 1, marker: 'safe' }));
       const naivePaging = {
         file: 'src/routes/assets.js',
         pattern: 'function parsePagingInt\\(raw, fallback, max\\) \\{[\\s\\S]*?\\n\\}',
@@ -430,8 +448,8 @@ async function main() {
         env: {
           ...process.env,
           PORT: String(negPort),
-          ASSETBOARD_DATA_DIR: DATA_DIR,
-          ASSETBOARD_SAVE_DIR: SAVES_DIR,
+          ASSETBOARD_DATA_DIR: NEG_DATA,
+          ASSETBOARD_SAVE_DIR: negSaves,
           ASSETBOARD_TOKEN: TOKEN,
           ASSETBOARD_GM_URL: DEAD_GM_URL,
           ASSETBOARD_GM_TIMEOUT_MS: '1500',
@@ -454,15 +472,15 @@ async function main() {
       let negHealth = null;
       for (let i = 0; i < 60; i++) { try { negHealth = await nj('GET', '/api/health'); if (negHealth.success) break; } catch { await sleep(200); } }
       ok('负向自检副本服务已启动（人为破坏防护的服务端副本）', !!(negHealth && negHealth.success), negLog.slice(-600));
-      const negProjects = await nj('GET', '/api/projects');
-      const negProj = (negProjects.data || []).find((x) => x.path === TMP_PROJECT);
-      ok('负向自检副本服务可定位同一临时项目', !!negProj, JSON.stringify((negProjects.data || []).map((x) => x.path)).slice(0, 220));
-      const nq = `?project=${negProj.id}`;
+      const negPr = await nj('POST', '/api/projects', { name: 'w-neg-edge', path: NEG_PROJECT });
+      const negPid = negPr.data && negPr.data.id;
+      ok('负向自检副本服务登记独立临时项目成功', !!negPid, JSON.stringify(negPr).slice(0, 220));
+      const nq = `?project=${negPid}`;
 
       console.log('  -- AB-034 回归态 --');
       const travNeg = await nj('POST', `/api/saves/char_ok.sav/restore${nq}`, { bak_dir: '../../outside' });
       ok('负向自检：移除白名单后 bak_dir 越界恢复成功（回归态成立）', travNeg.status === 200 && travNeg.success === true, JSON.stringify(travNeg).slice(0, 200));
-      const outsideNow = fs.readFileSync(savePath, 'utf8');
+      const outsideNow = fs.readFileSync(path.join(negSaves, 'char_ok.sav'), 'utf8');
       ok('负向自检：越界目录内容确实被写回当前存档（回归态成立）', /OUTSIDE_TRAVERSAL/.test(outsideNow), outsideNow.slice(0, 140));
       ok('负向自检：AB-034 硬断言在回归态下失败（能捕获穿越回归）', !bakDirRejected(travNeg), JSON.stringify({ status: travNeg.status }));
 
@@ -479,21 +497,29 @@ async function main() {
       fail++;
       console.error('  ✗ 负向自检执行异常（不得记为通过）:', e);
     } finally {
-      if (negSrv) { try { negSrv.kill(); } catch { /* noop */ } }
+      stopServer(negSrv);
       for (const d of negDirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* noop */ } }
     }
 
-
+    console.log(`\nedge_cases.test.mjs: 通过 ${pass} / 失败 ${fail}（端口 ${PORT}）`);
     process.exitCode = fail ? 1 : 0;
   } catch (e) {
     fail++;
     console.error('edge_cases.test.mjs 异常:', e, srvLog.slice(-2000));
     process.exitCode = 1;
   } finally {
-    try { srv.kill(); } catch { /* noop */ }
+    stopServer(srv);
     await sleep(150);
     try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* noop */ }
   }
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) main();
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  main().catch((e) => {
+    console.error('edge_cases.test.mjs 未捕获异常:', e);
+    process.exitCode = 1;
+  }).finally(() => {
+    // 正常走自然退出（stdout 完整冲刷，末行汇总不丢）；若仍有残留句柄把进程挂住，5s 后强制退出，避免门禁卡在 running
+    setTimeout(() => process.exit(process.exitCode || 0), 5000).unref();
+  });
+}

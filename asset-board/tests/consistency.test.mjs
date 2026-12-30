@@ -119,6 +119,14 @@ function buildPatchedServer(destRoot, patches) {
   return applied;
 }
 
+/** 可靠终止子服务：Windows 下 kill() 偶发不生效，需 SIGKILL + 断开 stdio，否则父进程会被管道挂住 */
+function stopServer(srv) {
+  if (!srv) return;
+  try { srv.kill('SIGKILL'); } catch { /* noop */ }
+  try { if (srv.stdout) srv.stdout.destroy(); } catch { /* noop */ }
+  try { if (srv.stderr) srv.stderr.destroy(); } catch { /* noop */ }
+}
+
 /** 取一个空闲端口（负向自检的副本服务用，40000+ 避开 undici 禁用端口与 52xx 会话端口） */
 function findFreePort() {
   return new Promise((resolve, reject) => {
@@ -377,12 +385,19 @@ async function main() {
     console.log('\n[C5] 负向自检：人为破坏 AB-036 回滚换形，确认上面两条硬断言确实会失败');
     // 做法：把服务端源码复制到临时目录，在副本里人为去掉 publisher.rollbackPublish 的 forward 换形（等价 AB-036 修复前行为），
     // 再跑一遍「发布 → 回滚」：台账 data 不再等于 flattenItem 换形形态、回滚后 diff 非空 → 硬断言必须失败。
-    // 只改临时副本：仓库业务源码零改动；副本与主服务共用临时 DATA_DIR/项目目录，真实游戏仓零写入。
+    // 只改临时副本：仓库业务源码零改动；副本服务使用独立注册库 + 独立项目副本（不与主服务共享 SQLite，避免跨进程锁竞争），真实游戏仓零写入。
     let negSrv = null;
     const negDirs = [];
     try {
       const NEG_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'assetboard-w-neg-server-'));
-      negDirs.push(NEG_ROOT);
+      const NEG_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'assetboard-w-neg-data-'));
+      negDirs.push(NEG_ROOT, NEG_DATA);
+      const NEG_PROJECT = path.join(NEG_DATA, 'proj');
+      fs.mkdirSync(path.join(NEG_PROJECT, 'resources'), { recursive: true });
+      copyTree(path.join(TMP_PROJECT, 'resources', 'data'), path.join(NEG_PROJECT, 'resources', 'data'));
+      try { fs.symlinkSync(path.join(SOURCE_PROJECT, 'assets'), path.join(NEG_PROJECT, 'assets'), process.platform === 'win32' ? 'junction' : 'dir'); } catch { /* noop */ }
+      fs.mkdirSync(path.join(NEG_PROJECT, 'scripts', 'core'), { recursive: true });
+      fs.copyFileSync(path.join(SOURCE_PROJECT, 'scripts', 'core', 'g_original_monster_table.gd'), path.join(NEG_PROJECT, 'scripts', 'core', 'g_original_monster_table.gd'));
       buildPatchedServer(NEG_ROOT, [{
         file: 'src/core/publisher.js',
         anchor: 'const flatEntry = w.forward ? w.forward(entry) : entry;',
@@ -391,7 +406,7 @@ async function main() {
       const negPort = await findFreePort();
       negSrv = spawn(process.execPath, ['src/index.js'], {
         cwd: NEG_ROOT,
-        env: { ...process.env, PORT: String(negPort), ASSETBOARD_DATA_DIR: DATA_DIR, ASSETBOARD_SAVE_DIR: path.join(DATA_DIR, 'saves-neg') },
+        env: { ...process.env, PORT: String(negPort), ASSETBOARD_DATA_DIR: NEG_DATA, ASSETBOARD_SAVE_DIR: path.join(NEG_DATA, 'saves') },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let negLog = '';
@@ -406,10 +421,16 @@ async function main() {
       let negHealth = null;
       for (let i = 0; i < 60; i++) { try { negHealth = await nj('GET', '/api/health'); if (negHealth.success) break; } catch { await sleep(200); } }
       ok('负向自检副本服务已启动（人为破坏换形的服务端副本）', !!(negHealth && negHealth.success), negLog.slice(-600));
-      const negProjects = await nj('GET', '/api/projects');
-      const negProj = (negProjects.data || []).find((x) => x.path === TMP_PROJECT);
-      ok('负向自检副本服务可定位同一临时项目', !!negProj, JSON.stringify((negProjects.data || []).map((x) => x.path)).slice(0, 220));
-      const nq = `?project=${negProj.id}`;
+      const negPr = await nj('POST', '/api/projects', { name: 'w-neg-consistency', path: NEG_PROJECT });
+      const negPid = negPr.data && negPr.data.id;
+      ok('负向自检副本服务登记独立临时项目成功', !!negPid, JSON.stringify(negPr).slice(0, 220));
+      const nq = `?project=${negPid}`;
+      const negImport = await nj('POST', `/api/projects/${negPid}/import${nq}`, {});
+      ok('负向自检副本服务独立导入成功（独立 DATA_DIR 与项目副本，不与主服务共享 SQLite）',
+        negImport.status === 200 && negImport.success === true,
+        JSON.stringify(negImport.data && negImport.data.errors).slice(0, 200));
+      const negOrigFile = path.join(NEG_PROJECT, 'resources/data/original/items.json');
+      const negFileBefore = fs.readFileSync(negOrigFile);
       const negProbeList = await nj('GET', `/api/assets${nq}&category=original_item&q=${encodeURIComponent(probeKey)}`);
       const negAsset = (negProbeList.data && negProbeList.data.items || []).find((x) => String(x.biz_key) === probeKey);
       ok('负向自检副本服务可定位探针条目', !!negAsset, probeKey);
@@ -424,8 +445,8 @@ async function main() {
       ok('负向自检副本服务回滚成功', negRb.status === 200 && negRb.success === true, JSON.stringify(negRb.data || {}).slice(0, 200));
       const negDetailRb = await nj('GET', `/api/assets/${negAsset.id}${nq}`);
       const negRbData = negDetailRb.data.data || {};
-      const negFileNow = fs.readFileSync(origFile);
-      ok('负向自检：副本回滚后源文件仍逐字节还原（仅台账换形被破坏）', Buffer.compare(negFileNow, beforeBuf) === 0, `len ${negFileNow.length} vs ${beforeBuf.length}`);
+      const negFileNow = fs.readFileSync(negOrigFile);
+      ok('负向自检：副本回滚后源文件仍逐字节还原（仅台账换形被破坏）', Buffer.compare(negFileNow, negFileBefore) === 0, `len ${negFileNow.length} vs ${negFileBefore.length}`);
       const negFlatKeys = Object.keys(negRbData).filter((k) => k.startsWith('stats.'));
       ok('负向自检：破坏换形后台账确实缺少 stats.* 平铺字段（回归态成立）', negFlatKeys.length === 0, JSON.stringify(negFlatKeys));
       ok('负向自检：回滚形态硬断言在回归态下失败（能捕获 AB-036 回归）',
@@ -439,7 +460,7 @@ async function main() {
       fail++;
       console.error('  ✗ 负向自检执行异常（不得记为通过）:', e);
     } finally {
-      if (negSrv) { try { negSrv.kill(); } catch { /* noop */ } }
+      stopServer(negSrv);
       for (const d of negDirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* noop */ } }
     }
 
@@ -450,11 +471,19 @@ async function main() {
     console.error('consistency.test.mjs 异常:', e, srvLog.slice(-2000));
     process.exitCode = 1;
   } finally {
-    try { srv.kill(); } catch { /* noop */ }
+    stopServer(srv);
     await sleep(150);
     try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* noop */ }
     try { fs.rmSync(MOD_TMP, { recursive: true, force: true }); } catch { /* noop */ }
   }
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) main();
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  main().catch((e) => {
+    console.error('consistency.test.mjs 未捕获异常:', e);
+    process.exitCode = 1;
+  }).finally(() => {
+    // 正常走自然退出（stdout 完整冲刷，末行汇总不丢）；若仍有残留句柄把进程挂住，5s 后强制退出，避免门禁卡在 running
+    setTimeout(() => process.exit(process.exitCode || 0), 5000).unref();
+  });
+}
