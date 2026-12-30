@@ -68,5 +68,5 @@
 
 ## 6. 提交
 
-- 代码/测试/交接提交：`plan-32: N 会话发布 diff 逐文件真实指纹回传与发布页可视化（75 断言 passed，run_e215f81d passed）`（提交哈希见后续补记提交）。
+- 代码/测试/交接提交：`d763a16` — `plan-32: N 会话发布 diff 逐文件真实指纹回传与发布页可视化（publish_fingerprint 75 passed，run_e215f81d passed）`（4 文件：`server/src/routes/publish.js`、`web/src/views/Publish.vue`、`tests/publish_fingerprint.test.mjs`、`docs/交接-P2-N到C.md`）。
 - 仅 `git add` 本会话 4 个路径：`asset-board/server/src/routes/publish.js`、`asset-board/web/src/views/Publish.vue`、`asset-board/tests/publish_fingerprint.test.mjs`、`docs/交接-P2-N到C.md`；未 push 远端。
