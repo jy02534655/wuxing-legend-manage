@@ -96,3 +96,5 @@
 - `npm run build`（asset-board/web）→ exit 0。
 - dev-board：计划 `AB-PLAN-42` 开工置 `in_progress`，交付完成后置 `done`；脚本登记 + 关联 + 两条 test_run passed（见 §2）。
 - 提交：`git add asset-board/web/src/components/CardGrid.vue asset-board/web/src/components/AssetCard.vue asset-board/web/src/components/PreviewImage.vue asset-board/web/src/components/DetailDialog.vue asset-board/tests/card_shell.test.mjs docs/交接-P2-X到C.md`，commit message 带 `plan-42`。
+- 提交哈希：`5dcbf6b4156a789f5949ada15d1f71c2871b2fa6`（plan-42，6 文件 +613 / -56）。
+- dev-board 需求侧：`AB-REQ-46` 派生状态 **已实现**（关联计划 done，test_run 2 条均 passed）；`gaps` 仍含 `no_test_case`，与 `AB-REQ-43` / `AB-REQ-44`（U / V 会话已完成）同款，为 dev-board 需求级用例组派生口径，非本次改动引入。
