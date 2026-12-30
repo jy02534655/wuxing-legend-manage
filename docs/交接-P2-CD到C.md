@@ -111,7 +111,7 @@ auditTimeline: { route: 'audit-timeline', path: '/system/audit-timeline', icon: 
 - `test_run`：`POST /api/test-runs/run/script_d63b0148-1d57-4c3b-b794-1f4a62b84b28`（body `plan_id=plan_b5c475c2-e617-42ee-9f46-e5511ed6cd74`）→ `run_06c7ee12-4f35-49b4-8450-50ca71948d58`，**status=passed，exit_code=0，耗时 932ms**（dev-board 日志 `.dev-board/logs/run_06c7ee12-4f35-49b4-8450-50ca71948d58.log`，本地直跑同结果 **通过 138 / 失败 0**，exit 0）。
 - 复跑 `asset-board/tests/security_paging.test.mjs`（端口 5290，未改 `routes/assets.js`/`media.js`/`validate.js`/`saves.js`/`core/saveFile.js`）：**通过 55 / 失败 0**，exit 0，零回归。
 - 计划闭环：`AB-PLAN-98` 经 `PUT /api/plans/plan_b5c475c2-e617-42ee-9f46-e5511ed6cd74` 置 `done`，checklist 4/4 勾选，`closure_gaps=[]`，`test_run_total=1 / test_passed_total=1`；`A204` 经 `PUT /api/acceptance/A204` 置「已验证（2026-12-30）」（`docs/验收清单.md` 该行由 dev-board 服务端回写，未纳入本会话提交以免混入并发会话改动）。
-- 提交：commit message 内联带 `plan-98` / `AB-PLAN-98` / `AB-REQ-102` / `A204`；仅暂存本会话新增文件（上述 5 个路径，`git add <路径>`，未 `git add -A`）。主提交哈希：见本文件末行回填。
+- 提交：commit message 内联带 `plan-98` / `AB-PLAN-98` / `AB-REQ-102` / `A204`；仅暂存本会话新增文件（上述 5 个路径，`git add <路径>`，未 `git add -A`）。主提交 `1e9146315806008ee60060c23cb5459845aa7a15`（`feat(audit): 会话 CD 操作审计时间线与合规导出视图（plan-98 / AB-PLAN-98 / AB-REQ-102 / A204）`，5 文件 +2304 行：`auditAnalytics.js`、`auditTimeline.js`、`AuditTimeline.vue`、`audit_timeline.test.mjs`、本交接）；本文件回填哈希的文档提交紧随其后。
 
 ## 6. 已知边界与注意事项
 
