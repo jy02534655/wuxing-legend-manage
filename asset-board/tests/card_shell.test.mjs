@@ -118,6 +118,7 @@ async function main() {
     ok('容器状态可判定（loading / ready / empty）', grid.includes('data-state') && grid.includes("props.loading ? 'loading'"));
     ok('滚动位置按页记忆并保存', includesAll(grid, ['sessionStorage', 'scrollTop', 'cardScrollKey', 'saveScrollFor', 'loadScrollFor']));
     ok('翻页回到顶部 / 恢复该页记忆位置', includesAll(grid, ['pendingTop', 'flushPendingScroll']));
+    ok('AB-041：加载完成回调复核 props.loading，避免首帧竞态提前消耗 firstLoadDone', grid.includes('if (props.loading) return;') && grid.includes('AB-041'));
     ok('渲染 AssetCard 卡片', grid.includes('<AssetCard'));
   }
 

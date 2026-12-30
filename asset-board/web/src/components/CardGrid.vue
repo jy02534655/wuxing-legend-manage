@@ -138,9 +138,11 @@ function flushPendingScroll() {
 }
 
 // 数据渲染后恢复滚动位置：首次加载恢复本页记忆位置；翻页用排队的新页位置
+// AB-041：nextTick 回调须复核 props.loading，避免首帧 loading=false → onMounted 置 true 的竞态把 firstLoadDone 提前消耗
 watch(() => props.loading, (v) => {
   if (v) return;
   nextTick(() => {
+    if (props.loading) return;
     if (!firstLoadDone) {
       firstLoadDone = true;
       const top = pendingTop !== null ? pendingTop : loadScrollFor(props.page);
