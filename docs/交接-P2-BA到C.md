@@ -51,4 +51,5 @@
 ## 5. 提交
 
 - 仅 `git add` 本会话独占路径：`asset-board/server/src/core/publisher.js`、`asset-board/tests/publish_transaction_guard.test.mjs`、`docs/交接-P2-BA到C.md`（dev-board 台账经 REST 更新，不在 git 工作区）。
-- commit message 带 `plan-69` / `AB-044` / `AB-045`；哈希见 `git log`，并回填至两 Bug `fix_info`。
+- commit message 带 `plan-69` / `AB-044` / `AB-045`，提交哈希 **`9bcc1fb`**（3 文件，691 增 / 11 删），已回填两 Bug `fix_info`。
+- dev-board 终态：`AB-044`/`AB-045` = `fixed` + `fix_info`；`AB-PLAN-69` = `done`（4 项 checklist 全部勾选，`closure_gaps` 为空）；`AB-REQ-73` 派生状态「已实现」。
