@@ -24,8 +24,13 @@
 ## 3. 测试与 dev-board 登记
 
 - 脚本：`asset-board/tests/integration_checklist.test.mjs`（端口 5231 只读预留，不启服务；只读报告/交接/源码，不写库）
-- 本地直跑：`node "E:/游戏/我的传奇管理台/asset-board/tests/integration_checklist.test.mjs"` → 见下方「测试运行结果回填」
-- dev-board：脚本登记 `script_id` / 关联 `link_id` / `test_run` / 计划状态回填见本文件末尾（提交后回填）。
+- 本地直跑：`node "E:/游戏/我的传奇管理台/asset-board/tests/integration_checklist.test.mjs"` → **ALL PASS (pass=130, fail=0)，exit 0**
+- dev-board 登记（管理台项目 `proj_e0d471e8-1093-4c53-b16d-c9a47feca098`）：
+  - 脚本：`script_33632f6b-e87e-412e-b836-0085e3153d9a`（命令 `node "E:/游戏/我的传奇管理台/asset-board/tests/integration_checklist.test.mjs"`，type=integration，timeout=120，gate=none）
+  - 关联：`link_9f8b2292-556a-4468-b351-da24fff9bbc9`（`source_type=plan` → `plan_88c6fd0f-b65b-4610-9e4b-97862293d07b`，`relation_type=verify`）
+  - `test_run`：`run_2b25c6a0-ce71-45e6-a38a-483ec360ef30` → **passed / exit_code=0 / duration_ms=235**（输出 `ALL PASS (pass=130, fail=0)`）
+  - 计划：`AB-PLAN-85` 已置 `done`（`closure_gaps=[]`，`test_run_total=4 / test_passed_total=2`）；`AB-REQ-89` 派生 `implemented`（保留 `no_test_case` 缺口，未补造用例组）
+  - 验收：`A191` 经 dev-board REST 查询为 `已验证（2026-12-30）`（acceptance change_log `cl_mya2slf5_rnn8be`：`待验证` → `已验证（2026-12-30）`，11:52:44Z）
 
 ## 4. 给 C / BH 的执行提示
 
