@@ -75,7 +75,7 @@
 | `ui_cards.test.mjs`（回归复跑） | `run_bad64b22-d6a5-4a5b-a2ee-7e8c0eb438c2` | **passed** | 0 | 110 通过 / 0 失败 |
 | `card_shell.test.mjs`（AB-041 修复后复测） | `run_596e713d-8644-4bfd-b640-3e384d5dac5f` | **passed** | 0 | 本地 88 通过 / 0 失败（触发时 dev-board `running=1`，排队约 48s 后由服务端队列执行） |
 
-> 本次触发前已查 dev-board `GET /api/test-runs?status=running` → 无在跑脚本，无排队 / 跳过。
+> 首次两条触发前已查 dev-board `GET /api/test-runs?status=running` → 无在跑脚本；第三条（AB-041 修复后复测）触发时 `running=1`，按服务端 FIFO 排队约 48s 后执行，未绕过手动另起。
 
 ## 3. 建议并入 `tests/run_all.mjs` 的断言清单（仅 C 可写，X 未改）
 
@@ -102,7 +102,8 @@
 - 本地直接运行：`node asset-board/tests/card_shell.test.mjs` → 全部通过，exit 0（AB-041 修复后 88/0）。
 - 回归：`node asset-board/tests/ui_cards.test.mjs` → 110 通过 / 0 失败，exit 0。
 - `npm run build`（asset-board/web）→ exit 0。
-- dev-board：计划 `AB-PLAN-42` 开工置 `in_progress`，交付完成后置 `done`；脚本登记 + 关联 + 两条 test_run passed（见 §2）。
+- dev-board：计划 `AB-PLAN-42` 开工置 `in_progress`，交付完成后置 `done`；脚本登记 + 关联 + 三条 test_run passed（见 §2）。
 - 提交：主体 `5dcbf6b`（plan-42）；AB-041 后续修复 `git add asset-board/web/src/components/CardGrid.vue asset-board/tests/card_shell.test.mjs docs/交接-P2-X到C.md`，commit message 带 `plan-42` / `AB-041`。
-- 提交哈希：`5dcbf6b4156a789f5949ada15d1f71c2871b2fa6`（plan-42，6 文件 +613 / -56）。
+- 提交哈希：`5dcbf6b4156a789f5949ada15d1f71c2871b2fa6`（plan-42，6 文件 +613 / -56）；`7e429b7`（AB-041 修复，2 文件 +3）；`f833485` / `387f6ba`（交接补记 AB-041、test_run 与提交哈希）。
+- Bug **AB-041**（CardGrid 首帧 loading=false 竞态导致分页滚动恢复失效）：已修 → `fixed`，`fix_info` 写明日期 / 文件 / 验证命令与真实结果 / 提交 `7e429b7`；修复点为 `watch(() => props.loading)` 的 nextTick 回调内复核 `props.loading`，避免骨架态提前消耗 `firstLoadDone`。
 - dev-board 需求侧：`AB-REQ-46` 派生状态 **已实现**（关联计划 done，test_run 2 条均 passed）；`gaps` 仍含 `no_test_case`，与 `AB-REQ-43` / `AB-REQ-44`（U / V 会话已完成）同款，为 dev-board 需求级用例组派生口径，非本次改动引入。
