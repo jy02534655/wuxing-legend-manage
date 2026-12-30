@@ -26,7 +26,7 @@
         <el-select v-model="category" placeholder="分类" clearable style="width: 170px">
           <el-option v-for="c in categoryOptions" :key="c.value" :label="`${c.value}（${c.count}）`" :value="c.value" />
         </el-select>
-        <el-button type="primary" @click="load">刷新</el-button>
+        <el-button type="primary" aria-label="刷新校验结果" @click="load">刷新</el-button>
         <el-button @click="resetFilters">清空筛选</el-button>
         <el-button type="success" plain @click="exportCsv">导出 CSV（当前 {{ issues.length }} 条）</el-button>
         <span class="total" style="margin-left: auto">显示 {{ issues.length }} / {{ rawIssues.length }}</span>
@@ -97,6 +97,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api } from '../api.js';
+import { ariaLiveAnnounce } from '../lib/a11yFocus.js';
 
 // <pure-helpers>
 // 4 条真实缺失：task 的 giver_npc / turn_in_npc 指向 Demo 层 NPC 中不存在的 npc_board / npc_guard
@@ -216,6 +217,7 @@ function goNpcs() {
 function exportCsv() {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   downloadCsvText(`validate-issues-${stamp}.csv`, issuesToCsv(issues.value));
+  ariaLiveAnnounce(`已导出 ${issues.value.length} 条 issue 为 CSV`);
   ElMessage.success(`已导出 ${issues.value.length} 条 issue 为 CSV`);
 }
 
@@ -226,6 +228,7 @@ async function load() {
     const d = await api('/validate');
     summary.value = d.summary || {};
     rawIssues.value = d.issues || [];
+    ariaLiveAnnounce(`校验完成：${summary.value.error || 0} 个 error / ${summary.value.warn || 0} 个 warn`);
   } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
 }
 

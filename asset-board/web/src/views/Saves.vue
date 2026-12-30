@@ -1,7 +1,7 @@
 <template>
   <div class="page">
     <div class="bar">
-      <el-button type="primary" :loading="loading" @click="load">刷新</el-button>
+      <el-button type="primary" :loading="loading" aria-label="刷新存档列表" @click="load">刷新</el-button>
       <el-button type="success" @click="importOpen = true">导入存档</el-button>
       <span class="total">共 {{ rows.length }} 个角色档</span>
       <span class="hint">存档目录：{{ dir }}</span>
@@ -127,10 +127,11 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
 import { authHeaders } from '../lib/session.js';
+import { trapFocus, saveFocus, restoreFocus, ariaLiveAnnounce } from '../lib/a11yFocus.js';
 
 // <pure-helpers>
 function numOrDash(v) {
@@ -240,6 +241,23 @@ const importFile = ref('');
 const importContent = ref('');
 const importing = ref(false);
 
+let untrap = null;
+function trapActiveDialog() {
+  saveFocus();
+  nextTick(() => {
+    const dlg = document.querySelector('.el-dialog');
+    if (dlg && !untrap) untrap = trapFocus(dlg);
+  });
+}
+function releaseDialog() {
+  if (untrap) { untrap(); untrap = null; }
+  restoreFocus();
+}
+watch([detailOpen, backupOpen, importOpen], ([d, b, i]) => {
+  if (d || b || i) trapActiveDialog();
+  else releaseDialog();
+});
+
 async function load() {
   loading.value = true;
   try {
@@ -303,6 +321,7 @@ async function doRestore(bak) {
   try {
     await api(`/saves/${encodeURIComponent(backupRow.value.file)}/restore`, { method: 'POST', body: { bak_dir: bak.dir } });
     ElMessage.success('已恢复');
+    ariaLiveAnnounce('存档已从备份恢复');
     backupOpen.value = false;
     load();
   } catch (e) { ElMessage.error(e.message || '恢复失败'); }
@@ -348,6 +367,7 @@ async function doImport() {
   try {
     const r = await api('/saves/import', { method: 'POST', body: { file: importFile.value, content: importContent.value } });
     ElMessage.success(`已导入 ${r.imported}（v${r.save_version}）`);
+    ariaLiveAnnounce(`存档已导入：${r.imported}（v${r.save_version}）`);
     importOpen.value = false;
     importContent.value = '';
     load();

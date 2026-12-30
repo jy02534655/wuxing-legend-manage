@@ -171,6 +171,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { api, qs } from '../api.js';
 import PlayerPreview from '../components/PlayerPreview.vue';
+import { ariaLiveAnnounce } from '../lib/a11yFocus.js';
 import {
   APPROX_NOTE,
   ACTION_ORDER,
@@ -266,10 +267,12 @@ async function load() {
     dir.value = normalized.dir;
     frame.value = 0;
     playing.value = false;
+    ariaLiveAnnounce(`角色目录已加载：${catalog.value?.classes?.length || 0} 个职业组合`);
   } catch (e) {
     error.value = e && e.message ? e.message : String(e);
     catalog.value = null;
     check.value = null;
+    ariaLiveAnnounce('角色目录加载失败：' + (e && e.message ? e.message : String(e)));
   } finally {
     loading.value = false;
   }

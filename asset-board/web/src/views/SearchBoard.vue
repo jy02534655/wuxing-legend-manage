@@ -69,6 +69,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { Search } from '@element-plus/icons-vue';
 import { api, qs } from '../api.js';
 import PreviewImage from '../components/PreviewImage.vue';
+import { ariaLiveAnnounce } from '../lib/a11yFocus.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -127,11 +128,13 @@ async function load() {
     items.value = Array.isArray(d.items) ? d.items : [];
     total.value = Number(d.total) || items.value.length;
     searched.value = true;
+    ariaLiveAnnounce(`搜索完成，共 ${total.value} 条结果`);
   } catch (e) {
     error.value = e.message || '搜索失败';
     items.value = [];
     total.value = 0;
     searched.value = false;
+    ariaLiveAnnounce('搜索失败：' + (e.message || '未知错误'));
   } finally {
     loading.value = false;
   }

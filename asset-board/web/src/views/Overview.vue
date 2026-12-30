@@ -11,7 +11,7 @@
         <b>总览 · 领域指标</b>
         <span class="sub" style="margin-left: 8px">全部来自 /api/domain/* · /api/import/status · /api/validate · /api/validate/gaps · /api/publish/jobs</span>
       </div>
-      <el-button type="primary" :loading="loading" @click="load">刷新</el-button>
+      <el-button type="primary" :loading="loading" aria-label="刷新总览指标" @click="load">刷新</el-button>
     </div>
 
     <el-row :gutter="12" class="cards">
@@ -109,6 +109,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '../api.js';
 import { formatJobStats } from '../lib/publishStats.js';
+import { ariaLiveAnnounce } from '../lib/a11yFocus.js';
 
 // <pure-helpers>
 function asNumber(v) {
@@ -316,6 +317,7 @@ async function load() {
       else if (Object.prototype.hasOwnProperty.call(nextDomains, r.key)) nextDomains[r.key] = r.data;
     }
     domains.value = nextDomains;
+    ariaLiveAnnounce(`总览已刷新：${metricCards.value.length} 项指标就绪${failed.value.length ? `，${failed.value.length} 项加载失败` : ''}`);
   } finally {
     loading.value = false;
   }

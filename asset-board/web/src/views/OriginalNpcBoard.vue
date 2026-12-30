@@ -12,7 +12,7 @@
         @keyup.enter="applyFilters"
         @clear="applyFilters"
       />
-      <el-button type="primary" @click="applyFilters">查询</el-button>
+      <el-button type="primary" aria-label="查询原版 NPC" @click="applyFilters">查询</el-button>
       <span class="total">
         共 {{ total }} 位 NPC · 对话页 {{ facets.dialog_pages ?? 0 }} · 商店 NPC {{ facets.has_shop ?? 0 }}
       </span>
@@ -175,12 +175,13 @@
 <script setup>
 // OriginalNpcBoard — /original-npcs：R 层 NPC / 对话页 / 商店只读浏览（AB-PLAN-23 / A126）
 // 只读页：无保存按钮、无发布按钮、无编辑入口；每页均展示「只读」徽标。
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, qs } from '../api.js';
 import CardGrid from '../components/CardGrid.vue';
 import DetailDialog from '../components/DetailDialog.vue';
+import { trapFocus, saveFocus, restoreFocus } from '../lib/a11yFocus.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -204,6 +205,19 @@ const detailTabs = [
   { name: 'shops', label: '商店' },
 ];
 const detailBadges = computed(() => (detail.value?.card?.badges || [{ label: '只读', type: 'info' }]));
+
+let untrap = null;
+function trapDialog() {
+  saveFocus();
+  nextTick(() => {
+    const dlg = document.querySelector('.el-dialog');
+    if (dlg && !untrap) untrap = trapFocus(dlg, { onEscape: () => closeDetail() });
+  });
+}
+function releaseDialog() {
+  if (untrap) { untrap(); untrap = null; }
+  restoreFocus();
+}
 
 function syncQuery(extra = {}) {
   const query = {};
@@ -255,6 +269,7 @@ async function openNpc(item) {
   activeTab.value = 'overview';
   highlightPageId.value = '';
   syncQuery({ detail: key });
+  trapDialog();
   try {
     detail.value = await api('/domain/original-npcs/' + encodeURIComponent(key));
     if (route.query.pageTab) activeTab.value = String(route.query.pageTab);
@@ -268,6 +283,7 @@ function closeDetail() {
   detailOpen.value = false;
   detail.value = null;
   highlightPageId.value = '';
+  releaseDialog();
   syncQuery({ detail: undefined, pageTab: undefined });
 }
 
@@ -276,6 +292,7 @@ watch(() => route.query.detail, (v) => {
   if (key && (!detail.value || String(detail.value.original_npc_id) !== key)) {
     detailOpen.value = true;
     detailLoading.value = true;
+    trapDialog();
     api('/domain/original-npcs/' + encodeURIComponent(key))
       .then((d) => { detail.value = d; })
       .catch((e) => { ElMessage.error(e.message); closeDetail(); })
@@ -289,6 +306,7 @@ onMounted(() => {
   if (key) {
     detailOpen.value = true;
     detailLoading.value = true;
+    trapDialog();
     api('/domain/original-npcs/' + encodeURIComponent(key))
       .then((d) => { detail.value = d; })
       .catch((e) => { ElMessage.error(e.message); closeDetail(); })

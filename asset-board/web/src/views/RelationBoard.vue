@@ -8,7 +8,7 @@
       <div class="rb-actions">
         <el-tag v-if="source === 'refs'" size="small" type="warning">降级数据源：refs</el-tag>
         <el-tag v-if="locateId" size="small" type="info">定位：{{ locateId }}</el-tag>
-        <el-button size="small" :loading="loading" data-rb-action="reload" @click="load">刷新</el-button>
+        <el-button size="small" :loading="loading" data-rb-action="reload" aria-label="刷新引用关系图" @click="load">刷新</el-button>
       </div>
     </div>
 
@@ -175,6 +175,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, qs } from '../api.js';
 import RelationGraph from '../components/RelationGraph.vue';
+import { ariaLiveAnnounce } from '../lib/a11yFocus.js';
 import {
   normalizeRelationGraph, fromRefsPayload, aggregateByCategory,
 } from '../lib/relationGraph.js';
@@ -310,6 +311,7 @@ async function load() {
   } finally {
     loading.value = false;
     if (locateId.value) selectedNode.value = nodeMap.value.get(locateId.value) || null;
+    ariaLiveAnnounce(`引用关系图已加载：${stats.value.assets} 个资产 / ${stats.value.edges} 条边${source.value === 'refs' ? '（降级数据源）' : ''}${error.value ? '，加载失败：' + error.value : ''}`);
   }
 }
 

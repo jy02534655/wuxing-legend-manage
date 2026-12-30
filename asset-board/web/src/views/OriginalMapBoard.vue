@@ -12,7 +12,7 @@
         @keyup.enter="applyFilters"
         @clear="applyFilters"
       />
-      <el-button type="primary" @click="applyFilters">查询</el-button>
+      <el-button type="primary" aria-label="查询原版地图" @click="applyFilters">查询</el-button>
       <span class="total">
         共 {{ total }} 张地图 · 区域 {{ facets.regions ?? 0 }} · 连接 {{ facets.map_links ?? 0 }} · 安全区 {{ facets.safe_zones ?? 0 }}
       </span>
@@ -176,12 +176,13 @@
 <script setup>
 // OriginalMapBoard — /original-maps：R 层地图 / 区域 / 连接 / 安全区只读浏览（AB-PLAN-23 / A127）
 // 只读页：无保存按钮、无发布按钮、无编辑入口；每页均展示「只读」徽标。
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, qs } from '../api.js';
 import CardGrid from '../components/CardGrid.vue';
 import DetailDialog from '../components/DetailDialog.vue';
+import { trapFocus, saveFocus, restoreFocus } from '../lib/a11yFocus.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -205,6 +206,19 @@ const detailTabs = [
   { name: 'safezones', label: '安全区' },
 ];
 const detailBadges = computed(() => (detail.value?.card?.badges || [{ label: '只读', type: 'info' }]));
+
+let untrap = null;
+function trapDialog() {
+  saveFocus();
+  nextTick(() => {
+    const dlg = document.querySelector('.el-dialog');
+    if (dlg && !untrap) untrap = trapFocus(dlg, { onEscape: () => closeDetail() });
+  });
+}
+function releaseDialog() {
+  if (untrap) { untrap(); untrap = null; }
+  restoreFocus();
+}
 
 function syncQuery(extra = {}) {
   const query = {};
@@ -244,6 +258,7 @@ async function openMap(item) {
   detail.value = null;
   activeTab.value = 'overview';
   syncQuery({ detail: key });
+  trapDialog();
   try {
     detail.value = await api('/domain/original-maps/' + encodeURIComponent(key));
   } catch (e) {
@@ -255,6 +270,7 @@ async function openMap(item) {
 function closeDetail() {
   detailOpen.value = false;
   detail.value = null;
+  releaseDialog();
   syncQuery({ detail: undefined });
 }
 
@@ -263,6 +279,7 @@ watch(() => route.query.detail, (v) => {
   if (key && (!detail.value || String(detail.value.original_map_id) !== key)) {
     detailOpen.value = true;
     detailLoading.value = true;
+    trapDialog();
     api('/domain/original-maps/' + encodeURIComponent(key))
       .then((d) => { detail.value = d; })
       .catch((e) => { ElMessage.error(e.message); closeDetail(); })
@@ -276,6 +293,7 @@ onMounted(() => {
   if (key) {
     detailOpen.value = true;
     detailLoading.value = true;
+    trapDialog();
     api('/domain/original-maps/' + encodeURIComponent(key))
       .then((d) => { detail.value = d; })
       .catch((e) => { ElMessage.error(e.message); closeDetail(); })

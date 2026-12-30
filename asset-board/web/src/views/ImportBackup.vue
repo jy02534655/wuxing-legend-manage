@@ -12,7 +12,7 @@
         :title="`分类覆盖完整：${status.imported_categories} / ${status.total_categories} 个分类已入库`" />
 
       <div class="row">
-        <el-button type="primary" :loading="importing" @click="runImport">导入全部源</el-button>
+        <el-button type="primary" :loading="importing" aria-label="导入全部源文件" @click="runImport">导入全部源</el-button>
         <el-button @click="refresh">刷新状态</el-button>
         <span class="hint">导入前自动快照；幂等 upsert，不删除文件里没有的条目；完成后展示 stats.by_category 与 missing_categories</span>
       </div>
@@ -114,6 +114,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
 import { getProjectId, pickProject } from '../lib/project.js';
 import { formatJobStats } from '../lib/publishStats.js';
+import { ariaLiveAnnounce } from '../lib/a11yFocus.js';
 
 // <pure-helpers>
 function coverageSummary(status) {
@@ -198,6 +199,7 @@ async function runImport() {
   importing.value = true;
   try {
     lastImport.value = await api(`/projects/${projectId.value}/import`, { method: 'POST', body: {} });
+    ariaLiveAnnounce(`导入完成：${coverageSummary(status.value).missingCount ? '仍有缺失分类' : '全部导入'}`);
     ElMessage.success(`导入完成：${coverageSummary(status.value).missingCount ? '仍有缺失分类，请查看告警' : '全部导入'}`);
     await refresh();
   } catch (e) { ElMessage.error(e.message); } finally { importing.value = false; }
@@ -207,6 +209,7 @@ async function snapshotNow() {
   backing.value = true;
   try {
     const r = await api('/backup', { method: 'POST', body: { reason: 'manual' } });
+    ariaLiveAnnounce(`已生成快照 ${r.name}`);
     ElMessage.success(`已生成快照 ${r.name}`);
     await refresh();
   } catch (e) { ElMessage.error(e.message); } finally { backing.value = false; }
@@ -230,6 +233,7 @@ async function restore(row) {
       type: 'warning', confirmButtonText: '确认覆盖恢复', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger',
     });
     await api('/backups/restore', { method: 'POST', body: { name: row.name } });
+    ariaLiveAnnounce(`已恢复快照 ${row.name}`);
     ElMessage.success(`已恢复快照 ${row.name}`);
     await refresh();
   } catch (e) { if (e !== 'cancel') ElMessage.error(e.message || String(e)); }

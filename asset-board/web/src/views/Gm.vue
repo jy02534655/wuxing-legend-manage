@@ -4,7 +4,7 @@
       <div class="row">
         <el-tag :type="connected ? 'success' : 'danger'" size="small">{{ connected ? '已连接' : '未连接' }}</el-tag>
         <span class="sub">{{ hint }}</span>
-        <el-button style="margin-left: auto" :loading="busy" title="重新检测游戏桥接连接（只读查询，未连接时仍可点击）" @click="loadAll">刷新</el-button>
+        <el-button style="margin-left: auto" :loading="busy" title="重新检测游戏桥接连接（只读查询，未连接时仍可点击）" aria-label="刷新 GM 状态" @click="loadAll">刷新</el-button>
       </div>
       <el-alert v-if="!connected" type="warning" :closable="false" show-icon style="margin-top: 10px"
         title="游戏桥接未连接：GM 动作不会下发到游戏进程">
@@ -162,6 +162,7 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api } from '../api.js';
+import { ariaLiveAnnounce } from '../lib/a11yFocus.js';
 
 // <pure-helpers>
 const CORE_ACTION_GROUPS = {
@@ -379,6 +380,7 @@ async function loadHealth() {
     hint.value = d.connected
       ? ('桥接已连接' + (d.upstream && d.upstream.port ? ' · 端口 ' + d.upstream.port : '') + (d.token_configured ? ' · 令牌已配置' : ''))
       : (d.message || '游戏桥接未连接');
+    ariaLiveAnnounce(d.connected ? '游戏桥接已连接' : '游戏桥接未连接：GM 动作不会下发');
   } catch (e) {
     connected.value = false;
     hint.value = e.message || '游戏桥接未连接';
@@ -433,17 +435,20 @@ async function runAction(a) {
       summary = summarizeResult(d);
       text = JSON.stringify(d.result ?? d, null, 2);
       ElMessage.success(`${a.label}（${a.type}）执行成功`);
+      ariaLiveAnnounce(`${a.label}（${a.type}）执行成功`);
       lastResult.value = { type: a.type, ok: true, argsText: short(args), text };
     } else {
       summary = summarizeResult(d);
       text = JSON.stringify(d, null, 2);
       ElMessage.error((d.error || 'action_failed') + '：' + (d.message || ''));
+      ariaLiveAnnounce(`${a.label}（${a.type}）执行失败：${d.error || 'action_failed'}`);
       lastResult.value = { type: a.type, ok: false, argsText: short(args), text };
     }
   } catch (e) {
     summary = (e && e.message) || String(e);
     text = String(summary);
     ElMessage.error(summary);
+    ariaLiveAnnounce(`${a.label}（${a.type}）执行异常：${summary}`);
     lastResult.value = { type: a.type, ok: false, argsText: short(args), text };
   } finally {
     pushLocalHistory({
