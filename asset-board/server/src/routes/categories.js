@@ -16,6 +16,92 @@ r.get('/', (req, res) => withProject(req, res, (project, db) => {
   return rows.map((c) => ({ ...parseCat(c), asset_count: counts.get(c.key) || 0 }));
 }));
 
+// S-1（AB-PLAN-37）：元数据健康度只读汇总 — 必须置于 /:key 之前避免路由吞并
+r.get('/health', (req, res) => withProject(req, res, (project, db) => {
+  const catRows = db.prepare('SELECT * FROM category_def ORDER BY sort, key').all();
+  const countRows = db.prepare('SELECT category, COUNT(*) c FROM asset WHERE project_id = ? GROUP BY category').all(project.id);
+  const countMap = new Map(countRows.map((x) => [x.category, x.c]));
+
+  const categories = [];
+  const genericGroups = [];
+  const fieldGaps = [];
+  const withListColumns = [];
+  const withoutListColumns = [];
+  const withFilters = [];
+  const withoutFilters = [];
+  const withGroups = [];
+  const withoutGroups = [];
+  const readonlyKeys = [];
+
+  for (const c of catRows) {
+    const parsed = parseCat(c);
+    const assetCount = countMap.get(c.key) || 0;
+    // 编辑器映射状态（专用/通用）：以 getEditorModel 的 mapped 字段为准，不伪造
+    const model = getEditorModel(db, c.key);
+    const editorMapped = model ? !!model.mapped : false;
+    // 只读口径：与 /:key/editor 同一来源（READONLY_BROWSE ∪ READONLY_CATEGORIES）
+    const reason = READONLY_BROWSE[c.key]
+      || (READONLY_CATEGORIES.includes(c.key) ? '该分类的源文件是 .tres，发布链路只支持 JSON 源文件写回；新建的记录无法发布回源文件（只读浏览）' : '');
+    const readOnly = !!reason;
+    if (readOnly) readonlyKeys.push(c.key);
+
+    const listCols = parsed.list_columns || [];
+    const filters = model ? (model.filters || []) : [];
+    const groups = model ? (model.groups || []) : [];
+    const unmappedFields = groups.filter((g) => g.name === '其他').flatMap((g) => g.fields.map((f) => f.key));
+
+    const entry = {
+      key: c.key,
+      name: c.name,
+      group_name: c.group_name,
+      asset_count: assetCount,
+      editor_mapped: editorMapped,
+      read_only: readOnly,
+      read_only_reason: reason,
+      list_columns: listCols,
+      list_columns_count: listCols.length,
+      filters_count: filters.length,
+      groups_count: groups.length,
+      schema_count: parsed.schema.length,
+      unmapped_field_count: unmappedFields.length,
+      unmapped_field_keys: unmappedFields,
+    };
+    categories.push(entry);
+
+    if (!editorMapped) {
+      genericGroups.push({ key: c.key, name: c.name, asset_count: assetCount, schema_count: parsed.schema.length, unmapped_field_count: unmappedFields.length });
+    }
+    if (unmappedFields.length) {
+      fieldGaps.push({ key: c.key, name: c.name, unmapped_fields: unmappedFields });
+    }
+    if (listCols.length) withListColumns.push(c.key); else withoutListColumns.push(c.key);
+    if (filters.length) withFilters.push(c.key); else withoutFilters.push(c.key);
+    if (groups.length) withGroups.push(c.key); else withoutGroups.push(c.key);
+  }
+
+  const totalAssets = categories.reduce((n, c) => n + c.asset_count, 0);
+
+  return {
+    total_categories: categories.length,
+    total_assets: totalAssets,
+    categories,
+    readonly_summary: {
+      total: readonlyKeys.length,
+      keys: readonlyKeys.sort(),
+    },
+    generic_group_categories: genericGroups,
+    field_gaps: fieldGaps,
+    coverage: {
+      with_list_columns: withListColumns,
+      without_list_columns: withoutListColumns,
+      with_filters: withFilters,
+      without_filters: withoutFilters,
+      with_groups: withGroups,
+      without_groups: withoutGroups,
+    },
+  };
+}));
+
 r.get('/:key', (req, res) => withProject(req, res, (project, db) => {
   const c = db.prepare('SELECT * FROM category_def WHERE key = ?').get(req.params.key);
   if (!c) return undefined;

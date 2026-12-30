@@ -5,6 +5,107 @@
       <el-button size="small" link type="primary" @click="router.push('/system/import')">去「导入与备份」一键导入</el-button>
     </el-alert>
 
+    <el-collapse v-model="healthExpanded" style="margin-bottom: 12px">
+      <el-collapse-item name="health">
+        <template #title>
+          <div style="display: flex; align-items: center; gap: 10px">
+            <span style="font-weight: 600">元数据健康度</span>
+            <el-tag v-if="healthData" size="small" type="info">{{ healthData.total_categories }} 分类 / {{ healthData.total_assets }} 资产</el-tag>
+            <el-tag v-if="healthData" size="small" type="warning">只读 {{ healthData.readonly_summary.total }}</el-tag>
+            <el-tag v-if="healthData" size="small" type="danger">通用分组 {{ healthData.generic_group_categories.length }}</el-tag>
+            <el-tag v-if="healthData" size="small" type="danger">字段缺口 {{ healthData.field_gaps.length }}</el-tag>
+          </div>
+        </template>
+        <div v-if="healthData">
+          <div class="row" style="margin-bottom: 10px">
+            <el-select v-model="healthMapFilter" style="width: 120px" placeholder="映射状态">
+              <el-option label="全部映射" value="" />
+              <el-option label="专用（已映射）" value="dedicated" />
+              <el-option label="通用分组" value="generic" />
+            </el-select>
+            <el-select v-model="healthRoFilter" style="width: 120px" placeholder="只读状态">
+              <el-option label="全部" value="" />
+              <el-option label="只读" value="readonly" />
+              <el-option label="可写回" value="writable" />
+            </el-select>
+            <el-button size="small" link type="primary" @click="healthMapFilter = ''; healthRoFilter = ''">清除筛选</el-button>
+            <span class="sub" style="margin-left: auto">显示 {{ healthFilteredRows.length }} / {{ healthData.categories.length }} 类</span>
+          </div>
+          <el-table :data="healthFilteredRows" size="small" height="360">
+            <el-table-column prop="key" label="key" width="150" />
+            <el-table-column prop="name" label="名称" width="120" />
+            <el-table-column label="映射" width="90">
+              <template #default="{ row }">
+                <el-tag v-if="row.editor_mapped" size="small" type="success">专用</el-tag>
+                <el-tag v-else size="small" type="info">通用</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="只读" width="90">
+              <template #default="{ row }">
+                <el-tag v-if="row.read_only" size="small" type="warning" :title="row.read_only_reason">只读</el-tag>
+                <el-tag v-else size="small" type="success">可写</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="asset_count" label="资产数" width="80" />
+            <el-table-column label="列表列" width="70">
+              <template #default="{ row }">{{ row.list_columns_count }}</template>
+            </el-table-column>
+            <el-table-column label="筛选" width="60">
+              <template #default="{ row }">{{ row.filters_count }}</template>
+            </el-table-column>
+            <el-table-column label="分组" width="60">
+              <template #default="{ row }">{{ row.groups_count }}</template>
+            </el-table-column>
+            <el-table-column label="字段缺口" width="80">
+              <template #default="{ row }">
+                <el-tag v-if="row.unmapped_field_count > 0" size="small" type="danger">{{ row.unmapped_field_count }}</el-tag>
+                <span v-else class="sub">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="入口" width="100">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click.stop="goList(row)">查看列表</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-divider content-position="left">通用分组分类（editor.mapped === false）</el-divider>
+          <el-table :data="healthData.generic_group_categories" size="small" height="200">
+            <el-table-column prop="key" label="key" width="150" />
+            <el-table-column prop="name" label="名称" width="120" />
+            <el-table-column prop="asset_count" label="资产数" width="80" />
+            <el-table-column prop="schema_count" label="字段数" width="70" />
+            <el-table-column label="字段缺口" width="80">
+              <template #default="{ row }">
+                <el-tag v-if="row.unmapped_field_count > 0" size="small" type="danger">{{ row.unmapped_field_count }}</el-tag>
+                <span v-else class="sub">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="入口" width="100">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click.stop="goList(row)">查看列表</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-divider content-position="left">字段缺口（未映射字段）</el-divider>
+          <el-table :data="healthData.field_gaps" size="small" height="200">
+            <el-table-column prop="key" label="key" width="150" />
+            <el-table-column prop="name" label="名称" width="120" />
+            <el-table-column label="未映射字段" min-width="300">
+              <template #default="{ row }">
+                <el-tag v-for="f in row.unmapped_fields" :key="f" size="small" type="danger" style="margin-right: 4px">{{ f }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="入口" width="100">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click.stop="goList(row)">查看列表</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <el-skeleton v-else :rows="3" animated />
+      </el-collapse-item>
+    </el-collapse>
+
     <el-card shadow="never" class="bar">
       <div class="row">
         <el-input v-model="q" placeholder="搜索 key / 名称 / 分组 / source_glob" style="width: 280px" clearable />
@@ -178,6 +279,29 @@ function filterCategories(rows, filters = {}) {
 }
 // </pure-helpers>
 
+const healthData = ref(null);
+const healthExpanded = ref(['health']);
+const healthMapFilter = ref('');
+const healthRoFilter = ref('');
+
+const healthFilteredRows = computed(() => {
+  if (!healthData.value || !Array.isArray(healthData.value.categories)) return [];
+  return healthData.value.categories.filter((c) => {
+    if (healthMapFilter.value === 'dedicated' && !c.editor_mapped) return false;
+    if (healthMapFilter.value === 'generic' && c.editor_mapped) return false;
+    if (healthRoFilter.value === 'readonly' && !c.read_only) return false;
+    if (healthRoFilter.value === 'writable' && c.read_only) return false;
+    return true;
+  });
+});
+
+async function loadHealth() {
+  try {
+    const res = await api('/categories/health');
+    if (res && res.success && res.data) healthData.value = res.data;
+  } catch { /* health 加载失败不阻塞主列表 */ }
+}
+
 const router = useRouter();
 const loading = ref(false);
 const categories = ref([]);
@@ -244,7 +368,7 @@ async function load() {
   } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
 }
 
-onMounted(load);
+onMounted(() => { load(); loadHealth(); });
 </script>
 
 <style scoped>
