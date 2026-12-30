@@ -54,4 +54,4 @@
 - 关联计划：`link_f54bc2fb-ed20-4101-9e42-41c2abde36ae` → `plan_99f14a3d-5ad4-44ff-a78c-a27cd056bcc3`（`relation_type=verify`，`client_request_id=ab-plan-38-gm-audit-link`）。
 - dev-board 触发测试记录：`run_d49b8551-8b45-4ace-a302-02b660127c4a` — **status=passed，exit_code=0，65 通过 / 0 失败，耗时 1.6s**（stdout 67 行，日志 `.dev-board/logs/run_d49b8551-8b45-4ace-a302-02b660127c4a.log`）。
 - 本地直接运行 `node asset-board/tests/gm_audit.test.mjs`：65 通过 / 0 失败（exit 0）；回归 `node asset-board/tests/gm_bridge.test.mjs`：17 通过 / 0 失败（exit 0）。
-- 提交：`待补记`（提交 message 带 `plan-38`）。
+- 提交：`f0b857c`（`plan-38: GM 动作只读 schema 与审计留痕查询/CSV 导出（T）`；仅含本会话三个独占路径）。
