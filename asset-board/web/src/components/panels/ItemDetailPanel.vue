@@ -2,6 +2,70 @@
   <div v-loading="loading" class="detail-panel">
     <!-- 属性：只显示玩家可见字段；演示层补充字段折叠区单独保存到 linked asset -->
     <template v-if="tab === 'attrs'">
+      <!-- AI（A159）：药品专用视图 —— 默认只读玩家可见属性 + 真实关联配置；完整字段仍可展开编辑（两步发布） -->
+      <template v-if="potionBranch">
+        <el-card shadow="never" class="potion-visible">
+          <template #header>
+            <div class="section-title" style="margin: 0">
+              <span>玩家可见属性（只读）</span>
+              <el-tag size="small" type="success" effect="plain">药品 · {{ card.group_label || '药品' }}</el-tag>
+            </div>
+          </template>
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item v-for="row in potionVisible" :key="row.key" :label="row.displayLabel">
+              {{ row.text }}
+            </el-descriptions-item>
+          </el-descriptions>
+          <div class="hint" style="margin-top: 8px">只展示玩家能感知的属性；重量、价格、耐久、内部标记与原始字段不在此区展示。</div>
+        </el-card>
+
+        <el-collapse class="demo-layer" :model-value="['relations']">
+          <el-collapse-item name="relations">
+            <template #title>
+              <span class="section-title__inline">关联配置</span>
+              <el-tag v-if="potionRelated.hasAny" size="small" type="info" style="margin-left: 8px">
+                {{ potionRelated.groups.reduce((n, g) => n + g.count, 0) }} 处
+              </el-tag>
+            </template>
+            <template v-if="potionRelated.hasAny">
+              <div v-for="g in potionRelated.groups" :key="g.kind" class="potion-rel-group">
+                <div class="sub">{{ g.label }}（{{ g.count }}）</div>
+                <div class="stats-row" style="margin: 4px 0">
+                  <el-tag v-for="(it, i) in g.items" :key="it.id || i" size="small" type="info" effect="plain">
+                    {{ it.name }}<span v-if="it.detail" class="sub"> · {{ it.detail }}</span>
+                  </el-tag>
+                </div>
+              </div>
+            </template>
+            <el-empty v-else :image-size="48" :description="potionRelated.emptyText" />
+          </el-collapse-item>
+        </el-collapse>
+
+        <el-collapse class="demo-layer">
+          <el-collapse-item name="editor">
+            <template #title>
+              <span class="section-title__inline">完整字段（草稿编辑）</span>
+              <el-tag size="small" type="warning" style="margin-left: 8px">策划内部字段 · 两步发布</el-tag>
+            </template>
+            <el-alert type="info" :closable="false" show-icon style="margin-bottom: 8px"
+              title="以下为完整可编辑字段；保存只改库内草稿，仍须到「系统 → 发布回写」确认 diff 并二次确认发布。" />
+            <ObjectEditor
+              ref="primaryEditor"
+              :key="`primary:${primaryAsset.id}:${primaryAsset.updated_at || ''}`"
+              :asset="primaryAsset"
+              :visible-fields="primaryVisibleFields"
+              @saved="onPrimarySaved"
+              @dirty="(v) => setDirty('primary', v)"
+            />
+            <div class="publish-row">
+              <el-button v-if="canPublish(primaryAsset)" type="success" plain size="small" :loading="publishing" @click="saveAndPublish('primary')">保存并发布</el-button>
+              <span class="hint">严格三步：保存草稿（PUT）→ 展示 diff 二次确认 → 发布；写前自动备份，可回滚</span>
+            </div>
+          </el-collapse-item>
+        </el-collapse>
+      </template>
+
+      <template v-else>
       <div v-if="data.set" class="set-chip-row">
         <span class="hint">所属套装：</span>
         <el-button size="small" type="primary" plain @click="$emit('open', { kind: 'set', uid: `set:${data.set.set_id}` })">
@@ -58,6 +122,7 @@
           </div>
         </el-collapse-item>
       </el-collapse>
+      </template>
     </template>
 
     <!-- 关联：复用现有 RefPanel（asset_relation + impact） -->
@@ -133,6 +198,7 @@ import ObjectEditor from '../ObjectEditor.vue';
 import RefPanel from '../RefPanel.vue';
 import { visibleFieldsFor } from '../../lib/panelFields.js';
 import { normalizeImage } from '../../lib/cardModels.js';
+import { isPotion, playerVisibleFields, relatedConfigs } from '../../lib/potionView.js';
 
 const props = defineProps({
   uid: { type: String, default: '' },
@@ -151,6 +217,7 @@ const primaryEditor = ref(null);
 const linkedEditor = ref(null);
 const pendingPublish = ref('');
 const publishing = ref(false);
+const potionRelations = ref(null);
 
 // 只读分类契约（§4.4）：equip_set、5 个 R 层分类、monster 不显示「保存并发布」
 const READONLY_PUBLISH_CATEGORIES = new Set([
@@ -161,6 +228,12 @@ const canPublish = (asset) => !!asset && !!asset.id && !READONLY_PUBLISH_CATEGOR
 const card = computed(() => props.data.card || {});
 const img = computed(() => normalizeImage(card.value.image));
 const primaryVisibleFields = computed(() => visibleFieldsFor('item', props.data.source_category || props.data.primary?.category));
+
+// 药品分支：与服务端 taxonomy 的 group==='potion' 严格一致；非药品渲染/编辑零变化
+const mergedPotionData = computed(() => ({ ...(props.data.primary?.data || {}), ...(props.data.linked?.data || {}) }));
+const potionBranch = computed(() => isPotion(card.value, mergedPotionData.value));
+const potionVisible = computed(() => (potionBranch.value ? playerVisibleFields(mergedPotionData.value) : []));
+const potionRelated = computed(() => (potionBranch.value ? relatedConfigs(mergedPotionData.value, potionRelations.value) : { hasAny: false, emptyText: '无关联配置', groups: [] }));
 
 const sourceText = computed(() => {
   const s = props.data.source;
@@ -285,6 +358,11 @@ async function onLinkedSaved(asset) {
 }
 
 watch(() => [props.uid, props.data && props.data.asset_id, props.data && props.data.linked_asset_id], loadAssets, { immediate: true });
+watch(() => [props.data && props.data.asset_id, potionBranch.value], async ([assetId, isP]) => {
+  potionRelations.value = null;
+  if (!isP || !assetId) return;
+  try { potionRelations.value = await api(`/assets/${assetId}/refs`); } catch { potionRelations.value = null; }
+}, { immediate: true });
 watch(() => props.uid, () => { dirtyMap.value = { primary: false, linked: false }; emit('dirty', false); });
 </script>
 
@@ -297,6 +375,8 @@ watch(() => props.uid, () => { dirtyMap.value = { primary: false, linked: false 
 .sub { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
 .mono { font-family: Consolas, monospace; font-size: 12px; word-break: break-all; }
 .demo-layer { margin-top: 14px; }
+.potion-visible { margin-bottom: 12px; }
+.potion-rel-group { margin-bottom: 8px; }
 .linked-refs { margin-top: 14px; }
 .hint { color: var(--text-secondary); font-size: 12px; }
 .publish-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
