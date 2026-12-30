@@ -1,3 +1,13 @@
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: d990f5fb-f05d-4ca1-bf74-93b1d935a10a:60d8b2cb-436e-44b7-9e37-0e83ab82240c
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: d990f5fb-f05d-4ca1-bf74-93b1d935a10a:60d8b2cb-436e-44b7-9e37-0e83ab82240c
+  ReservedCode2: ""
+---
 # 交接 P2 会话 AS → C：列表行内快速改值（仅写草稿）
 
 > 计划：`AB-PLAN-63`（`plan_7620abe5-60e1-43ff-85de-97f1c119cfe5`）· 需求 `AB-REQ-67` · 验收 `A169`

@@ -1,3 +1,13 @@
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: 17fbe9a2-27b7-4ea2-b5d1-93d2a24f2fba:f13db47b-9f58-4d25-9f31-4a8ba8b37bc0
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: 17fbe9a2-27b7-4ea2-b5d1-93d2a24f2fba:f13db47b-9f58-4d25-9f31-4a8ba8b37bc0
+  ReservedCode2: ""
+---
 # 交接 · P2 未落地能力会话 AU → 会话 C（AB-PLAN-65：修复 AB-043）
 
 > 写入者：会话 AU（独占写 `web/src/views/Gm.vue`、`asset-board/tests/gm_disabled.test.mjs`、本文件；dev-board `AB-043` 更新为 `fixed`）。

@@ -1,3 +1,13 @@
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: a48f5ce7-3401-4f75-b956-5684d9bc144d:45143694-7fe6-4ef9-9d22-b604c122c76a
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: a48f5ce7-3401-4f75-b956-5684d9bc144d:45143694-7fe6-4ef9-9d22-b604c122c76a
+  ReservedCode2: ""
+---
 # 交接 · P2 交付收口会话 AN → 会话 C（AB-PLAN-58：重复实现与技术债只读审计）
 
 > 写入者：会话 AN（独占写 `reports/技术债与去重清单-2026-12-30.md`、`asset-board/tests/deadcode_audit.test.mjs`、本文件）。

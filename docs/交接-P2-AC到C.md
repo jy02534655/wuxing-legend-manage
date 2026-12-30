@@ -1,3 +1,13 @@
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: e8ac3316-1b1f-4a43-804f-340b243a150c:e31e6c36-e5fb-4662-bab7-34696db640ed
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: e8ac3316-1b1f-4a43-804f-340b243a150c:e31e6c36-e5fb-4662-bab7-34696db640ed
+  ReservedCode2: ""
+---
 # 交接 · P2 易用性终局会话 AC → 会话 C（AB-PLAN-47：字段中文主标签与术语本地化）
 
 > 写入者：会话 AC（独占写 `asset-board/web/src/lib/fieldLabels.js`、`asset-board/web/src/components/ObjectEditor.vue`、`asset-board/tests/field_labels.test.mjs`、本文件；以及 dev-board 登记/关联/test_run）

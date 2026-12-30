@@ -56,5 +56,6 @@
 
 ## 5. 提交
 
-- 仅 `git add` 本会话路径：`asset-board/server/src/routes/_ctx.js`、`asset-board/server/src/routes/publish.js`（仅暂存 CG 的回滚路由 hunk；文件中其他未提交改动属其他会话，未纳入本次提交）、`asset-board/tests/publish_conflict_status.test.mjs`、`docs/交接-P2-CG到C.md`。
-- commit message 带 `plan-101` / `AB-063`，提交哈希见 `AB-063.fix_info`（回填）。
+- 仅提交本会话路径：`asset-board/server/src/routes/_ctx.js`（+25）、`asset-board/server/src/routes/publish.js`（仅 CG 的回滚路由 hunk，+10/-1；该文件中其他未提交改动属其他会话，未纳入本提交，随后由 plan-93 的 `b013a8a` 单独提交）、`asset-board/tests/publish_conflict_status.test.mjs`（+286）、`docs/交接-P2-CG到C.md`（+60）。
+- commit message 带 `plan-101` / `AB-063` / `AB-REQ-105`，主提交哈希 **`f2a02f8`**（4 文件，381 增 / 1 删）；已回填 `AB-063.fix_info`。
+- 说明：提交期间其他会话在共享 git 暂存区并发提交，曾短暂把 CG 暂存文件连带提交（`6833753`），该提交随后被 CJ 自行 amend 为 `0b469e6` 并排除 CG 文件；CG 最终以路径限定方式提交 `f2a02f8`，内容经 `git show --stat` 核对仅含上述 4 个文件。本交接后续回填哈希的文档提交不改变主提交内容。

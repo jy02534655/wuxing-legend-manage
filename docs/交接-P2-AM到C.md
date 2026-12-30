@@ -1,3 +1,13 @@
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: eb414562-b1c6-4499-bf8d-544850345761:b6de7454-1765-490b-ade7-f58e610f59cd
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: eb414562-b1c6-4499-bf8d-544850345761:b6de7454-1765-490b-ade7-f58e610f59cd
+  ReservedCode2: ""
+---
 # 交接 P2 会话 AM → C：dev-board 闭环缺口核对与 REST 补链
 
 > 计划：`AB-PLAN-57`（`plan_37fa9ab9-5098-4ed9-92bd-e2c946e7d7f4`）· 需求 `AB-REQ-61` · 验收 `A163`

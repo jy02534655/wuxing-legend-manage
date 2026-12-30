@@ -1,3 +1,13 @@
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: a7eacb9f-a0a7-4c67-bb84-adb3e69eff0d:b292e446-67ef-43ec-93ad-ed93d5b499a4
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: a7eacb9f-a0a7-4c67-bb84-adb3e69eff0d:b292e446-67ef-43ec-93ad-ed93d5b499a4
+  ReservedCode2: ""
+---
 # 交接 · P2 药品视图与快捷键会话 AJ → 会话 C（AB-PLAN-54：全局键盘快捷键与帮助浮层）
 
 > 写入者：会话 AJ（独占写 `asset-board/web/src/lib/shortcuts.js`、`asset-board/web/src/components/ShortcutOverlay.vue`、`asset-board/tests/shortcuts.test.mjs`、本文件；以及 dev-board 登记/关联/test_run）

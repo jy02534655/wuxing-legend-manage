@@ -10,8 +10,50 @@ import { validateDialogueEntries } from './npcDialogue.js';
 
 const RES_PREFIX = 'res://';
 
+// AB-056：compileSchema 记忆化（按 category + schema_json 哈希）与源文件哈希缓存（按 mtime+size）
+const schemaMemo = new Map(); // `${category}|${schemaHash}` -> compiled schema
+const schemaStats = { hits: 0, misses: 0 };
+const fileHashCache = new Map(); // absPath -> { mtimeMs, size, hash }
+const fileHashStats = { hits: 0, misses: 0 };
+
+export function getCrossValidatorCacheStats() {
+  return {
+    schema: { hits: schemaStats.hits, misses: schemaStats.misses, size: schemaMemo.size },
+    fileHash: { hits: fileHashStats.hits, misses: fileHashStats.misses, size: fileHashCache.size },
+  };
+}
+
+export function clearCrossValidatorCaches() {
+  schemaMemo.clear();
+  fileHashCache.clear();
+  schemaStats.hits = 0; schemaStats.misses = 0;
+  fileHashStats.hits = 0; fileHashStats.misses = 0;
+}
+
+function compileSchemaMemo(category, schemaJson) {
+  const raw = typeof schemaJson === 'string' ? schemaJson : JSON.stringify(schemaJson);
+  const key = String(category || '') + '|' + sha256(raw);
+  const hit = schemaMemo.get(key);
+  if (hit) { schemaStats.hits++; return hit; }
+  schemaStats.misses++;
+  const compiled = compileSchema(category, raw);
+  schemaMemo.set(key, compiled);
+  return compiled;
+}
+
 function fileHash(projectPath, rel) {
-  try { return sha256(fs.readFileSync(path.join(projectPath, rel), 'utf8')); } catch { return null; }
+  const abs = path.resolve(projectPath, rel);
+  let st;
+  try { st = fs.statSync(abs); } catch { return null; }
+  if (!st.isFile()) return null;
+  const cached = fileHashCache.get(abs);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) { fileHashStats.hits++; return cached.hash; }
+  try {
+    const hash = sha256(fs.readFileSync(abs, 'utf8'));
+    fileHashStats.misses++;
+    fileHashCache.set(abs, { mtimeMs: st.mtimeMs, size: st.size, hash });
+    return hash;
+  } catch { return null; }
 }
 
 export function validateProject(project, db, opts = {}) {
@@ -98,10 +140,16 @@ export function validateProject(project, db, opts = {}) {
     return derivedSnapshot;
   };
 
+  // AB-056：同一分类只编译一次（记忆化按 category + schema 哈希，跨请求/跨项目复用）
+  const schemaByCategory = new Map();
   for (const a of assets) {
     if (opts.category && a.category !== opts.category) continue;
     const cat = cats.get(a.category);
-    const schema = cat ? compileSchema(a.category, cat.schema_json) : [];
+    let schema = schemaByCategory.get(a.category);
+    if (schema === undefined) {
+      schema = cat ? compileSchemaMemo(a.category, cat.schema_json) : [];
+      schemaByCategory.set(a.category, schema);
+    }
     const data = dataOf(a);
 
     // 1) 字段校验（读路径：宽松，warn）
@@ -142,6 +190,7 @@ export function validateProject(project, db, opts = {}) {
       const v = data[k];
       if (typeof v === 'string' && v.startsWith(RES_PREFIX)) {
         const rel = v.slice(RES_PREFIX.length);
+        if (Array.isArray(opts._mediaRefs)) opts._mediaRefs.push(rel);
         if (!fs.existsSync(path.join(project.path, rel))) add('warn', 'missing_media', a.category, a.id, a.biz_key, k, `引用的文件不存在：${v}`);
       }
     }

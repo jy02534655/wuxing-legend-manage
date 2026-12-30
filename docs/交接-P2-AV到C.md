@@ -1,3 +1,13 @@
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: e85e1839-3da7-4c14-8237-99cab20b54eb:f2e9b860-e563-4fea-ad6a-5fda0c96a8ce
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: e85e1839-3da7-4c14-8237-99cab20b54eb:f2e9b860-e563-4fea-ad6a-5fda0c96a8ce
+  ReservedCode2: ""
+---
 # 交接 · P2 未落地能力与保障会话 AV → 会话 C（AB-PLAN-66：发布/回滚故障注入演练）
 
 > 写入者：会话 AV（独占写 `asset-board/tests/publish_fault_injection.test.mjs`、`reports/发布故障演练-2026-12-30.md`、本文件；以及 dev-board Bug 登记/脚本登记/关联/test_run）

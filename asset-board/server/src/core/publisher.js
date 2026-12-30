@@ -83,25 +83,113 @@ function setPath(root, segs, value) {
 }
 const configWritableOf = (file) => Object.values(CONFIG_WRITABLE).find((x) => x.file === file) || null;
 
-function loadFile(files, project, file) {
-  if (!files.has(file)) {
-    const abs = path.join(project.path, file);
-    const text = fs.readFileSync(abs, 'utf8');
-    files.set(file, { path: file, kind: 'json', json: JSON.parse(text.replace(/^\uFEFF/, '')), sha: sha256(text), changes: [] });
-  }
-  return files.get(file);
+// ─── AB-057：发布 diff 缓存层（结果级 + 条目级 + 源文件解析/指纹缓存） ───
+// 失效不靠手工钩子：每次 computePublishDiff 先对「本次 diff 会读到的全部输入」做指纹比对：
+//   DB：asset 全列（含 data/source_path/source_hash）、prob_table/prob_entry、config_item；
+//   文件：可写 JSON / .tres / 掉落表 / 配置表等源文件的 mtimeMs+size；
+// 导入 / 保存草稿 / 发布 / 回滚 任一变化都会让指纹失配并重算；未变时直接返回缓存结果。
+const DIFF_CACHE = new Map(); // `${project.id}|${scopeKey}` -> { sig, result }
+const DIFF_STATS = { hits: 0, misses: 0 };
+const FILE_CACHE = new Map(); // absPath -> { mtimeMs, size, kind, text?, json?, resource?, sha, probe }
+const ROW_CACHE = new Map(); // project.id -> Map(asset.id -> { ...fields, fileSig, outcome })
+const PROB_CACHE = new Map(); // project.id -> Map(table.id -> { sig, outcome })
+const DIFF_CACHE_MAX = 24;
+
+export function getPublishDiffCacheStats() {
+  return { ...DIFF_STATS, resultSize: DIFF_CACHE.size, fileSize: FILE_CACHE.size };
+}
+
+export function clearPublishDiffCache() {
+  DIFF_CACHE.clear(); FILE_CACHE.clear(); ROW_CACHE.clear(); PROB_CACHE.clear();
+  DIFF_STATS.hits = 0; DIFF_STATS.misses = 0;
+}
+
+// routes/publish.js 的 fileDisplay 复用 diff 阶段已读内容算出的真实格式指纹（mtime/size 未变才复用，否则返回 null 让路由回退到实时探测）
+export function getCachedFileProbe(projectPath, rel) {
+  try {
+    const abs = path.resolve(String(projectPath || ''), String(rel || ''));
+    const c = FILE_CACHE.get(abs);
+    if (!c || !c.probe) return null;
+    const st = fs.statSync(abs);
+    if (st.mtimeMs === c.mtimeMs && st.size === c.size) return c.probe;
+  } catch { /* noop */ }
+  return null;
+}
+
+function fingerprintProbe(text) {
+  const fp = detectFingerprint(text);
+  return { exists: true, fingerprint: fp, fingerprint_desc: describeFingerprint(fp), fingerprint_reason: null };
+}
+
+function loadJsonCached(project, file) {
+  const abs = path.resolve(project.path, file);
+  const st = fs.statSync(abs);
+  const cached = FILE_CACHE.get(abs);
+  if (cached && cached.kind === 'json' && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached;
+  const text = fs.readFileSync(abs, 'utf8');
+  const entry = {
+    mtimeMs: st.mtimeMs, size: st.size, kind: 'json',
+    json: JSON.parse(text.replace(/^\uFEFF/, '')), sha: sha256(text), probe: fingerprintProbe(text),
+  };
+  FILE_CACHE.set(abs, entry);
+  return entry;
 }
 
 // .tres 数值表：读原文 + 解析 resource（去掉 script，script 是资源绑定不是配置字段）
-function loadTresFile(files, project, file) {
-  if (!files.has(file)) {
-    const abs = path.join(project.path, file);
-    const text = fs.readFileSync(abs, 'utf8');
-    const { resource } = parseTres(text);
-    delete resource.script;
-    files.set(file, { path: file, kind: 'tres', text, resource, sha: sha256(text), changes: [] });
+function loadTresCached(project, file) {
+  const abs = path.resolve(project.path, file);
+  const st = fs.statSync(abs);
+  const cached = FILE_CACHE.get(abs);
+  if (cached && cached.kind === 'tres' && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached;
+  const text = fs.readFileSync(abs, 'utf8');
+  const { resource } = parseTres(text);
+  delete resource.script;
+  const entry = { mtimeMs: st.mtimeMs, size: st.size, kind: 'tres', text, resource, sha: sha256(text), probe: fingerprintProbe(text) };
+  FILE_CACHE.set(abs, entry);
+  return entry;
+}
+
+function scopeKeyOf(opts) {
+  const ids = Array.isArray(opts.asset_ids) ? [...new Set(opts.asset_ids)].map(String).sort() : null;
+  return JSON.stringify({
+    ids, category: opts.category || '', allow_restore: opts.allow_restore === true,
+    include_prob: opts.include_prob !== false, include_config: opts.include_config !== false,
+  });
+}
+
+function diffStat(project, rel) {
+  try {
+    const st = fs.statSync(path.resolve(project.path, rel || ''));
+    return { exists: true, mtimeMs: st.mtimeMs, size: st.size, sig: st.isFile() ? `${st.mtimeMs}:${st.size}` : 'nonfile' };
+  } catch { return { exists: false, mtimeMs: 0, size: 0, sig: 'missing' }; }
+}
+
+function dbGate(project, db) {
+  let dv = 0; let tc = 0;
+  try { const r = db.prepare('PRAGMA data_version').get(); dv = r ? Object.values(r)[0] : 0; } catch { /* noop */ }
+  try { const r = db.prepare('SELECT total_changes() AS n').get(); tc = r ? Number(r.n) : 0; } catch { /* noop */ }
+  let fsig = '';
+  for (const name of ['asset-board.db', 'asset-board.db-wal']) {
+    try { const st = fs.statSync(path.join(projectDir(project), name)); fsig += `${st.mtimeMs}:${st.size};`; } catch { fsig += 'missing;'; }
   }
-  return files.get(file);
+  return `${dv}:${tc}|${fsig}`;
+}
+
+function fileGateOf(project, rels) {
+  let s = '';
+  for (const rel of rels) s += rel + '=' + diffStat(project, rel).sig + ';';
+  return s;
+}
+
+// 在 diff 结果上附带非枚举的运行期元信息（不改变 JSON 序列化/接口契约）：
+// __cacheHit 供路由设置 X-Diff-Cache；__isDiff/__scope/__query 供 forDisplay 决定 blocked 汇总或分页
+function markDiffResult(result, opts, hit) {
+  const def = (k, v) => { try { Object.defineProperty(result, k, { value: v, configurable: true, enumerable: false }); } catch { /* noop */ } };
+  def('__cacheHit', !!hit);
+  def('__isDiff', true);
+  def('__scope', { asset_ids: opts.asset_ids, category: opts.category });
+  def('__query', opts.__query || {});
+  return result;
 }
 
 function dropEntriesOf(entries) {
@@ -142,119 +230,231 @@ function diffFields(oldObj, newObj, category) {
 }
 
 
+const MAP_WRITABLE_FIELDS = ['spawn_regions', 'spawn_key']; // A3：地图 .tres 只开放这两个字段写回，其余字段只读
+
+function computeMapOutcome(f, a) {
+  const data = JSON.parse(a.data);
+  const changes = [];
+  for (const fld of MAP_WRITABLE_FIELDS) {
+    const cur = f.resource ? f.resource[fld] : undefined;
+    const nv = data[fld];
+    if (!deepEqual(cur, nv)) {
+      changes.push({
+        asset_id: a.id, category: 'map', biz_key: a.biz_key, name: a.name, is_new: false,
+        changes: [{ field: fld, label: fld, old: cur, new: nv }],
+        data: JSON.stringify({ kind: 'tres_map', field: fld, value: nv }),
+      });
+    }
+  }
+  if (!changes.length) return { type: 'none' };
+  return { type: 'change', filePath: a.source_path, changes, inc: changes.length };
+}
+
+function computeDropOutcome(f, a) {
+  const data = JSON.parse(a.data);
+  const cur = groupRows(f.json.drops || [], data.original_monster_id, data.drop_set);
+  if (JSON.stringify(cur) === JSON.stringify(data.drops)) return { type: 'none' };
+  return {
+    type: 'change', filePath: DROP_GROUP_WRITABLE.file, inc: 1,
+    changes: [{
+      asset_id: a.id, category: a.category, biz_key: a.biz_key, name: a.name, is_new: cur.length === 0 && data.drops.length > 0,
+      changes: [{ field: 'drops', label: '掉落条目', old: cur, new: data.drops }],
+      data: a.data,
+    }],
+  };
+}
+
+function computeWritableOutcome(f, w, a, opts) {
+  const data = JSON.parse(a.data);
+  const cur = locateEntry(f.json, w, a.biz_key);
+  // 源文件里这条已被删掉（文件在台账之外被改过、条目不见了）→ 不自动写回，需显式确认（AB-008）
+  if (cur === undefined && a.source_path && a.source_hash && a.source_hash !== f.sha && !opts.allow_restore) {
+    return {
+      type: 'removed',
+      removed: {
+        asset_id: a.id, category: a.category, biz_key: a.biz_key, name: a.name,
+        source_path: a.source_path, reason: '源文件里已没有该条目（文件在台账之外被改过），需要显式确认才会写回',
+      },
+    };
+  }
+  // 台账存平铺形态（如 original_item 的 stats.*），文件是嵌套形态：比较前先换形
+  const curFlat = w.forward ? w.forward(cur || {}) : (cur || {});
+  const changes = diffFields(curFlat, data, a.category);
+  if (!changes.length) return { type: 'none' };
+  return {
+    type: 'change', filePath: w.file, inc: changes.length,
+    changes: [{ asset_id: a.id, category: a.category, biz_key: a.biz_key, name: a.name, is_new: cur === undefined, changes, data: a.data }],
+  };
+}
+
+function computeProbOutcome(f, kind, w, t, entries) {
+  const cur = w.shape === 'object'
+    ? ((f.json[w.root] || {})[t.table_key])
+    : (f.json.entries || []).find((e) => e.table_id === t.table_key);
+  const oldEntries = cur ? (cur.entries || []) : [];
+  const newEntries = kind === 'drop' ? dropEntriesOf(entries) : cardEntriesOf(entries);
+  if (JSON.stringify(oldEntries) === JSON.stringify(newEntries)) return { type: 'none' };
+  return {
+    type: 'change',
+    change: {
+      asset_id: `prob:${t.id}`, category: 'prob_table', biz_key: t.table_key, name: `${kind === 'drop' ? '掉落表' : '卡池'} ${t.table_key}`, is_new: !cur,
+      changes: [{ field: 'entries', label: kind === 'drop' ? '掉落条目' : '卡池条目', old: oldEntries, new: newEntries }],
+      data: JSON.stringify({ table_key: t.table_key, entries: newEntries, kind }),
+    },
+  };
+}
+
+function rowCacheHit(c, a, opts, fileSig) {
+  return !!c && c.category === a.category && c.biz_key === a.biz_key && c.name === a.name && c.data === a.data
+    && c.source_path === a.source_path && c.source_hash === a.source_hash
+    && c.allowRestore === (opts.allow_restore === true) && c.fileSig === fileSig;
+}
+function rowCacheEntry(a, opts, fileSig, outcome) {
+  return { category: a.category, biz_key: a.biz_key, name: a.name, data: a.data, source_path: a.source_path, source_hash: a.source_hash, allowRestore: opts.allow_restore === true, fileSig, outcome };
+}
+
+function loadProbSnapshot(project, db, opts) {
+  const out = [];
+  if (opts.include_prob === false) return out;
+  for (const kind of Object.keys(PROB_WRITABLE)) {
+    for (const t of db.prepare('SELECT * FROM prob_table WHERE project_id = ? AND kind = ?').all(project.id, kind)) {
+      const entries = db.prepare('SELECT * FROM prob_entry WHERE table_id = ? ORDER BY sort, id').all(t.id);
+      out.push({ kind, t, entries });
+    }
+  }
+  return out;
+}
+
+function loadConfigRows(project, db, opts) {
+  if (opts.include_config === false) return [];
+  if (opts.category && opts.category !== 'config') return [];
+  return db.prepare(`SELECT i.key, i.value, d.source_path, d.label FROM config_item i LEFT JOIN config_def d ON d.key = i.key
+                     WHERE i.project_id = ? ORDER BY i.key`).all(project.id);
+}
+
 /**
- * 计算发布 diff（不写文件）。
+ * 计算发布 diff（不写文件）。AB-057：结果级缓存 + 条目级增量缓存 + 源文件 mtime/size 跳过。
+ * 热路径先用 O(1) DB 版本闸门（data_version + total_changes + DB/WAL 文件 mtime+size）与源文件 mtime/size 校验，
+ * 未变直接返回缓存结果（不再全量 SELECT 6519 行）；变化时走条目级增量重算。
  * @returns {{ files: Array<{path, changes: Array}>, blocked: Array, total_changes: number }}
  */
 export function computePublishDiff(project, db, opts = {}) {
-  const { asset_ids: assetIds, category } = opts;
-  let rows = db.prepare('SELECT id, category, biz_key, name, data, status, source_path, source_hash FROM asset WHERE project_id = ?').all(project.id);
-  if (assetIds && assetIds.length) { const set = new Set(assetIds); rows = rows.filter((r) => set.has(r.id)); }
-  if (category) rows = rows.filter((r) => r.category === category);
+  const scopeKey = scopeKeyOf(opts);
+  const cacheKey = project.id + '|' + scopeKey;
+  const gate = dbGate(project, db);
+  const quick = DIFF_CACHE.get(cacheKey);
+  if (quick && quick.dbGate === gate && fileGateOf(project, quick.watchRels) === quick.fileGate) {
+    DIFF_STATS.hits++;
+    return markDiffResult(quick.result, opts, true);
+  }
+
+  const rows = db.prepare('SELECT id, category, biz_key, name, data, status, source_path, source_hash FROM asset WHERE project_id = ?').all(project.id);
+  const probSnap = loadProbSnapshot(project, db, opts);
+  const cfgRows = loadConfigRows(project, db, opts);
+
+  // 需要监视 mtime+size 的源文件集合（与下方实际读取保持一致）
+  const statMap = new Map();
+  const watch = (rel) => { if (rel && !statMap.has(rel)) statMap.set(rel, diffStat(project, rel)); };
+  for (const a of rows) {
+    if (a.category === 'map') { watch(a.source_path); continue; }
+    if (a.category === 'original_drop') { watch(DROP_GROUP_WRITABLE.file); continue; }
+    const w = WRITABLE[a.category];
+    if (w) watch(w.file);
+  }
+  watch(DROP_GROUP_WRITABLE.file);
+  if (opts.include_prob !== false) for (const w of Object.values(PROB_WRITABLE)) watch(w.file);
+  if (opts.include_config !== false) {
+    for (const w of Object.values(CONFIG_WRITABLE)) watch(w.file);
+    for (const w of Object.values(TRES_CONFIG_WRITABLE)) watch(w.file);
+  }
+
+  DIFF_STATS.misses++;
+
+  const assetIds = opts.asset_ids;
+  const category = opts.category;
+  let scopedRows = rows;
+  if (assetIds && assetIds.length) { const set = new Set(assetIds); scopedRows = scopedRows.filter((r) => set.has(r.id)); }
+  if (category) scopedRows = scopedRows.filter((r) => r.category === category);
 
   const files = new Map();
+  const ensureBucket = (rel) => {
+    if (!files.has(rel)) files.set(rel, { path: rel, changes: [] });
+    return files.get(rel);
+  };
   const blocked = [];
   const removedInSource = [];
   let totalChanges = 0;
 
-  const MAP_WRITABLE_FIELDS = ['spawn_regions', 'spawn_key']; // A3：地图 .tres 只开放这两个字段写回，其余字段只读
+  // 单次调用内的源文件解析缓存（同一文件只做一次 stat + 解析）
+  const callFiles = new Map();
+  const getJson = (rel) => { if (!callFiles.has(rel)) callFiles.set(rel, loadJsonCached(project, rel)); return callFiles.get(rel); };
+  const getTres = (rel) => { if (!callFiles.has(rel)) callFiles.set(rel, loadTresCached(project, rel)); return callFiles.get(rel); };
 
-for (const a of rows) {
+  const projRows = ROW_CACHE.get(project.id) || new Map();
+  ROW_CACHE.set(project.id, projRows);
+
+  for (const a of scopedRows) {
+    let outcome;
     // A3：地图 .tres —— 只对 spawn_regions / spawn_key 开放写回，其余字段只读
     if (a.category === 'map') {
-      const w = { tres: true, file: a.source_path, fields: MAP_WRITABLE_FIELDS };
-      try {
-        if (!files.has(w.file)) loadTresFile(files, project, w.file);
-      } catch { continue; } // 源文件缺失（台账孤儿）→ 跳过
-      const f = files.get(w.file);
-      const data = JSON.parse(a.data);
-      for (const fld of w.fields) {
-        const cur = f.resource ? f.resource[fld] : undefined;
-        const nv = data[fld];
-        if (!deepEqual(cur, nv)) {
-          f.changes.push({
-            asset_id: a.id, category: 'map', biz_key: a.biz_key, name: a.name, is_new: false,
-            changes: [{ field: fld, label: fld, old: cur, new: nv }],
-            data: JSON.stringify({ kind: 'tres_map', field: fld, value: nv }),
-          });
-          totalChanges += 1;
-        }
+      const rel = a.source_path;
+      if (!rel) continue; // 源文件缺失（台账孤儿）→ 跳过（与原逻辑 catch continue 一致）
+      let f;
+      try { f = getTres(rel); } catch { continue; } // 源文件缺失（台账孤儿）→ 跳过
+      ensureBucket(rel);
+      const st = statMap.get(rel) || diffStat(project, rel);
+      const cached = projRows.get(a.id);
+      if (rowCacheHit(cached, a, opts, st.sig)) outcome = cached.outcome;
+      else { outcome = computeMapOutcome(f, a); projRows.set(a.id, rowCacheEntry(a, opts, st.sig, outcome)); }
+    } else if (a.category === 'original_drop') {
+      // A2：原版掉落组 —— 同一文件 drops 数组的组级 diff
+      const rel = DROP_GROUP_WRITABLE.file;
+      const f = getJson(rel);
+      ensureBucket(rel);
+      const st = statMap.get(rel) || diffStat(project, rel);
+      const cached = projRows.get(a.id);
+      if (rowCacheHit(cached, a, opts, st.sig)) outcome = cached.outcome;
+      else { outcome = computeDropOutcome(f, a); projRows.set(a.id, rowCacheEntry(a, opts, st.sig, outcome)); }
+    } else {
+      const w = WRITABLE[a.category];
+      if (!w) {
+        const why = READONLY_BROWSE[a.category] || (a.category + ' 的源文件是 .tres，P1 阶段禁止写回（需 Godot 侧模板 + 回归测试，留待 P3）');
+        outcome = { type: 'blocked', blocked: { asset_id: a.id, category: a.category, biz_key: a.biz_key, reason: why } };
+      } else {
+        const f = getJson(w.file);
+        ensureBucket(w.file);
+        const st = statMap.get(w.file) || diffStat(project, w.file);
+        const cached = projRows.get(a.id);
+        if (rowCacheHit(cached, a, opts, st.sig)) outcome = cached.outcome;
+        else { outcome = computeWritableOutcome(f, w, a, opts); projRows.set(a.id, rowCacheEntry(a, opts, st.sig, outcome)); }
       }
-      continue;
     }
-    // A2：原版掉落组 —— 同一文件 drops 数组的组级 diff
-    if (a.category === 'original_drop') {
-      const w = DROP_GROUP_WRITABLE;
-      if (!files.has(w.file)) {
-        const abs = path.join(project.path, w.file);
-        const text = fs.readFileSync(abs, 'utf8');
-        files.set(w.file, { path: w.file, json: JSON.parse(text.replace(/^\uFEFF/, '')), sha: sha256(text), changes: [] });
-      }
-      const f = files.get(w.file);
-      const data = JSON.parse(a.data);
-      const cur = groupRows(f.json.drops || [], data.original_monster_id, data.drop_set);
-      if (JSON.stringify(cur) !== JSON.stringify(data.drops)) {
-        f.changes.push({
-          asset_id: a.id, category: a.category, biz_key: a.biz_key, name: a.name, is_new: cur.length === 0 && data.drops.length > 0,
-          changes: [{ field: 'drops', label: '掉落条目', old: cur, new: data.drops }],
-          data: a.data,
-        });
-        totalChanges += 1;
-      }
-      continue;
-    }
-    const w = WRITABLE[a.category];
-    if (!w) {
-      const why = READONLY_BROWSE[a.category] || (a.category + ' 的源文件是 .tres，P1 阶段禁止写回（需 Godot 侧模板 + 回归测试，留待 P3）');
-      blocked.push({ asset_id: a.id, category: a.category, biz_key: a.biz_key, reason: why });
-      continue;
-    }
-    if (!files.has(w.file)) {
-      const abs = path.join(project.path, w.file);
-      const text = fs.readFileSync(abs, 'utf8');
-      files.set(w.file, { path: w.file, json: JSON.parse(text.replace(/^\uFEFF/, '')), sha: sha256(text), changes: [] });
-    }
-    const f = files.get(w.file);
-    const data = JSON.parse(a.data);
-    const cur = locateEntry(f.json, w, a.biz_key);
-    // 源文件里这条已被删掉（文件在台账之外被改过、条目不见了）→ 不自动写回，需显式确认（AB-008）
-    if (cur === undefined && a.source_path && a.source_hash && a.source_hash !== f.sha && !opts.allow_restore) {
-      removedInSource.push({
-        asset_id: a.id, category: a.category, biz_key: a.biz_key, name: a.name,
-        source_path: a.source_path, reason: '源文件里已没有该条目（文件在台账之外被改过），需要显式确认才会写回',
-      });
-      continue;
-    }
-    // 台账存平铺形态（如 original_item 的 stats.*），文件是嵌套形态：比较前先换形
-    const curFlat = w.forward ? w.forward(cur || {}) : (cur || {});
-    const changes = diffFields(curFlat, data, a.category);
-    if (changes.length) {
-      f.changes.push({ asset_id: a.id, category: a.category, biz_key: a.biz_key, name: a.name, is_new: cur === undefined, changes, data: a.data });
-      totalChanges += changes.length;
+    if (!outcome) continue;
+    if (outcome.type === 'blocked') blocked.push(outcome.blocked);
+    else if (outcome.type === 'removed') removedInSource.push(outcome.removed);
+    else if (outcome.type === 'change') {
+      const bucket = ensureBucket(outcome.filePath);
+      for (const c of outcome.changes) bucket.changes.push(c);
+      totalChanges += outcome.inc;
     }
   }
 
   // 概率表 diff：掉落表（drops.json）与卡池（cards/card_pools.json）
-  if (opts.include_prob !== false) {
-    for (const kind of Object.keys(PROB_WRITABLE)) {
-      const w = PROB_WRITABLE[kind];
-      for (const t of db.prepare('SELECT * FROM prob_table WHERE project_id = ? AND kind = ?').all(project.id, kind)) {
-        const entries = db.prepare('SELECT * FROM prob_entry WHERE table_id = ? ORDER BY sort, id').all(t.id);
-        const f = loadFile(files, project, w.file);
-        const cur = w.shape === 'object'
-          ? ((f.json[w.root] || {})[t.table_key])
-          : (f.json.entries || []).find((e) => e.table_id === t.table_key);
-        const oldEntries = cur ? (cur.entries || []) : [];
-        const newEntries = kind === 'drop' ? dropEntriesOf(entries) : cardEntriesOf(entries);
-        if (JSON.stringify(oldEntries) !== JSON.stringify(newEntries)) {
-          f.changes.push({
-            asset_id: `prob:${t.id}`, category: 'prob_table', biz_key: t.table_key, name: `${kind === 'drop' ? '掉落表' : '卡池'} ${t.table_key}`, is_new: !cur,
-            changes: [{ field: 'entries', label: kind === 'drop' ? '掉落条目' : '卡池条目', old: oldEntries, new: newEntries }],
-            data: JSON.stringify({ table_key: t.table_key, entries: newEntries, kind }),
-          });
-          totalChanges++;
-        }
-      }
+  const projProb = PROB_CACHE.get(project.id) || new Map();
+  PROB_CACHE.set(project.id, projProb);
+  for (const { kind, t, entries } of probSnap) {
+    const w = PROB_WRITABLE[kind];
+    const f = getJson(w.file);
+    ensureBucket(w.file);
+    const st = statMap.get(w.file) || diffStat(project, w.file);
+    const psig = st.sig + '|' + JSON.stringify([t, entries]);
+    const cached = projProb.get(t.id);
+    let outcome;
+    if (cached && cached.sig === psig) outcome = cached.outcome;
+    else { outcome = computeProbOutcome(f, kind, w, t, entries); projProb.set(t.id, { sig: psig, outcome }); }
+    if (outcome && outcome.type === 'change') {
+      ensureBucket(w.file).changes.push(outcome.change);
+      totalChanges++;
     }
   }
 
@@ -262,8 +462,6 @@ for (const a of rows) {
   if (opts.include_config !== false) {
     const only = assetIds && assetIds.length ? new Set(assetIds) : null;
     if (!category || category === 'config') {
-      const cfgRows = db.prepare(`SELECT i.key, i.value, d.source_path, d.label FROM config_item i LEFT JOIN config_def d ON d.key = i.key
-                                  WHERE i.project_id = ? ORDER BY i.key`).all(project.id);
       for (const row of cfgRows) {
         const w = CONFIG_WRITABLE[row.source_path];
         const tw = TRES_CONFIG_WRITABLE[row.source_path];
@@ -274,10 +472,11 @@ for (const a of rows) {
         try { val = JSON.parse(row.value); } catch { continue; }
         // A5：.tres 数值表 —— 台账值 = 整个 resource（去掉 script），与文件逐字段比对
         if (tw) {
-          const f = loadTresFile(files, project, tw.file);
+          const f = getTres(tw.file);
+          const bucket = ensureBucket(tw.file);
           const fileVal = f.resource;
           if (deepEqual(fileVal, val)) continue;
-          f.changes.push({
+          bucket.changes.push({
             asset_id: cid, category: 'config', biz_key: row.key, name: row.label || row.key, is_new: false,
             changes: [{ field: row.key, label: row.label || row.key, old: fileVal, new: val }],
             data: JSON.stringify({ key: row.key, kind: 'tres', value: val }),
@@ -285,11 +484,12 @@ for (const a of rows) {
           totalChanges++;
           continue;
         }
-        const f = loadFile(files, project, w.file);
+        const f = getJson(w.file);
+        const bucket = ensureBucket(w.file);
         const segs = configPath(row.key, w);
         const fileVal = getPath(f.json, segs);
         if (same(fileVal, val)) continue;
-        f.changes.push({
+        bucket.changes.push({
           asset_id: cid, category: 'config', biz_key: row.key, name: row.label || row.key, is_new: fileVal === undefined,
           changes: [{ field: row.key, label: row.label || row.key, old: fileVal === undefined ? null : fileVal, new: val }],
           data: JSON.stringify({ key: row.key, path: segs, value: val }),
@@ -299,13 +499,21 @@ for (const a of rows) {
     }
   }
 
-  return {
+  const result = {
     files: [...files.values()].filter((f) => f.changes.length).map((f) => ({ path: f.path, changes: f.changes })),
     blocked,
     removed_in_source: removedInSource,
     total_changes: totalChanges,
     total_assets: [...files.values()].reduce((n, f) => n + f.changes.length, 0),
   };
+  markDiffResult(result, opts, false);
+  const watchRels = [...statMap.keys()].sort();
+  const fileGate = watchRels.map((rel) => `${rel}=${statMap.get(rel).sig};`).join('');
+  DIFF_CACHE.set(cacheKey, { dbGate: gate, watchRels, fileGate, result });
+  if (DIFF_CACHE.size > DIFF_CACHE_MAX) {
+    for (const k of DIFF_CACHE.keys()) { if (k !== cacheKey) { DIFF_CACHE.delete(k); break; } }
+  }
+  return result;
 }
 
 function applyToJson(json, w, changes) {

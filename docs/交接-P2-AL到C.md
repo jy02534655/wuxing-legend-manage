@@ -1,3 +1,13 @@
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: 49c06ab1-f375-4101-96ac-925aa2c8364c:37e08e21-e1c6-4bcb-8c5f-36af03ec701d
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: 49c06ab1-f375-4101-96ac-925aa2c8364c:37e08e21-e1c6-4bcb-8c5f-36af03ec701d
+  ReservedCode2: ""
+---
 # 交接 · P2 交付收口会话 AL → 会话 C（AB-PLAN-56：总验收矩阵与最终交付清单）
 
 > 写入者：会话 AL（独占写 `docs/总验收矩阵-2026-12-30.md`、`reports/交付清单-2026-12-30.md`、`asset-board/tests/final_acceptance.test.mjs`、本文件；以及 dev-board 脚本登记/关联/test_run）

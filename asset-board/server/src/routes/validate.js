@@ -1,7 +1,8 @@
 // validate.js — 校验中心：问题列表 + 缺口视图
 import express from 'express';
 import { withProject } from './_ctx.js';
-import { validateProject, getGaps } from '../core/crossValidators.js';
+import { getGaps } from '../core/crossValidators.js';
+import { getValidateResult } from '../core/validateCache.js';
 
 const r = express.Router();
 
@@ -18,7 +19,11 @@ function parsePagingInt(raw, fallback, max) {
 
 r.get('/', (req, res) => withProject(req, res, (project, db) => {
   const { category, severity, code } = req.query;
-  const { issues, summary } = validateProject(project, db, { category });
+  // AB-056：完整校验结果走 validateCache（数据版本 + 源文件 mtime/size + 媒体存在性指纹自动失效），
+  // 分页与 severity/code 过滤基于缓存结果进行，不重复全量校验。
+  const cached = getValidateResult(project, db, { category });
+  res.setHeader('X-Validate-Cache', cached.__cacheHit ? 'hit' : 'miss');
+  const { issues, summary } = cached;
   const filtered = issues.filter((i) => (!severity || i.severity === severity) && (!code || i.code === code));
   const hasPaging = req.query.page !== undefined || req.query.limit !== undefined;
   const limit = parsePagingInt(req.query.limit, 50, 500);

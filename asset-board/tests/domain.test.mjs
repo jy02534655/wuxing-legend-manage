@@ -127,9 +127,9 @@ export async function runDomainAssertions({ j, q, pid, ok, projectPath, sourcePr
   const npcFaceHits = npcArr.filter((n) => { const pv = resolvePreview(projectPath, 'npc', n); return pv && !pv.missing; }).length;
   ok('V2 npc 头像按 manifest index 命中 ≥1 且缺图显式', npcFaceHits >= 1 && npcArr.some((n) => { const pv = resolvePreview(projectPath, 'npc', n); return pv && pv.missing === true && pv.reason === 'no_face'; }), `${npcFaceHits}/${npcArr.length}`);
 
-  // ── V3：AB-025 导入统计 / 28 分类 / 幂等 ──
+  // ── V3：AB-025 导入统计 / 33 分类（P2 新增 5 个 R 层只读分类）/ 幂等 ──
   const st = await j('GET', `/api/import/status${q}`);
-  eq('V3 导入状态 28 分类且无缺失', st.data && st.data.total_categories, 28, JSON.stringify(st.data && st.data.missing_categories));
+  eq('V3 导入状态 33 分类且无缺失', st.data && st.data.total_categories, 33, JSON.stringify(st.data && st.data.missing_categories));
   eq('V3 导入状态 missing_categories 为空', (st.data && st.data.missing_categories || []).length, 0);
   const imp = await j('POST', `/api/projects/${pid}/import`, {});
   ok('V3 导入统计含 categories/assets/missing_categories', imp.success === true && imp.data
@@ -334,7 +334,7 @@ async function main() {
     const pr = await j('POST', '/api/projects', { name: 'domain-test', path: TMP_PROJECT });
     const pid = pr.data && pr.data.id;
     const first = await j('POST', `/api/projects/${pid}/import`, {});
-    ok('首次全量导入 28 分类无错误', first.success === true && first.data.errors.length === 0 && (first.data.missing_categories || []).length === 0, JSON.stringify(first.data && first.data.errors));
+    ok('首次全量导入 33 分类无错误', first.success === true && first.data.errors.length === 0 && (first.data.missing_categories || []).length === 0, JSON.stringify(first.data && first.data.errors));
     await runDomainAssertions({ j, q: `?project=${pid}`, pid, ok, projectPath: TMP_PROJECT, sourceProject: SOURCE_PROJECT });
     console.log(`domain.test.mjs: 通过 ${pass} / 失败 ${fail}（端口 ${PORT}）`);
     process.exitCode = fail ? 1 : 0;

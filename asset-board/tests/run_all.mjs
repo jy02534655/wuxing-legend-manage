@@ -105,6 +105,7 @@ async function main() {
     })();
     const mapSetsRawK = JSON.parse(fs.readFileSync(path.join(PROJECT_PATH, 'resources', 'data', 'achievements', 'map_sets.json'), 'utf8'));
     const expected = { item: 297, original_item: 1599, card: 49, quest: 78, npc: 47, shop: 8, skill: 109, achievement: 287, map: 234, monster: 1, treasure: 17, divination: 2, spawn: 4, equip_set: 144,
+      original_npc: 170, original_dialog_page: 1006, original_map: 289, original_map_link: 729, original_safe_zone: 13,
       original_monster: 410, original_drop: new Set((() => { const j = JSON.parse(fs.readFileSync(path.join(PROJECT_PATH, 'resources/data/original/monsters.json'), 'utf8')); return (j.drops || []).map((d) => `${d.original_monster_id}#${d.drop_set}`); })()).size,
       ...achHelperExpected, codex: codexSourceCount, codex_group: mapSetsRawK.length + 1,
       dungeon: fs.readdirSync(path.join(PROJECT_PATH, 'resources', 'data', 'dungeons')).filter((f) => f.endsWith('.tres')).length,
@@ -1601,6 +1602,55 @@ async function main() {
     ok('V4 地图详情接入 SpawnRegionsEditor', mapDetailSrcV.indexOf('SpawnRegionsEditor') >= 0 && mapDetailSrcV.indexOf('spawn_regions') >= 0, '');
     const spawnEditorSrcV = fs.readFileSync(path.join(ROOT, 'web/src/components/SpawnRegionsEditor.vue'), 'utf8');
     ok('V4 刷怪区编辑器按 spawn_regions 保存', spawnEditorSrcV.indexOf('spawn_regions') >= 0 && spawnEditorSrcV.indexOf('/assets/') >= 0, '');
+
+    // ───────── Y：AB-PLAN-19 P2 后端（R 层只读 / 缩略图 / 搜索 / R 层视图 / 纸娃娃）─────────
+    console.log('\n[Y] P2 后端：R 层只读纳管 / 缩略图数据 / 全局搜索 / R 层视图 / 纸娃娃');
+    const stY = await j('GET', '/api/import/status');
+    ok('Y1 导入状态 33 分类且无缺失分类', stY.data && stY.data.total_categories === 33 && (stY.data.missing_categories || []).length === 0, JSON.stringify(stY.data && { t: stY.data.total_categories, m: stY.data.missing_categories }));
+    ok('Y1 5 个 R 层分类计数 170/1006/289/729/13',
+      (await j('GET', '/api/categories/original_npc')).data.asset_count === 170
+      && (await j('GET', '/api/categories/original_dialog_page')).data.asset_count === 1006
+      && (await j('GET', '/api/categories/original_map')).data.asset_count === 289
+      && (await j('GET', '/api/categories/original_map_link')).data.asset_count === 729
+      && (await j('GET', '/api/categories/original_safe_zone')).data.asset_count === 13);
+    const rListY = await j('GET', '/api/assets?category=original_npc&limit=1');
+    const rDiffY = await j('POST', '/api/publish/diff', { asset_ids: [rListY.data.items[0].id], include_prob: false, include_config: false });
+    ok('Y1 R 层分类发布 diff 被 blocked 且文案明确只读', rDiffY.data.blocked.length === 1 && rDiffY.data.blocked[0].reason.includes('尚未开放发布写回'), JSON.stringify(rDiffY.data.blocked).slice(0, 200));
+
+    const thrY = await j('GET', '/api/domain/maps/bicheng_town/thumb-data');
+    const tdY = thrY.data || {};
+    ok('Y2 thumb-data 真实地图：cells 非空 ≤4096 + atlas_urls + source_hash', thrY.status === 200 && tdY.missing === false && tdY.cells.length > 0 && tdY.cells.length <= 4096 && tdY.atlas_urls.length > 0 && /^[0-9a-f]{64}$/.test(tdY.source_hash || '') && (tdY.total_cells > 4096 ? tdY.downsampled === true : tdY.downsampled === false), JSON.stringify({ n: tdY.cells && tdY.cells.length, a: tdY.atlas_urls && tdY.atlas_urls.length }));
+    ok('Y2 thumb-data cells 字段与 atlas 对应', tdY.cells.every((c) => typeof c.atlas === 'string' && tdY.atlas_urls.includes(c.atlas) && Number.isFinite(c.x) && Number.isFinite(c.sx) && Number.isFinite(c.sw)));
+    const thrMissY = await j('GET', '/api/domain/maps/boss_lair/thumb-data');
+    ok('Y2 缺 cells 地图返回 missing + reason + fallback_url', thrMissY.status === 200 && thrMissY.data.missing === true && thrMissY.data.reason === 'no_spec' && 'fallback_url' in thrMissY.data);
+
+    const sWordY = await j('GET', '/api/search?q=' + encodeURIComponent('木剑'));
+    const sBiqiY = await j('GET', '/api/search?q=' + encodeURIComponent('比奇'));
+    const sDrugY = await j('GET', '/api/search?q=' + encodeURIComponent('药店'));
+    ok('Y3 搜索「木剑」「比奇」「药店」均有结果', sWordY.data.total > 0 && sBiqiY.data.total > 0 && sDrugY.data.total > 0, JSON.stringify([sWordY.data.total, sBiqiY.data.total, sDrugY.data.total]));
+    ok('Y3 搜索结果字段与 Card 兼容', (sWordY.data.items || []).every((it) => ['uid', 'kind', 'title', 'subtitle', 'source', 'asset_id', 'image', 'category', 'snippet'].every((k) => k in it) && it.image && typeof it.image.missing === 'boolean'));
+    ok('Y3 q<2 返回 400', (await j('GET', '/api/search?q=' + encodeURIComponent('木'))).status === 400);
+    ok('Y3 limit 上限 100', (await j('GET', '/api/search?q=' + encodeURIComponent('比奇') + '&limit=1000')).data.items.length <= 100);
+    const sInjY = await j('GET', '/api/search?q=' + encodeURIComponent("%_' OR 1=1 --"));
+    ok('Y3 特殊字符返回 200 且无注入', sInjY.status === 200 && sInjY.success === true && Array.isArray(sInjY.data.items));
+
+    const nListY = await j('GET', '/api/domain/original-npcs?limit=200');
+    ok('Y4 R 层 NPC 列表 170 且带只读徽标', nListY.data.total === 170 && nListY.data.items.every((c) => (c.badges || []).some((b) => b.label === '只读')));
+    const nDetY = await j('GET', '/api/domain/original-npcs/13');
+    ok('Y4 NPC 详情 13：pages/shops/region 关联真实', nDetY.status === 200 && nDetY.data.pages.length >= 2 && nDetY.data.pages.some((p) => p.original_page_id === 6) && nDetY.data.shops.some((s) => s.page_id === 6 && s.items.some((it) => it.display_name === '木剑')) && nDetY.data.region && nDetY.data.region.description === '武器店', JSON.stringify({ p: nDetY.data.pages && nDetY.data.pages.length }));
+    const mListY = await j('GET', '/api/domain/original-maps?limit=200');
+    ok('Y4 R 层地图列表 289 且带只读徽标', mListY.data.total === 289 && mListY.data.items.every((c) => (c.badges || []).some((b) => b.label === '只读')));
+    const mDetY = await j('GET', '/api/domain/original-maps/1');
+    ok('Y4 地图详情 1：regions/exits/incoming/safe_zones 关联真实', mDetY.status === 200 && mDetY.data.regions.length > 0 && mDetY.data.exits.length > 0 && mDetY.data.safe_zones.length >= 1 && mDetY.data.regions.every((r) => String(r.map_id) === '1') && mDetY.data.exits.every((m) => String(m.source_map_id) === '1'));
+    const exitTo2Y = mDetY.data.exits.find((m) => String(m.destination_map_id) === '2');
+    const m2DetY = exitTo2Y ? await j('GET', '/api/domain/original-maps/2') : null;
+    ok('Y4 出入口双向关联一致（1→2 出现在 2.incoming）', !!exitTo2Y && !!m2DetY && m2DetY.data.incoming.some((m) => String(m.original_movement_id) === String(exitTo2Y.original_movement_id)), JSON.stringify(exitTo2Y));
+
+    const catY = await j('GET', '/api/player/catalog?class=warrior&layer=cloth');
+    ok('Y5 纸娃娃 catalog：cloth 1 shape × 9 动作 × 8 方向', catY.status === 200 && catY.data.classes[0].layers[0].shapes.length === 1 && catY.data.classes[0].layers[0].shapes[0].actions.length === 9 && catY.data.classes[0].layers[0].shapes[0].actions.every((a) => a.dirs.length === 8) && catY.data.summary.offset_source === '*_variants.json');
+    const chkY = await j('GET', '/api/player/check?class=warrior&layer=cloth');
+    ok('Y5 纸娃娃 check：approximate=true 且 note 含未做实机逐帧核验', chkY.status === 200 && chkY.data.approximate === true && String(chkY.data.note).includes('未做实机逐帧核验') && chkY.data.summary.total === 0, JSON.stringify(chkY.data && chkY.data.summary));
+    ok('Y5 纸娃娃 check 不做错位检测', !Object.keys(chkY.data).some((k) => /misalign|dislocat|错位/.test(k)) && !JSON.stringify(chkY.data).includes('自动错位检测'));
 
     console.log(`\n通过 ${pass} / 失败 ${fail}`);
     if (fail > 0) process.exitCode = 1;

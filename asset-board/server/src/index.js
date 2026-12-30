@@ -21,6 +21,8 @@ import originalRoutes from './routes/original.js';
 import savesRoutes from './routes/saves.js';
 import gmRoutes from './routes/gm.js';
 import domainRoutes from './routes/domain.js';
+import playerRoutes from './routes/player.js';
+import searchRoutes from './routes/search.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -80,6 +82,8 @@ app.use('/api/original', originalRoutes);
 app.use('/api/saves', savesRoutes);
 app.use('/api/gm', gmRoutes);
 app.use('/api/domain', domainRoutes);
+app.use('/api/player', playerRoutes);
+app.use('/api/search', searchRoutes);
 
 // 前端构建产物（web/dist）
 const dist = path.resolve(__dirname, '../../web/dist');

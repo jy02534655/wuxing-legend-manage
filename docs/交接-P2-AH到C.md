@@ -1,3 +1,13 @@
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: 43a21720-7497-4171-a019-2f9dba53275b:5d73cc36-56ae-4e99-b697-3fc92d0a1f1c
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: 43a21720-7497-4171-a019-2f9dba53275b:5d73cc36-56ae-4e99-b697-3fc92d0a1f1c
+  ReservedCode2: ""
+---
 # 交接 · P2 向导与徽标会话 AH → 会话 C（AB-PLAN-52：待发布计数徽标）
 
 > 写入者：会话 AH（独占写 `asset-board/server/src/routes/publish.js`、`asset-board/web/src/components/PendingBadge.vue`、`asset-board/tests/pending_badge.test.mjs`、本文件；以及 dev-board 登记/关联/test_run）
