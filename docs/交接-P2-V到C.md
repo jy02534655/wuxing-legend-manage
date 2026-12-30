@@ -85,4 +85,8 @@ C 集成 2.1 后，把 `asset-board/web/src/lib/mediaCoverage.js:30` 中 `origin
 - 计划：`AB-PLAN-40`（`plan_d1cb1e89-d767-433c-8a50-ae499ad333ba`）；需求：`AB-REQ-44`；验收：`A146`；开工已置 `in_progress`，脚本与 `test_run passed` 已落库，闭环完成已置 `done`（`closure_gaps=[]`）。
 - 提交：`2bb246d` — `plan-40: V 会话 resolvePreview 补 original_npc 头像规则（170 NPC 99/170，复用 npc_faces 缓存；preview_original_npc.test.mjs 37/0，run_e88cd546 passed）`，仅含本会话 3 个文件：`asset-board/server/src/core/preview.js`、`asset-board/tests/preview_original_npc.test.mjs`、`docs/交接-P2-V到C.md`（未 `git add -A`）。
   - 更正：`a4ef40c` 是 amend 前的游离提交（`git fsck` 报 dangling、分支上不可达），此处已更正为分支上可达的 `2bb246d`。
-- 闭环台账：`AB-PLAN-40`（`plan_d1cb1e89-d767-433c-8a50-ae499ad333ba`）已置 `done` 且 `closure_gaps=[]`；`AB-REQ-44` 置「已实现」；`A146` 置「已验证（2026-12-30）」，`method` 已补实测证据；`config.checklist` 三项已勾选。
+- 闭环台账：`AB-PLAN-40`（`plan_d1cb1e89-d767-433c-8a50-ae499ad333ba`）已置 `done` 且 `closure_gaps=[]`；`AB-REQ-44` 置「已实现」；`A146` 置「已验证（2026-12-30）」，`method` 已补实测证据；`config.checklist` 三项已勾选（`✓`）。
+- 后续提交（同一 plan-40 闭环，均经 dev-board REST 留痕）：
+  - `af099b1` — `plan-40: 交接-P2-V到C 补记复核记录并更正提交哈希 2bb246d（复跑 run_31fcf4f6 passed/0，37/0）`：本文件去水印 + §4 补 `run_31fcf4f6` + §4.1 复核记录 + §6 哈希更正。
+  - `7166dc0` — `plan-40: 台账闭环 A146 已验证、AB-REQ-44 已实现（dev-board REST 更新，含实测证据）`：`docs/验收清单.md`、`docs/需求台账.md` 各 1 行（A146 状态+method、AB-REQ-44 状态+impl_status），服务端同步写 `change_log`（`cl_my9tg8ez_cvu1gn` / `cl_my9tgbil_j5q3sn`）。
+- 遗留观察（不自行处理）：需求侧派生缺口 `no_test_case` 仍显示「计划缺测试用例」，其口径是**需求侧用例库用例组**（`requirement.test_group_ids`）未挂接，与计划侧 `config.test_cases`（本计划 4 条验收用例）不是同一概念；本项目 `AB-REQ-38` / `AB-REQ-21` 等已实现需求同样带此缺口，属用例库统一治理范围，由会话 AM（`AB-PLAN-57` dev-board 闭环缺口核对与 REST 补链）统一处理。
