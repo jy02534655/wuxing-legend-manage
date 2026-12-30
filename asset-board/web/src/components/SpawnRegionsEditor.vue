@@ -73,9 +73,9 @@ function addRegion() {
 async function save() {
   const body = { data: { ...(props.asset.data || {}), spawn_regions: rows.value } };
   try {
-    const r = await api(`/assets/${props.asset.id}`, { method: 'PUT', body });
-    if (r.success) { ElMessage.success('已保存到库（草稿）'); emit('changed'); }
-    else ElMessage.error((r.errors || [])[0]?.message || '保存失败');
+    await api(`/assets/${props.asset.id}`, { method: 'PUT', body });
+    ElMessage.success('已保存到库（草稿）');
+    emit('changed');
   } catch (e) { ElMessage.error(e.message); }
 }
 

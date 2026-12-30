@@ -274,9 +274,8 @@ async function doBackup(row) {
     });
   } catch { return; }
   try {
-    const r = await api(`/saves/${encodeURIComponent(row.file)}/backup`, { method: 'POST' });
-    if (r.success) ElMessage.success('已备份（存档目录 .bak + 台账备份目录）');
-    else ElMessage.error((r.errors || [])[0]?.message || '备份失败');
+    await api(`/saves/${encodeURIComponent(row.file)}/backup`, { method: 'POST' });
+    ElMessage.success('已备份（存档目录 .bak + 台账备份目录）');
     load();
   } catch (e) { ElMessage.error(e.message); }
 }
@@ -302,9 +301,10 @@ async function doRestore(bak) {
     });
   } catch { return; }
   try {
-    const r = await api(`/saves/${encodeURIComponent(backupRow.value.file)}/restore`, { method: 'POST', body: { bak_dir: bak.dir } });
-    if (r.success) { ElMessage.success('已恢复'); backupOpen.value = false; load(); }
-    else ElMessage.error((r.errors || [])[0]?.message || '恢复失败');
+    await api(`/saves/${encodeURIComponent(backupRow.value.file)}/restore`, { method: 'POST', body: { bak_dir: bak.dir } });
+    ElMessage.success('已恢复');
+    backupOpen.value = false;
+    load();
   } catch (e) { ElMessage.error(e.message || '恢复失败'); }
 }
 
@@ -323,9 +323,9 @@ async function doExport(row) {
 async function doDelete(row) {
   try {
     await ElMessageBox.confirm(`删除存档 ${row.file}？删除前会自动备份。`, '删除存档', { type: 'error', confirmButtonText: '删除' });
-    const r = await api(`/saves/${encodeURIComponent(row.file)}`, { method: 'DELETE' });
-    if (r.success) { ElMessage.success('已删除（自动备份）'); load(); }
-    else ElMessage.error((r.errors || [])[0]?.message || '删除失败');
+    await api(`/saves/${encodeURIComponent(row.file)}`, { method: 'DELETE' });
+    ElMessage.success('已删除（自动备份）');
+    load();
   } catch (e) { if (e !== 'cancel') ElMessage.error(e.message || '已取消'); }
 }
 
@@ -347,8 +347,10 @@ async function doImport() {
   importing.value = true;
   try {
     const r = await api('/saves/import', { method: 'POST', body: { file: importFile.value, content: importContent.value } });
-    if (r.success) { ElMessage.success(`已导入 ${r.imported}（v${r.save_version}）`); importOpen.value = false; importContent.value = ''; load(); }
-    else ElMessage.error((r.errors || [])[0]?.message || '导入失败');
+    ElMessage.success(`已导入 ${r.imported}（v${r.save_version}）`);
+    importOpen.value = false;
+    importContent.value = '';
+    load();
   } catch (e) { ElMessage.error(e.message); }
   finally { importing.value = false; }
 }
