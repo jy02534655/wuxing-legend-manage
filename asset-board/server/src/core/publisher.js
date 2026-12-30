@@ -15,6 +15,8 @@ import { parseTres, writeTresFields, TRES_CONFIG_FILES, tresConfigRel, deepEqual
 export const WRITABLE = { ...JSON_SOURCE_MAP };
 // A-1：equip_set 本期只读登记（sourceIndex 里登记了条目定位以支持漂移判定，但不允许发布写回）
 delete WRITABLE.equip_set;
+// P2 C-2：R 层只读分类（只读登记，仅支持漂移判定，不允许发布写回）
+for (const k of ['original_npc', 'original_dialog_page', 'original_map', 'original_map_link', 'original_safe_zone']) delete WRITABLE[k];
 // A2：原版掉落组 —— 同一个文件（monsters.json）的 drops 数组，按 (original_monster_id, drop_set) 定位
 export const DROP_GROUP_WRITABLE = { file: 'resources/data/original/monsters.json', root: 'drops', kind: 'drop_group' };
 export const READONLY_CATEGORIES = ['monster']; // map 已开放 spawn_regions / spawn_key 写回（A3）；monster 仍是 .tres 只读
@@ -26,6 +28,12 @@ export const READONLY_BROWSE = {
   codex_group: '图鉴分组由 achievements/map_sets.json 与 codex/groups.json 派生，不能单独回写；请改前置文件后重新导入（只读浏览）',
   // A-1：套装本期只读（先登记归属，写回后议）；源文件 original/set_bonuses.json
   equip_set: '套装（original/set_bonuses.json）本期只读登记，尚未开放发布写回；请在 Godot 侧维护（只读浏览）',
+  // P2 C-2：R 层 5 个只读分类（本期只读登记，尚未开放发布写回）
+  original_npc: '原版 NPC（original/npcs.json）本期只读登记，尚未开放发布写回；请在 Godot 侧维护（只读浏览）',
+  original_dialog_page: '原版对话页（original/npcs.json）本期只读登记，尚未开放发布写回；请在 Godot 侧维护（只读浏览）',
+  original_map: '原版地图（original/maps.json）本期只读登记，尚未开放发布写回；请在 Godot 侧维护（只读浏览）',
+  original_map_link: '原版地图连接（original/map_links.json）本期只读登记，尚未开放发布写回；请在 Godot 侧维护（只读浏览）',
+  original_safe_zone: '原版安全区（original/map_links.json）本期只读登记，尚未开放发布写回；请在 Godot 侧维护（只读浏览）',
   // AB-031：monster 源文件是 resources/data/monsters/*.tres（Godot 资源），发布链路只开放
   // 地图 spawn_regions/spawn_key 与 .tres 数值表的字段级写回，怪物属性字段尚未开放 → 明确原因，不再笼统说「.tres 都不支持」
   monster: '怪物源文件是 resources/data/monsters/*.tres（Godot 资源），发布链路目前只开放地图的 spawn_regions/spawn_key 与 .tres 数值表的字段级写回，怪物属性尚未开放写回（只读浏览）；请在 Godot 侧维护',

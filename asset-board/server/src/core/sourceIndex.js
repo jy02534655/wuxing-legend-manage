@@ -41,6 +41,12 @@ export const JSON_SOURCE_MAP = {
   achievement_shop: { file: 'resources/data/achievements/shop.json', root: 'shop', key: 'id' },
   // A-1 / A-3：原版套装（只读登记；root.sets 为数组，key=set_id）。注意 publisher.WRITABLE 会剔除它。
   equip_set: { file: 'resources/data/original/set_bonuses.json', root: 'sets', key: 'set_id' },
+  // P2 C-2：R 层只读纳管（只读登记；publisher.WRITABLE 会剔除这 5 个分类，仅用于条目级漂移判定）
+  original_npc: { file: 'resources/data/original/npcs.json', root: 'npcs', key: 'original_npc_id', map: true },
+  original_dialog_page: { file: 'resources/data/original/npcs.json', root: 'pages', key: 'original_page_id', map: true },
+  original_map: { file: 'resources/data/original/maps.json', root: 'maps', key: 'original_map_id', map: true },
+  original_map_link: { file: 'resources/data/original/map_links.json', root: 'movement', key: 'original_movement_id' },
+  original_safe_zone: { file: 'resources/data/original/map_links.json', root: 'safe_zones', key: 'original_safezone_id' },
 };
 
 /** 条目内容哈希（键序敏感） */

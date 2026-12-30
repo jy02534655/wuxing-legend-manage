@@ -25,6 +25,12 @@ export const CATEGORIES = [
   { key: 'original_drop', name: '原版掉落', group_name: '玩法', id_prefix: 'ORIGD', key_field: 'drop_group', editor: 'drop_group', source_glob: `${R}/original/monsters.json`, sort: 13, name_field: 'monster_name', subtype_field: 'drop_set' },
   // A-1 / A-3：原版套装（root.sets 数组，key=set_id；本期只读登记，publisher 跳过写回并给 blocked 文案）
   { key: 'equip_set', name: '套装', group_name: '玩法', id_prefix: 'ESET', key_field: 'set_id', editor: 'generic', source_glob: `${R}/original/set_bonuses.json`, sort: 14, name_field: 'name', subtype_field: '' },
+  // P2 C-2：R 层只读纳管（5 个分类；只读登记，publisher.WRITABLE 剔除并给 blocked 文案）
+  { key: 'original_npc', name: '原版 NPC', group_name: 'R层只读', id_prefix: 'ONPC', key_field: 'original_npc_id', editor: 'generic', source_glob: `${R}/original/npcs.json`, sort: 15, name_field: 'display_name', subtype_field: 'category' },
+  { key: 'original_dialog_page', name: '原版对话页', group_name: 'R层只读', id_prefix: 'OPAGE', key_field: 'original_page_id', editor: 'generic', source_glob: `${R}/original/npcs.json`, sort: 16, name_field: 'name', subtype_field: 'dialog_type' },
+  { key: 'original_map', name: '原版地图', group_name: 'R层只读', id_prefix: 'OMAP', key_field: 'original_map_id', editor: 'generic', source_glob: `${R}/original/maps.json`, sort: 17, name_field: 'display_name', subtype_field: '' },
+  { key: 'original_map_link', name: '原版地图连接', group_name: 'R层只读', id_prefix: 'OLINK', key_field: 'original_movement_id', editor: 'generic', source_glob: `${R}/original/map_links.json`, sort: 18, name_field: 'name', subtype_field: '' },
+  { key: 'original_safe_zone', name: '原版安全区', group_name: 'R层只读', id_prefix: 'OSAFE', key_field: 'original_safezone_id', editor: 'generic', source_glob: `${R}/original/map_links.json`, sort: 19, name_field: 'name', subtype_field: 'start_class' },
   { key: 'card', name: '卡牌', group_name: '玩法', id_prefix: 'CARD', key_field: 'card_id', editor: 'card', source_glob: `${R}/cards/cards.json`, sort: 20, name_field: 'name', subtype_field: 'quality' },
   { key: 'quest', name: '任务', group_name: '玩法', id_prefix: 'QUEST', key_field: 'quest_id', editor: 'quest', source_glob: `${R}/quests/quests.json`, sort: 30, name_field: 'title_key', subtype_field: 'quest_type' },
   { key: 'npc', name: 'NPC', group_name: '素材', id_prefix: 'NPC', key_field: 'npc_id', editor: 'generic', source_glob: `${R}/npcs/npcs.json`, sort: 40, name_field: 'display_name', subtype_field: 'category' },
@@ -164,6 +170,44 @@ const LOADERS = {
     return {
       entries: sets.filter((e) => e && typeof e === 'object' && e.set_id !== undefined && e.set_id !== null)
         .map((e) => makeAsset('equip_set', e.set_id, e.name, '', e, rel, h)),
+    };
+  },
+  // P2 C-2：R 层只读分类（npcs.json / maps.json / map_links.json；只读，不写回）
+  original_npc(ctx) {
+    const rel = `${R}/original/npcs.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);
+    const rows = raw.npcs || {};
+    return {
+      entries: Object.entries(rows).map(([k, e]) => makeAsset('original_npc', e.original_npc_id ?? k, e.display_name, e.category, e, rel, h)),
+    };
+  },
+  original_dialog_page(ctx) {
+    const rel = `${R}/original/npcs.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);
+    const rows = raw.pages || {};
+    return {
+      entries: Object.entries(rows).map(([k, e]) => makeAsset('original_dialog_page', e.original_page_id ?? k, e.name, e.dialog_type, e, rel, h)),
+    };
+  },
+  original_map(ctx) {
+    const rel = `${R}/original/maps.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);
+    const rows = raw.maps || {};
+    return {
+      entries: Object.entries(rows).map(([k, e]) => makeAsset('original_map', e.original_map_id ?? k, e.display_name, '', e, rel, h)),
+    };
+  },
+  original_map_link(ctx) {
+    const rel = `${R}/original/map_links.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);
+    const rows = Array.isArray(raw.movement) ? raw.movement : [];
+    return {
+      entries: rows.filter((e) => e && e.original_movement_id !== undefined && e.original_movement_id !== null)
+        .map((e) => makeAsset('original_map_link', e.original_movement_id, e.name, '', e, rel, h)),
+    };
+  },
+  original_safe_zone(ctx) {
+    const rel = `${R}/original/map_links.json`; const raw = readJson(ctx.projectPath, rel); const h = fileHash(ctx.projectPath, rel);
+    const rows = Array.isArray(raw.safe_zones) ? raw.safe_zones : [];
+    return {
+      entries: rows.filter((e) => e && e.original_safezone_id !== undefined && e.original_safezone_id !== null)
+        .map((e) => makeAsset('original_safe_zone', e.original_safezone_id, e.name, e.start_class, e, rel, h)),
     };
   },
   card(ctx) {
