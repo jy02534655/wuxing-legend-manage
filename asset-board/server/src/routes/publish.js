@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { withProject, badRequest, findProject, resolveProject } from './_ctx.js';
 import { getDb } from '../core/db.js';
-import { computePublishDiff, publish, listPublishJobs, rollbackPublish } from '../core/publisher.js';
+import { computePublishDiff, publish, listPublishJobs, rollbackPublish, getCachedFileProbe } from '../core/publisher.js';
 import { runRegression } from '../core/regression.js';
 // AB-PLAN-32（N-1）：复用格式指纹口径（缩进 / 换行 / 尾换行 / BOM），只读探测，不改 publisher.js
 import { detectFingerprint, describeFingerprint } from '../core/formatFingerprint.js';
@@ -49,8 +49,9 @@ export function probeFileFingerprint(projectPath, relPath) {
 }
 
 // 单文件展示对象：path + 真实指纹（或 null + 原因）+ 去掉 data 的 changes
+// AB-057：优先复用 diff 阶段已读源文件内容算出的指纹（文件 mtime/size 一致才复用），否则回退实时探测
 function fileDisplay(f, project) {
-  const probe = probeFileFingerprint(project && project.path, f && f.path);
+  const probe = getCachedFileProbe(project && project.path, f && f.path) || probeFileFingerprint(project && project.path, f && f.path);
   return {
     path: f.path,
     fingerprint: probe.fingerprint,
@@ -58,6 +59,32 @@ function fileDisplay(f, project) {
     fingerprint_reason: probe.fingerprint_reason,
     changes: (f.changes || []).map(({ data, ...rest }) => rest),
   };
+}
+
+// AB-057：blocked 汇总（全局 diff 默认按分类聚合，控制响应体积 ≤200KB）；分类/资产 scope 保留完整明细
+function parseBlockedInt(raw, fallback, max) {
+  if (raw === undefined || raw === null) return fallback;
+  const s = Array.isArray(raw) ? String(raw[raw.length - 1]) : String(raw);
+  if (s.trim() === '') return fallback;
+  const n = Number(s.trim());
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(1, Math.min(max, Math.floor(n)));
+}
+
+function summarizeBlocked(blocked) {
+  const map = new Map();
+  for (const b of blocked) {
+    const cat = String((b && b.category) || 'unknown');
+    if (!map.has(cat)) map.set(cat, { category: cat, count: 0, reasons: [], items: [] });
+    const g = map.get(cat);
+    g.count += 1;
+    const reason = String((b && b.reason) || '只读分类，不参与发布写回');
+    if (!g.reasons.includes(reason)) g.reasons.push(reason);
+    if (g.items.length < 3) g.items.push({ asset_id: b.asset_id, biz_key: b.biz_key, name: b.name });
+  }
+  return [...map.values()]
+    .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category))
+    .map((g) => ({ category: g.category, count: g.count, reason: g.reasons[0] || '', reasons: g.reasons, items: g.items }));
 }
 
 // 当前 scope 在台账里登记的源文件（去重、排序）：只读端点用，不调 computePublishDiff（源文件缺失也不 500）
@@ -76,7 +103,7 @@ function parseScope(req) {
   if (typeof assetIds === 'string') {
     try { assetIds = JSON.parse(assetIds); } catch { assetIds = assetIds.split(',').filter(Boolean); }
   }
-  return {
+  const scope = {
     asset_ids: Array.isArray(assetIds) ? assetIds : undefined,
     category: src.category || undefined,
     // 源文件里已被删掉的条目：默认不写回，显式确认才写回（AB-008）
@@ -85,16 +112,52 @@ function parseScope(req) {
     include_prob: src.include_prob === false || src.include_prob === 'false' || src.include_prob === '0' ? false : undefined,
     include_config: src.include_config === false || src.include_config === 'false' || src.include_config === '0' ? false : undefined,
   };
+  // AB-057：非枚举附带 query（供 forDisplay 识别 blocked_detail/page/limit），不影响 scope 签名与既有结构
+  try { Object.defineProperty(scope, '__query', { value: req.query || {}, configurable: true, enumerable: false }); } catch { /* noop */ }
+  return scope;
 }
 
 // diff 展示不返回整份 data（内部发布才用）；files[] 逐文件带源文件真实格式指纹（只读探测，异常 → null + 原因）
+// AB-057：全局 diff 的 blocked 默认按分类汇总（控制响应 ≤200KB）；分类/资产 scope 与 publish 返回保留完整明细
 function forDisplay(d, project) {
   const files = Array.isArray(d && d.files) ? d.files : [];
-  return { ...d, files: files.map((f) => fileDisplay(f, project)) };
+  const rawBlocked = Array.isArray(d && d.blocked) ? d.blocked : [];
+  const isDiff = !!(d && d.__isDiff);
+  const scope = d && d.__scope;
+  const query = (d && d.__query) || {};
+  const scoped = !isDiff || !!(scope && ((scope.asset_ids && scope.asset_ids.length) || scope.category));
+  const mode = String(query.blocked_detail || query.blocked_mode || '').toLowerCase();
+  let blocked;
+  const extra = { blocked_total: rawBlocked.length };
+  if (scoped || rawBlocked.length <= 50) {
+    blocked = rawBlocked;
+    extra.blocked_detail = 'full';
+  } else if (mode === 'full' || mode === 'paged' || query.blocked_page !== undefined || query.blocked_limit !== undefined) {
+    const limit = parseBlockedInt(query.blocked_limit, 100, 500);
+    const page = parseBlockedInt(query.blocked_page, 1, Number.MAX_SAFE_INTEGER);
+    blocked = rawBlocked.slice((page - 1) * limit, page * limit);
+    extra.blocked_detail = 'paged';
+    extra.blocked_page = page;
+    extra.blocked_limit = limit;
+    extra.blocked_has_more = page * limit < rawBlocked.length;
+  } else {
+    blocked = summarizeBlocked(rawBlocked);
+    extra.blocked_detail = 'summary';
+    extra.blocked_categories = blocked.length;
+  }
+  return { ...d, files: files.map((f) => fileDisplay(f, project)), blocked, ...extra };
 }
 
-r.post('/diff', (req, res) => withProject(req, res, (project, db) => forDisplay(computePublishDiff(project, db, parseScope(req)), project)));
-r.get('/diff', (req, res) => withProject(req, res, (project, db) => forDisplay(computePublishDiff(project, db, parseScope(req)), project)));
+r.post('/diff', (req, res) => withProject(req, res, (project, db) => {
+  const first = computePublishDiff(project, db, parseScope(req));
+  res.setHeader('X-Diff-Cache', first.__cacheHit ? 'hit' : 'miss');
+  return forDisplay(computePublishDiff(project, db, parseScope(req)), project);
+}));
+r.get('/diff', (req, res) => withProject(req, res, (project, db) => {
+  const first = computePublishDiff(project, db, parseScope(req));
+  res.setHeader('X-Diff-Cache', first.__cacheHit ? 'hit' : 'miss');
+  return forDisplay(computePublishDiff(project, db, parseScope(req)), project);
+}));
 
 // 只读：按当前 scope（asset_ids / category）列出台账登记的源文件真实格式指纹；
 // 不写盘、不触发 diff 写回路径；文件不存在 / 非文本 → fingerprint=null + fingerprint_reason（不 500、不伪造）
