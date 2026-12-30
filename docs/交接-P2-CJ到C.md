@@ -52,4 +52,4 @@
 
 - 报告：`reports/P0硬闸复跑-2026-12-30.md`；交接：`docs/交接-P2-CJ到C.md`；脚本：`asset-board/tests/gate_p0_recheck.test.mjs`（5212）。
 - 脚本经 `POST /api/scripts`（`script_55822677-2f69-48c3-b567-1295e98a571c`）+ `POST /api/links`（`link_fba4d8ec-60f6-4844-8a0a-9cbea343c18e`）关联 `AB-PLAN-104`，经 dev-board 触发 `run_c1e814c6-8201-45b9-92b0-a72b7452d61b` **passed / exit=0**（875ms，38/0）。
-- 仅 `git add` 本会话独占路径，commit message 内联带 `plan-104`。
+- 仅 `git add` 本会话独占路径，commit message 内联带 `plan-104`：主提交 `0b469e6`（3 文件；首次提交曾误带入并行会话已暂存的文件，已立即 `reset --soft` 拆分并仅保留本会话 3 文件，其他会话工作区文件未改动）。
