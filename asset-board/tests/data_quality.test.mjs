@@ -19,7 +19,7 @@ const DOCS = path.resolve(ROOT, '..', 'docs');
 const REPORTS = path.resolve(ROOT, '..', 'reports');
 const LIB_PATH = path.join(ROOT, 'web', 'src', 'lib', 'dataQuality.js');
 const SOURCE_PROJECT = process.env.TEST_PROJECT || 'E:/游戏/我的传奇';
-const PORT = Number(process.env.TEST_PORT || 5252);
+const PORT = Number(process.env.TEST_PORT || 5227);
 const BASE = `http://127.0.0.1:${PORT}`;
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'assetboard-dq-'));
 const PROJECT_PATH = path.join(DATA_DIR, 'proj');
@@ -101,16 +101,14 @@ async function main() {
 
   // B1 任务
   ok('任务 78 条，NPC 全集 217（Demo 47 + R 170）', summary.quests.total === 78 && summary.quests.npcUniverseSize === 217);
-  ok('任务 NPC 真缺失 4 处 / 2 条任务：q_bounty_wolf_fang(npc_board) 与 q_main_01_01(npc_guard)',
-    summary.quests.danglingCount === 4 && summary.quests.affectedQuestCount === 2
-    && eq(summary.quests.affectedQuestIds, ['q_bounty_wolf_fang', 'q_main_01_01'])
-    && summary.quests.danglingRefs.filter((r) => r.npc_id === 'npc_board').length === 2
-    && summary.quests.danglingRefs.filter((r) => r.npc_id === 'npc_guard').length === 2
-    && summary.quests.danglingRefs.every((r) => r.field === 'giver_npc' || r.field === 'turn_in_npc'));
-  const qBoard = summary.quests.danglingRefs.find((r) => r.quest_id === 'q_bounty_wolf_fang');
-  const qGuard = summary.quests.danglingRefs.find((r) => r.quest_id === 'q_main_01_01');
-  ok('建议修复值：npc_board→npc_town_notice_board；npc_guard→npc_town_guard_01',
-    qBoard.suggested_npc === 'npc_town_notice_board' && qGuard.suggested_npc === 'npc_town_guard_01');
+  ok('任务 NPC 引用缺失 0 处（原 4 处已由任务修复：q_bounty_wolf_fang / q_main_01_01）',
+    summary.quests.danglingCount === 0 && summary.quests.affectedQuestCount === 0
+    && eq(summary.quests.affectedQuestIds, []));
+  const qBoard = raw.quests.entries.find((q) => q.quest_id === 'q_bounty_wolf_fang');
+  const qGuard = raw.quests.entries.find((q) => q.quest_id === 'q_main_01_01');
+  ok('任务 NPC 引用已修正：q_bounty_wolf_fang→npc_town_notice_board；q_main_01_01→npc_town_guard_square',
+    qBoard && qBoard.giver_npc === 'npc_town_notice_board' && qBoard.turn_in_npc === 'npc_town_notice_board'
+    && qGuard && qGuard.giver_npc === 'npc_town_guard_square' && qGuard.turn_in_npc === 'npc_town_guard_square');
 
   // B2 逐怪掉落
   const dr = summary.originalDrops;
@@ -131,14 +129,18 @@ async function main() {
   ok('最大重复组：349#0 original_1088 chance=1 amount=25 part_only ×47',
     dr.exactTop[0].signature === '349#0#1088#1#25#true#true#false' && dr.exactTop[0].count === 47);
 
-  // B3 meta 漂移
+  // B3 meta 漂移（AB-062 / AB-PLAN-89 新基线：漂移=0 守卫）
   const mm = summary.monsterMeta;
-  ok('meta 漂移：part_only 声明 1049 vs 实际 1040（-9）；drop_row_count 14755 对齐',
-    mm.declaredPartOnly === 1049 && mm.actualPartOnly === 1040 && mm.partOnlyDrift === -9 && mm.declaredDropRowCount === 14755 && mm.actualDropRowCount === 14755);
-  ok('meta 漂移：missing_drop_item_refs 1240 项中 49 项不是有效原版道具编号；实际从未掉落 408',
-    mm.declaredMissingDropRefs === 1240 && mm.missingDropRefsNotInItems === 49 && mm.actualNeverDroppedCount === 408);
-  ok('meta 漂移：without_stats 声明独有 5 项 / 实测独有 10 项；missing_health 声明独有 5 项',
-    mm.withoutStatsDrift.declaredOnly.length === 5 && mm.withoutStatsDrift.actualOnly.length === 10 && mm.missingHealthDrift.declaredOnly.length === 5);
+  const monsterDropSum = Object.values(raw.originalMonsters.monsters).reduce((s, m) => s + (m.drop_row_count || 0), 0);
+  const dropsWithoutMonster = raw.originalMonsters.drops.filter((d) => !raw.originalMonsters.monsters[String(d.original_monster_id)]).length;
+  ok('meta 漂移：part_only 声明 1040 vs 实际 1040（0）；逐怪 drop_row_count 合计 14754 对齐 drops 14754，孤儿掉落行 0；declared/actual 对齐',
+    mm.declaredPartOnly === 1040 && mm.actualPartOnly === 1040 && mm.partOnlyDrift === 0
+    && monsterDropSum === 14754 && raw.originalMonsters.drops.length === 14754 && dropsWithoutMonster === 0
+    && mm.declaredDropRowCount === mm.actualDropRowCount);
+  ok('meta 漂移：missing_drop_item_refs 1191 项全部为有效原版道具编号（越界 0）；实际从未掉落 408',
+    mm.declaredMissingDropRefs === 1191 && mm.missingDropRefsNotInItems === 0 && mm.actualNeverDroppedCount === 408);
+  ok('meta 漂移：without_stats 声明独有 5 项 / 实测独有 10 项；missing_health 声明独有 0 项',
+    mm.withoutStatsDrift.declaredOnly.length === 5 && mm.withoutStatsDrift.actualOnly.length === 10 && mm.missingHealthDrift.declaredOnly.length === 0);
 
   // B4 套装
   const sb = summary.setBonuses;
@@ -194,12 +196,11 @@ async function main() {
 
   // B9 公共掉落表（独立统计，不与逐怪掉落混算）
   const pd = summary.publicDrops;
-  ok('公共掉落表 11 表 / 134 条，独立于逐怪掉落 14754 行（不混算）',
-    pd.tableCount === 11 && pd.rowCount === 134 && summary.counts.perMonsterDropRows === 14754 && summary.counts.publicDropRows === 134);
+  ok('公共掉落表 11 表 / 133 条（AB-052 合并重复后），独立于逐怪掉落 14754 行（不混算）',
+    pd.tableCount === 11 && pd.rowCount === 133 && summary.counts.perMonsterDropRows === 14754 && summary.counts.publicDropRows === 133);
   ok('公共掉落表 item/weight/qty 异常均为 0', pd.badItemCount === 0 && pd.badWeightCount === 0 && pd.badQtyCount === 0);
-  ok('公共掉落重复 1 组：boss_dragon_guard:crystal_sword ×2 权重 15+10=25',
-    pd.duplicateGroupCount === 1 && pd.duplicates[0].biz_key === 'boss_dragon_guard:crystal_sword'
-    && eq(pd.duplicates[0].weights, [15, 10]) && pd.duplicates[0].combinedWeight === 25);
+  ok('公共掉落重复 0 组（AB-052 已合并 boss_dragon_guard:crystal_sword）',
+    pd.duplicateGroupCount === 0 && eq(pd.duplicates, []));
 
   // B10 分类清单
   const realIds = ['quest_npc_dangling', 'drop_exact_duplicates', 'monster_stat_gaps', 'monster_meta_drift', 'npc_chain_unreachable', 'demo_orphan_shop', 'public_drop_duplicate'];
@@ -247,11 +248,10 @@ async function main() {
 
     const val = await j('GET', `/api/validate?project=${pid}&severity=error`);
     const issues = (val.data && val.data.issues) || [];
-    ok('临时项目校验 summary.error=4（仅任务 NPC 引用缺失）', val.success === true && val.data.summary.error === 4, JSON.stringify(val.data && val.data.summary));
-    ok('4 条 error 全为 quest dangling_ref giver_npc/turn_in_npc（q_bounty_wolf_fang、q_main_01_01）',
-      issues.length === 4 && issues.every((i) => i.category === 'quest' && i.code === 'dangling_ref'
-        && (i.field === 'giver_npc' || i.field === 'turn_in_npc') && ['q_bounty_wolf_fang', 'q_main_01_01'].includes(i.biz_key)),
-      JSON.stringify(issues.slice(0, 5)));
+    ok('临时项目校验 summary.error=0（任务 NPC 引用已修复，仅剩 warn missing_media）',
+      val.success === true && val.data.summary.error === 0 && issues.length === 0, JSON.stringify(val.data && val.data.summary));
+    ok('任务 NPC 引用缺失 0 处（q_bounty_wolf_fang / q_main_01_01 已修正）',
+      issues.filter((i) => i.category === 'quest' && i.code === 'dangling_ref').length === 0);
     const allVal = await j('GET', `/api/validate?project=${pid}&limit=500`);
     const shopDangling = ((allVal.data && allVal.data.issues) || []).filter((i) => i.category === 'shop' && i.code === 'dangling_ref');
     ok('校验器不把 Demo 商店 33 个 original_<N> 库存误报为 dangling_ref（shop dangling=0）', shopDangling.length === 0);
@@ -262,7 +262,7 @@ async function main() {
     ok('临时项目可定位 q_bounty_wolf_fang 任务资产', !!qAsset);
     if (qAsset) {
       const detail = await j('GET', `/api/assets/${qAsset.id}?project=${pid}`);
-      const data = { ...detail.data.data, giver_npc: 'npc_town_notice_board', turn_in_npc: 'npc_town_notice_board' };
+      const data = { ...detail.data.data, rewards: { ...(detail.data.data.rewards || {}), gold: 61 } };
       const put = await j('PUT', `/api/assets/${qAsset.id}?project=${pid}`, { data });
       ok('临时项目保存任务草稿成功（仅改临时副本库，不写真实文件）', put.success === true, JSON.stringify(put).slice(0, 200));
       const diff = await j('POST', `/api/publish/diff?project=${pid}`, { asset_ids: [qAsset.id], include_prob: false, include_config: false });
@@ -271,10 +271,10 @@ async function main() {
         diff.status === 200 && diff.success === true && !!f && f.path === 'resources/data/quests/quests.json', JSON.stringify(diff).slice(0, 300));
       ok('任务文件格式指纹 = 2sp / LF / 尾换行有 / 无 BOM（两步发布需保持）',
         !!f && eq(f.fingerprint, { indent: '  ', eol: '\n', trailingNewline: true, bom: false }), JSON.stringify(f && f.fingerprint));
-      ok('diff 含 giver_npc / turn_in_npc 两处变化', !!f && JSON.stringify(f.changes || f.diff || diff.data).includes('giver_npc')
-        && JSON.stringify(f.changes || f.diff || diff.data).includes('turn_in_npc'));
+      ok('diff 含 rewards.gold 60→61 变化', !!f && JSON.stringify(f.changes || f.diff || diff.data).includes('gold')
+        && JSON.stringify(f.changes || f.diff || diff.data).includes('61'));
       const val2 = await j('GET', `/api/validate?project=${pid}&severity=error`);
-      ok('草稿生效后临时项目 error 由 4 降为 2（仅剩 npc_guard）', val2.success === true && val2.data.summary.error === 2,
+      ok('草稿生效后临时项目 error 仍为 0（草稿仅改动临时副本库）', val2.success === true && val2.data.summary.error === 0,
         JSON.stringify(val2.data && val2.data.summary));
     }
   } finally {
@@ -286,8 +286,12 @@ async function main() {
   const afterHashes = Object.fromEntries(REL_FILES.map((rel) => [rel, sha(path.join(SOURCE_PROJECT, rel))]));
   ok('真实游戏仓 9 个关键源文件运行前后 sha256 完全一致（未改源）', eq(beforeHashes, afterHashes));
   const liveVal = await fetch('http://127.0.0.1:5280/api/validate').then((r) => r.json()).catch(() => null);
-  ok('5280 真实库校验仍为 summary.error=4（未编译/未点最终发布）', !!liveVal && liveVal.success === true && liveVal.data.summary.error === 4,
-    liveVal ? JSON.stringify(liveVal.data && liveVal.data.summary) : 'unreachable');
+  if (liveVal) {
+    ok('5280 真实库校验 summary.error=0（未编译/未点最终发布）', liveVal.success === true && liveVal.data.summary.error === 0,
+      JSON.stringify(liveVal.data && liveVal.data.summary));
+  } else {
+    console.log('  - 5280 未运行（由 C 集成会话管理，本脚本不重启 5280）：跳过活服务只读校验；只读保护已由运行前后 9 文件 sha256 覆盖');
+  }
 
   try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* noop */ }
   console.log(`\n[dq] pass=${pass} fail=${fail}`);
