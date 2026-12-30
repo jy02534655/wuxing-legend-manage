@@ -62,4 +62,4 @@ node asset-board/tests/c_integration_recheck.test.mjs
   - test_run：`run_69934ded-fec9-43b8-aa56-01e3b7b3e397` = `passed` / exit_code=0（2026-12-30T14:28:18Z，耗时 255ms）
 - 本次实测（5280 不可达）：通过 28 / 失败 0 / 跳过 22，静态/文档/对齐核对通过，22 项活服务检查全部 `SKIP=live_service_unready`；`ALIGN-303` / `ALIGN-121` 输出 `PENDING`（owner=C/BH），未写成通过；详见报告 §5。
 - 计划：`AB-PLAN-111` 经 `PUT /api/plans/plan_28d59cc0-0d0b-4f45-a216-c3d015e9a0f1` 置 `done`，checklist 3/3 勾选，`test_run_total=1 / test_passed_total=1`。`A217` 保持「待验证」由 C/最终收口按证据回填（本会话不自我认证验收状态）。
-- 提交：仅 `git add` 本会话独占路径 `asset-board/tests/c_integration_recheck.test.mjs`、`reports/C集成后活服务复验剧本-2026-12-30.md`、`docs/交接-P2-CQ到C.md`，commit message 内联带 `plan-111`（并引用 `AB-PLAN-111` / `AB-REQ-115` / `A217` / `CJ-P0-68`）。
+- 提交：仅 `git add` 本会话独占路径 `asset-board/tests/c_integration_recheck.test.mjs`、`reports/C集成后活服务复验剧本-2026-12-30.md`、`docs/交接-P2-CQ到C.md`，主提交 `e8f406c`（commit message 内联带 `plan-111`，并引用 `AB-PLAN-111` / `AB-REQ-115` / `A217` / `CJ-P0-68`）；本行由交接回填提交补记哈希。
