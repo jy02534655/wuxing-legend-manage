@@ -17,90 +17,114 @@
       </el-card>
     </el-col>
     <el-col :span="17">
-      <el-card shadow="never">
-        <template #header>
-          <div class="hd">
-            <span v-if="detail">{{ detail.table_key }} · {{ detail.kind }} · roll_count={{ detail.roll_count }}<span v-if="detail.chance !== null && detail.chance !== undefined"> · chance={{ detail.chance }}</span></span>
-            <span v-else>选择左侧概率表</span>
-            <div class="row" style="margin-left: auto">
-              <el-button v-if="detail" size="small" @click="exportCsv">导出当前表 CSV</el-button>
-              <el-button v-if="detail" type="primary" size="small" @click="openAdd">新增条目</el-button>
-            </div>
-          </div>
-        </template>
-        <div v-if="detail">
-          <div class="row summary-row">
-            <el-tag size="small" type="info">条目 {{ detail.entries.length }}</el-tag>
-            <el-tag size="small" type="info">权重合计 {{ weightTotal }}</el-tag>
-            <el-tag size="small" type="success">概率合计 {{ formatPercent(percentTotal) }}</el-tag>
-            <span class="hint">概率按整池权重归一（后端 /api/prob-tables 的 probability/prob 字段；不按 cond 分组）</span>
-          </div>
-          <el-table :data="detail.entries" size="small" max-height="460">
-            <el-table-column label="目标" min-width="170">
-              <template #default="{ row }">
-                <el-link v-if="row.target_category === 'item'" type="primary" @click="goTarget(row)">{{ row.target_key }}</el-link>
-                <span v-else>{{ row.target_category }} : {{ row.target_key }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="weight" label="权重" width="64" />
-            <el-table-column label="权重条 / 占比" width="190">
-              <template #default="{ row }">
-                <div class="weight-cell">
-                  <div class="weight-bar"><span class="weight-fill" :style="{ width: Math.min(100, entryPercent(row, weightTotal)) + '%' }" /></div>
-                  <b class="pct">{{ formatPercent(entryPercent(row, weightTotal)) }}</b>
+      <el-tabs v-model="activeView" class="prob-tabs">
+        <el-tab-pane label="概率表" name="table">
+          <el-card shadow="never">
+            <template #header>
+              <div class="hd">
+                <span v-if="detail">{{ detail.table_key }} · {{ detail.kind }} · roll_count={{ detail.roll_count }}<span v-if="detail.chance !== null && detail.chance !== undefined"> · chance={{ detail.chance }}</span></span>
+                <span v-else>选择左侧概率表</span>
+                <div class="row" style="margin-left: auto">
+                  <el-button v-if="detail" size="small" @click="exportCsv">导出当前表 CSV</el-button>
+                  <el-button v-if="detail" type="primary" size="small" @click="openAdd">新增条目</el-button>
                 </div>
-              </template>
-            </el-table-column>
-            <el-table-column label="数量" width="72">
-              <template #default="{ row }">{{ row.min_qty }}–{{ row.max_qty }}</template>
-            </el-table-column>
-            <el-table-column label="条件区间" min-width="150">
-              <template #default="{ row }">{{ formatCond(row.cond) }}</template>
-            </el-table-column>
-            <el-table-column label="概率" width="86">
-              <template #default="{ row }">{{ formatPercent(entryPercent(row, weightTotal)) }}</template>
-            </el-table-column>
-            <el-table-column label="期望数量" width="84">
-              <template #default="{ row }">{{ row.expected }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="110">
-              <template #default="{ row }">
-                <el-button link type="primary" size="small" @click="openEdit(row)">修改</el-button>
-                <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          <div class="hint">改完到「系统 → 发布回写」确认 diff：掉落表写回 drops.json（可回滚），卡池随 card_pools.json。</div>
-        </div>
-        <el-empty v-else description="选择左侧一张表查看条目与概率" />
-      </el-card>
-
-      <el-card shadow="never" style="margin-top: 12px">
-        <template #header>反查：某个物品 / 卡牌出现在哪些表里</template>
-        <div class="row">
-          <el-select v-model="revCategory" style="width: 100px">
-            <el-option label="物品" value="item" />
-            <el-option label="卡牌" value="card" />
-          </el-select>
-          <el-input v-model="revKey" placeholder="物品 / 卡牌 key，如 iron_sword" style="width: 240px" clearable @keyup.enter="reverse" />
-          <el-button @click="reverse">反查</el-button>
-          <span class="hint" v-if="revDone">命中 {{ revRows.length }} 张表</span>
-        </div>
-        <el-table v-if="revRows.length" :data="revRows" size="small" style="margin-top: 8px">
-          <el-table-column label="概率表" prop="table_key" min-width="150" />
-          <el-table-column prop="kind" label="类型" width="100" />
-          <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
-          <el-table-column prop="weight" label="权重" width="70" />
-          <el-table-column label="数量" width="80">
-            <template #default="{ row }">{{ row.min_qty }}–{{ row.max_qty }}</template>
-          </el-table-column>
-          <el-table-column label="" width="80">
-            <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="pickKey(row.table_key)">查看</el-button>
+              </div>
             </template>
-          </el-table-column>
-        </el-table>
-      </el-card>
+            <div v-if="detail">
+              <div class="row summary-row">
+                <el-tag size="small" type="info">条目 {{ detail.entries.length }}</el-tag>
+                <el-tag size="small" type="info">权重合计 {{ weightTotal }}</el-tag>
+                <el-tag size="small" type="success">概率合计 {{ formatPercent(percentTotal) }}</el-tag>
+                <span class="hint">概率按整池权重归一（后端 /api/prob-tables 的 probability/prob 字段；不按 cond 分组）</span>
+              </div>
+              <el-table :data="detail.entries" size="small" max-height="460">
+                <el-table-column label="目标" min-width="230">
+                  <template #default="{ row }">
+                    <el-link v-if="row.target_category === 'item'" type="primary" @click="goTarget(row)">{{ row.target_key }}</el-link>
+                    <span v-else>{{ row.target_category }} : {{ row.target_key }}</span>
+                    <el-button link type="warning" size="small" @click="jumpReverse(row)">反查</el-button>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="weight" label="权重" width="64" />
+                <el-table-column label="权重条 / 占比" width="190">
+                  <template #default="{ row }">
+                    <div class="weight-cell">
+                      <div class="weight-bar"><span class="weight-fill" :style="{ width: Math.min(100, entryPercent(row, weightTotal)) + '%' }" /></div>
+                      <b class="pct">{{ formatPercent(entryPercent(row, weightTotal)) }}</b>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="数量" width="72">
+                  <template #default="{ row }">{{ row.min_qty }}–{{ row.max_qty }}</template>
+                </el-table-column>
+                <el-table-column label="条件区间" min-width="150">
+                  <template #default="{ row }">{{ formatCond(row.cond) }}</template>
+                </el-table-column>
+                <el-table-column label="概率" width="86">
+                  <template #default="{ row }">{{ formatPercent(entryPercent(row, weightTotal)) }}</template>
+                </el-table-column>
+                <el-table-column label="期望数量" width="84">
+                  <template #default="{ row }">{{ row.expected }}</template>
+                </el-table-column>
+                <el-table-column label="操作" width="110">
+                  <template #default="{ row }">
+                    <el-button link type="primary" size="small" @click="openEdit(row)">修改</el-button>
+                    <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <div class="hint">改完到「系统 → 发布回写」确认 diff：掉落表写回 drops.json（可回滚），卡池随 card_pools.json。</div>
+            </div>
+            <el-empty v-else description="选择左侧一张表查看条目与概率" />
+          </el-card>
+
+          <el-card shadow="never" style="margin-top: 12px">
+            <template #header>反查：某个物品 / 卡牌出现在哪些表里</template>
+            <div class="row">
+              <el-select v-model="revCategory" style="width: 100px">
+                <el-option label="物品" value="item" />
+                <el-option label="卡牌" value="card" />
+              </el-select>
+              <el-input v-model="revKey" placeholder="物品 / 卡牌 key，如 iron_sword" style="width: 240px" clearable @keyup.enter="reverse" />
+              <el-button @click="reverse">反查</el-button>
+              <span class="hint" v-if="revDone">命中 {{ revRows.length }} 张表</span>
+            </div>
+            <el-table v-if="revRows.length" :data="revRows" size="small" style="margin-top: 8px">
+              <el-table-column label="概率表" prop="table_key" min-width="150" />
+              <el-table-column prop="kind" label="类型" width="100" />
+              <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
+              <el-table-column prop="weight" label="权重" width="70" />
+              <el-table-column label="数量" width="80">
+                <template #default="{ row }">{{ row.min_qty }}–{{ row.max_qty }}</template>
+              </el-table-column>
+              <el-table-column label="" width="80">
+                <template #default="{ row }">
+                  <el-button link type="primary" size="small" @click="pickKey(row.table_key)">查看</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-card>
+        </el-tab-pane>
+
+        <!-- AB-PLAN-49（会话 AE）：统一爆率反查（逐怪掉落 + 公共表双路径，不混算） -->
+        <el-tab-pane label="反查" name="reverse">
+          <el-card shadow="never">
+            <template #header>
+              <div class="hd">
+                <b>反查：怪物 / 物品 跨两条掉落路径</b>
+                <span class="hint">逐怪掉落（original/monsters.json）与公共表（drops/drops.json）分组展示，掉率不混算</span>
+              </div>
+            </template>
+            <DropReversePanel
+              ref="reverseRef"
+              :initial-query="revPrefill"
+              :initial-mode="revMode"
+              @open-table="onOpenTable"
+              @open-detail="onOpenDetail"
+            />
+          </el-card>
+        </el-tab-pane>
+      </el-tabs>
     </el-col>
 
     <el-dialog v-model="dlgOpen" :title="dlg.id ? '修改条目' : '新增条目'" width="520px">
@@ -134,10 +158,11 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
+import DropReversePanel from '../components/DropReversePanel.vue';
 
 // <pure-helpers>
 function totalWeightOf(entries) {
@@ -247,6 +272,12 @@ const revRows = ref([]);
 const revDone = ref(false);
 const tableQuery = ref('');
 
+// AB-PLAN-49（会话 AE）：反查页签状态与跳转
+const activeView = ref('table');
+const revPrefill = ref('');
+const revMode = ref('item');
+const reverseRef = ref(null);
+
 const targetOptions = computed(() => (dlg.target_category === 'card' ? cardOpts.value : itemOpts.value));
 const filteredTables = computed(() => filterTables(tables.value, tableQuery.value));
 const weightTotal = computed(() => totalWeightOf(detail.value ? detail.value.entries : []));
@@ -265,6 +296,30 @@ async function pickKey(key) {
 
 function goTarget(row) {
   router.push({ path: '/items', query: { q: row.target_key } });
+}
+
+// 从概率表行一键跳反查（切到「反查」页签并按目标 key 反查）
+function jumpReverse(row) {
+  activeView.value = 'reverse';
+  nextTick(() => {
+    const p = reverseRef.value;
+    if (p && typeof p.setQuery === 'function') p.setQuery(row.target_key, 'item');
+    else { revPrefill.value = row.target_key; revMode.value = 'item'; }
+  });
+}
+
+// 反查结果 → 概率表（复用既有 ?table= 深链）
+function onOpenTable(tableKey) {
+  activeView.value = 'table';
+  pickKey(tableKey);
+  router.replace({ path: '/system/prob', query: { ...route.query, table: tableKey } }).catch(() => {});
+}
+
+// 反查结果 → 怪物 / 道具详情（复用既有 ?detail= 深链）
+function onOpenDetail(payload) {
+  if (!payload || !payload.uid) return;
+  if (payload.kind === 'monster') router.push({ path: '/monsters', query: { detail: payload.uid } });
+  else router.push({ path: '/items', query: { detail: payload.uid } });
 }
 
 function exportCsv() {
@@ -358,4 +413,5 @@ watch(() => route.query.table, pickByQuery);
 .weight-bar { flex: 1; height: 8px; border-radius: 4px; background: var(--el-fill-color); overflow: hidden; min-width: 70px; }
 .weight-fill { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--el-color-primary), var(--el-color-success)); }
 .pct { font-size: 12px; min-width: 42px; text-align: right; }
+.prob-tabs :deep(.el-tabs__header) { margin-bottom: 6px; }
 </style>
