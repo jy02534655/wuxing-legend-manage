@@ -2,6 +2,12 @@
 .box-agent/
 .dev-board/
 
+# 本地会话工具产物（会话 BB / AB-PLAN-70 补充）
+.loomy-skill-*/
+.loomy-browser-downloads/
+.workbuddy-ai/
+*.lnk
+
 # 运行时产物（后续 P0 工程化时使用）
 node_modules/
 *.log
