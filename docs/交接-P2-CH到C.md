@@ -60,5 +60,5 @@
 
 ## 6. 提交
 
-- 主提交：`plan-102/BY-E2E`（见 `git log --oneline -3`，提交哈希在下方回填）。
-- 回填：主提交哈希待提交后回填。
+- 主提交：`a854b9d` — `fix(item): plan-102/BY-E2E 药品详情弹窗异步空值守卫与全站异步守卫审计（AB-PLAN-102 / AB-REQ-106 / A208 / bug_bf4b75b2）`（4 files changed：`ItemDetailPanel.vue`、`tests/async_guard_audit.test.mjs`、审计报告、本交接）。
+- 回填提交：本交接文档哈希回填（`docs(handoff): plan-102 CH 交接回填提交哈希 a854b9d`）。
