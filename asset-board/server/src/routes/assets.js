@@ -7,6 +7,10 @@ import { resolvePreview, statsOf, getEditorModel } from '../core/mir3.js';
 import { getImpact, cascadeRename } from '../core/publisher.js';
 import { rebuildRelations, rewriteReferences, monsterKind } from '../core/relations.js';
 import { validateDialogueEntries } from '../core/npcDialogue.js';
+import {
+  acquireWriteLock, releaseWriteLock, expectedHashOf, verifyExpectedHash, assetVersionHash, nextUpdatedAt,
+  idempotencyKeyOf, beginIdempotent, completeIdempotent, abortIdempotent, conflictPayload,
+} from '../core/writeLock.js';
 
 const r = express.Router();
 const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -229,54 +233,98 @@ r.post('/', (req, res) => withProject(req, res, (project, db) => {
 }));
 
 r.put('/:id', (req, res) => withProject(req, res, (project, db) => {
-  const a = db.prepare('SELECT * FROM asset WHERE project_id = ? AND id = ?').get(project.id, req.params.id);
-  if (!a) return undefined;
-  const body = req.body || {};
-  const cat = db.prepare('SELECT * FROM category_def WHERE key = ?').get(a.category);
-  const schema = cat ? compileSchema(a.category, cat.schema_json) : [];
-  let data = body.data !== undefined ? body.data : JSON.parse(a.data || '{}');
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) return badRequest(res, [{ field: 'data', message: 'data 必须是对象' }]);
-
-  // 改名（biz_key）影响分析（模块 E）
-  let newKey = a.biz_key;
-  if (body.biz_key !== undefined && String(body.biz_key) !== a.biz_key) {
-    newKey = String(body.biz_key);
-    if (!newKey) return badRequest(res, [{ field: 'biz_key', message: '业务主键不能为空' }]);
-    // 怪物按 kind 聚合引用：改名会改变 kind 时无法自动同步 → 明确拒绝并说明（AB-018）
-    if (a.category === 'monster' && monsterKind(a.biz_key) !== monsterKind(newKey)) {
-      return res.status(409).json({
-        success: false,
-        errors: [{ field: 'biz_key', message: `改主键会改变刷怪 kind（${monsterKind(a.biz_key)} → ${monsterKind(newKey)}）：地图刷怪区 pool[].kind 与任务击杀目标按 kind 聚合引用，无法自动同步；请保持 kind 不变，或先手动调整引用` }],
-        impact: getImpact(project, db, a),
-      });
-    }
-    const impact = getImpact(project, db, a);
-    if (impact.total > 0 && !body.cascade) {
-      return res.status(409).json({ success: false, errors: [{ field: 'biz_key', message: `改主键会影响 ${impact.total} 处引用，需确认同步更新（cascade=true）` }], impact });
-    }
-    if (impact.total > 0) {
-      try {
-        const cascaded = cascadeRename(project, db, a, newKey);
-        logChange(db, project.id, 'asset', a.id, 'rename_cascade', { from: a.biz_key, to: newKey, cascaded }, 'user');
-      } catch (e) {
-        // 该分类不支持自动级联 → 明确拒绝并说明原因，不静默断链（AB-018）
-        if (e && e.code === 'cascade_unsupported') {
-          return res.status(409).json({ success: false, errors: [{ field: 'biz_key', message: e.message }], impact });
-        }
+  const assetId = req.params.id;
+  const scope = `asset:${assetId}`;
+  // AB-PLAN-87：同资产草稿写进程内互斥（显式 409）；finally 保证异常也释放
+  let lock = null;
+  try {
+    lock = acquireWriteLock(project, scope, { owner: `PUT /api/assets/${assetId}`, ttlMs: 30000 });
+  } catch (e) {
+    if (e && e.status === 409) { res.status(409).json(conflictPayload(e)); return; }
+    throw e;
+  }
+  let idemToken = null;
+  let idemDone = false;
+  try {
+    const body = req.body || {};
+    const idemKey = idempotencyKeyOf(req);
+    if (idemKey) {
+      try { idemToken = beginIdempotent(project, scope, idemKey, { method: 'PUT', asset_id: assetId, body }); }
+      catch (e) {
+        if (e && e.status === 409) { res.status(409).json(conflictPayload(e)); return; }
         throw e;
       }
+      if (idemToken.replay) return idemToken.result;
     }
-  }
+    const a = db.prepare('SELECT * FROM asset WHERE project_id = ? AND id = ?').get(project.id, assetId);
+    if (!a) return undefined;
+    // AB-PLAN-87：可选 expected_hash 乐观并发校验（陈旧写 409 且不覆盖任何字段/不写变更日志）
+    const expected = expectedHashOf(req);
+    if (expected !== undefined) {
+      const chk = verifyExpectedHash(a, expected);
+      if (!chk.ok) {
+        res.status(409).json({
+          success: false, code: 'stale_write',
+          errors: [{ field: 'expected_hash', message: chk.message }],
+          current_updated_at: a.updated_at || null,
+          current_source_hash: a.source_hash || '',
+          current_version: assetVersionHash(a),
+        });
+        return;
+      }
+    }
+    const cat = db.prepare('SELECT * FROM category_def WHERE key = ?').get(a.category);
+    const schema = cat ? compileSchema(a.category, cat.schema_json) : [];
+    let data = body.data !== undefined ? body.data : JSON.parse(a.data || '{}');
+    if (typeof data !== 'object' || data === null || Array.isArray(data)) return badRequest(res, [{ field: 'data', message: 'data 必须是对象' }]);
 
-  const errors = [...validateAssetData(data, schema, { mode: 'write' }), ...validationExtras(project, db, a.category, data, newKey)];
-  if (errors.some((e) => e.severity === 'error')) return res.status(400).json({ success: false, errors });
-  const name = String(body.name ?? data[cat && cat.name_field ? cat.name_field : ''] ?? a.name) || a.name;
-  const subtype = String(body.subtype ?? a.subtype);
-  db.prepare(`UPDATE asset SET name=?, subtype=?, biz_key=?, data=?, search_text=?, status=?, updated_at=? WHERE id=?`)
-    .run(name, subtype, newKey, JSON.stringify(data), searchText(name, newKey, data), body.status || 'draft', nowIso(), a.id);
-  logChange(db, project.id, 'asset', a.id, 'update', { category: a.category, biz_key: newKey }, 'user');
-  rebuildRelations(project, db);
-  return db.prepare('SELECT * FROM asset WHERE id = ?').get(a.id);
+    // 改名（biz_key）影响分析（模块 E）
+    let newKey = a.biz_key;
+    if (body.biz_key !== undefined && String(body.biz_key) !== a.biz_key) {
+      newKey = String(body.biz_key);
+      if (!newKey) return badRequest(res, [{ field: 'biz_key', message: '业务主键不能为空' }]);
+      // 怪物按 kind 聚合引用：改名会改变 kind 时无法自动同步 → 明确拒绝并说明（AB-018）
+      if (a.category === 'monster' && monsterKind(a.biz_key) !== monsterKind(newKey)) {
+        return res.status(409).json({
+          success: false,
+          errors: [{ field: 'biz_key', message: `改主键会改变刷怪 kind（${monsterKind(a.biz_key)} → ${monsterKind(newKey)}）：地图刷怪区 pool[].kind 与任务击杀目标按 kind 聚合引用，无法自动同步；请保持 kind 不变，或先手动调整引用` }],
+          impact: getImpact(project, db, a),
+        });
+      }
+      const impact = getImpact(project, db, a);
+      if (impact.total > 0 && !body.cascade) {
+        return res.status(409).json({ success: false, errors: [{ field: 'biz_key', message: `改主键会影响 ${impact.total} 处引用，需确认同步更新（cascade=true）` }], impact });
+      }
+      if (impact.total > 0) {
+        try {
+          const cascaded = cascadeRename(project, db, a, newKey);
+          logChange(db, project.id, 'asset', a.id, 'rename_cascade', { from: a.biz_key, to: newKey, cascaded }, 'user');
+        } catch (e) {
+          // 该分类不支持自动级联 → 明确拒绝并说明原因，不静默断链（AB-018）
+          if (e && e.code === 'cascade_unsupported') {
+            return res.status(409).json({ success: false, errors: [{ field: 'biz_key', message: e.message }], impact });
+          }
+          throw e;
+        }
+      }
+    }
+
+    const errors = [...validateAssetData(data, schema, { mode: 'write' }), ...validationExtras(project, db, a.category, data, newKey)];
+    if (errors.some((e) => e.severity === 'error')) return res.status(400).json({ success: false, errors });
+    const name = String(body.name ?? data[cat && cat.name_field ? cat.name_field : ''] ?? a.name) || a.name;
+    const subtype = String(body.subtype ?? a.subtype);
+    const savedAt = nextUpdatedAt(a.updated_at || a.created_at);
+    db.prepare(`UPDATE asset SET name=?, subtype=?, biz_key=?, data=?, search_text=?, status=?, updated_at=? WHERE id=?`)
+      .run(name, subtype, newKey, JSON.stringify(data), searchText(name, newKey, data), body.status || 'draft', savedAt, a.id);
+    logChange(db, project.id, 'asset', a.id, 'update', { category: a.category, biz_key: newKey }, 'user');
+    rebuildRelations(project, db);
+    const saved = db.prepare('SELECT * FROM asset WHERE id = ?').get(a.id);
+    if (idemToken && !idemToken.replay) { completeIdempotent(idemToken, saved); idemDone = true; }
+    return saved;
+  } finally {
+    if (idemToken && !idemToken.replay && !idemDone) abortIdempotent(idemToken);
+    releaseWriteLock(lock);
+  }
 }));
 
 // 删除：被引用（掉落表 / 商店 / 任务 / 刷怪 / 关系表）时默认拦截并返回影响清单，force=true 才强制删除（模块 E / P2）

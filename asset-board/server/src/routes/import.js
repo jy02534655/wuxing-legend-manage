@@ -8,6 +8,10 @@ import { importSources, listSources, importStatus } from '../core/importers/inde
 import { indexMedia } from '../core/mediaIndex.js';
 import { snapshot } from '../core/backup.js';
 import { preflight } from '../core/ownershipGuard.js';
+import {
+  acquireWriteLock, acquireWriteLockAsync, releaseWriteLock,
+  idempotencyKeyOf, beginIdempotent, completeIdempotent, abortIdempotent, conflictPayload,
+} from '../core/writeLock.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -40,6 +44,7 @@ r.get('/preflight', async (req, res) => {
 
 // 导入执行。strict=1 时先做安全体检，命中双写/锁冲突/未登记归属/指纹不符 → 409 + 路径与建议，不执行导入。
 // 默认非 strict 保持既有导入与 snapshot() 备份行为（不破坏 E/K/L/H 测试）。
+// AB-PLAN-87：进程内 import 互斥（默认显式 409；?lock_mode=wait 可排队）+ 幂等键防重复提交（同键重放首次结果）。
 r.post('/', async (req, res) => {
   const { project, error, projects } = resolveProject(req);
   if (!project) {
@@ -47,7 +52,35 @@ r.post('/', async (req, res) => {
   }
   const db = getDb(project);
   const strict = String(req.query.strict || '') === '1';
+  const wantWait = String(req.query.lock_mode || '').toLowerCase() === 'wait' || req.query.wait === '1';
+  let lock = null;
+  let idem = null;
+  let idemDone = false;
   try {
+    try {
+      lock = wantWait
+        ? await acquireWriteLockAsync(project, 'import', {
+          owner: 'POST /api/import', ttlMs: 10 * 60 * 1000,
+          timeoutMs: Number(req.query.lock_timeout_ms) || 10000,
+        })
+        : acquireWriteLock(project, 'import', { owner: 'POST /api/import', ttlMs: 10 * 60 * 1000 });
+    } catch (e) {
+      if (e && e.status === 409) return res.status(409).json(conflictPayload(e));
+      throw e;
+    }
+    const idemKey = idempotencyKeyOf(req);
+    if (idemKey) {
+      const payload = {
+        strict,
+        categories: req.body && Array.isArray(req.body.categories) ? [...req.body.categories] : null,
+      };
+      try { idem = beginIdempotent(project, 'import', idemKey, payload); }
+      catch (e) {
+        if (e && e.status === 409) return res.status(409).json(conflictPayload(e));
+        throw e;
+      }
+      if (idem.replay) return res.json({ success: true, data: { ...idem.result, idempotent_replay: true } });
+    }
     if (strict) {
       const report = await preflight({ projectPath: project.path, docPath: DOC_PATH, locksDir: LOCKS_DIR });
       if (report.conflicts.length) {
@@ -61,9 +94,14 @@ r.post('/', async (req, res) => {
     const snap = snapshot(project, db, 'pre-import');
     const stats = importSources(project, db, { categories: req.body && req.body.categories });
     const media = indexMedia(project, db);
-    res.json({ success: true, data: { ...stats, media, backup: snap.name } });
+    const data = { ...stats, media, backup: snap.name };
+    if (idem) { completeIdempotent(idem, data); idemDone = true; }
+    res.json({ success: true, data });
   } catch (e) {
     res.status(500).json({ success: false, errors: [{ field: '', message: String((e && e.message) || e) }] });
+  } finally {
+    if (idem && !idemDone) abortIdempotent(idem);
+    if (lock) releaseWriteLock(lock);
   }
 });
 
