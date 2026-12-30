@@ -760,11 +760,21 @@ function computeMapSummary(data) {
   };
 }
 
+// 安全区口径：顶层 is_safe_zone 或任一刷怪区/刷怪点标记 is_safe（实测 .tres 顶层均为 false，仅区域级为 true）
+function isSafeZone(data) {
+  if (!data || typeof data !== 'object') return false;
+  if (data.is_safe_zone === true) return true;
+  if ((Array.isArray(data.spawn_regions) ? data.spawn_regions : []).some((r) => r && r.is_safe === true)) return true;
+  if ((Array.isArray(data.spawn_points) ? data.spawn_points : []).some((p) => p && p.is_safe === true)) return true;
+  return false;
+}
+
 function mapCard(project, projectId, row) {
   const data = row.data || {};
   const { summary } = computeMapSummary(data);
+  const safe = isSafeZone(data);
   const badges = [];
-  if (data.is_safe_zone) badges.push({ label: '安全区', type: 'success' });
+  if (safe) badges.push({ label: '安全区', type: 'success' });
   if (summary.has_boss) badges.push({ label: 'BOSS', type: 'danger' });
   const stats = [];
   if (summary.regions === 0) {
@@ -773,8 +783,8 @@ function mapCard(project, projectId, row) {
   } else {
     if (summary.lv_min !== null) stats.push({ label: '等级段', value: `Lv ${summary.lv_min}–${summary.lv_max ?? summary.lv_min}` });
     else if (data.level_req !== undefined && data.level_req !== null) stats.push({ label: '等级要求', value: `Lv ${data.level_req}` });
-    stats.push({ label: '怪种', value: String(summary.kinds) });
-    stats.push({ label: '区域', value: String(summary.regions) });
+    stats.push({ label: '怪种数', value: String(summary.kinds) });
+    stats.push({ label: '区域数', value: String(summary.regions) });
     stats.push({ label: 'BOSS', value: summary.has_boss ? '有' : '无' });
   }
   return {
@@ -793,7 +803,7 @@ function mapCard(project, projectId, row) {
     badges,
     stats: stats.slice(0, 4),
     status: row.status,
-    tags: ['map', ...(data.is_safe_zone ? ['safe'] : []), ...(summary.has_boss ? ['boss'] : [])],
+    tags: ['map', ...(safe ? ['safe'] : []), ...(summary.has_boss ? ['boss'] : [])],
   };
 }
 
@@ -808,7 +818,7 @@ r.get('/maps', (req, res) => withProject(req, res, (project, db) => {
   let missing = 0, safeCount = 0, bossCount = 0;
   for (const x of base) {
     if (x.card.image && x.card.image.missing) missing += 1;
-    if (x.row.data.is_safe_zone) safeCount += 1;
+    if (isSafeZone(x.row.data)) safeCount += 1;
     if (x.agg.summary.has_boss) bossCount += 1;
   }
   const facets = {
@@ -820,7 +830,7 @@ r.get('/maps', (req, res) => withProject(req, res, (project, db) => {
   };
 
   let list = base;
-  if (safe === '1' || safe === 'true') list = list.filter((x) => x.row.data.is_safe_zone);
+  if (safe === '1' || safe === 'true') list = list.filter((x) => isSafeZone(x.row.data));
   if (boss === '1' || boss === 'true') list = list.filter((x) => x.agg.summary.has_boss);
   if (lv) {
     const m = String(lv).match(/^\s*(\d+)\s*-\s*(\d+)\s*$/);
