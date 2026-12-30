@@ -64,8 +64,8 @@ ok('文档索引包含本会话交接 docs/交接-P2-BQ到C.md', report.includes
 ok('交接件索引给出报告快照数（48 份 + BQ）', /48\s*份/.test(report) && /49\s*份/.test(report));
 
 // ── 3. 待挂载件明细字段齐全（12 项）──
-const REQUIRED_IDS = ['M01', 'M02', 'M03', 'M04', 'M05', 'M06', 'M07', 'M08', 'M09', 'M10', 'M11', 'M12'];
-ok('待挂载件明细含 M01～M12 共 12 项', REQUIRED_IDS.every((id) => catalogRows.has(id)), REQUIRED_IDS.filter((id) => !catalogRows.has(id)).join(', '));
+const REQUIRED_IDS = ['M01', 'M02', 'M03', 'M04', 'M05', 'M06', 'M07', 'M08', 'M09', 'M10', 'M11', 'M12', 'M13'];
+ok('待挂载件明细含 M01～M13 共 13 项', REQUIRED_IDS.every((id) => catalogRows.has(id)), REQUIRED_IDS.filter((id) => !catalogRows.has(id)).join(', '));
 for (const id of REQUIRED_IDS) {
   const cells = catalogRows.get(id);
   if (!cells) continue;
@@ -126,6 +126,9 @@ ok('M11 未应用与源码一致（domain.js 仍硬编码 no_face，mediaCoverag
   && /faceFromMedia: true/.test(webSrc('lib/mediaCoverage.js'))
   && /未应用/.test(itemStatus('M11')));
 ok('M12 可选 domainView 未接入与源码一致', !/domainView\s*\(/.test(domainJs) && /未接入/.test(itemStatus('M12')));
+ok('M13 BR observability 未挂载与源码一致（index 无 observabilityRoutes，routes/observability.js 存在）',
+  !indexJs.includes('observabilityRoutes') && exists(SERVER, 'routes', 'observability.js')
+  && /未挂载/.test(itemStatus('M13')));
 
 // ── 6. 写权冲突矩阵：文件/当前写者/移交条件/推荐顺序 ──
 ok('冲突矩阵章节存在', /写权冲突矩阵/.test(report));
