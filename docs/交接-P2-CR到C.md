@@ -42,4 +42,4 @@
 - `test_run`：`run_cecafcc2-8105-4119-9caf-aa83a25a20b9` — **passed**（exit 0，duration 94,849 ms，经服务端 `POST /api/test-runs/run/:scriptId` 触发，未手工改 status；stdout 106 行，通过 79 / 失败 0；GUT 29 用例全通过）。
 - 计划：`AB-PLAN-112` 已置 `done`（checklist 3/3 勾选，`test_run_total=1 / test_passed_total=1`）；`AB-REQ-116` 派生状态随计划/测试更新；`A218` 经 `PUT /api/acceptance/A218` 回填「已验证（2026-12-30；run_cecafcc2-8105-4119-9caf-aa83a25a20b9 passed；AB-PLAN-112 / AB-REQ-116 / 报告 reports/数据缺陷权威修复预演-2026-12-30.md）」（dev-board 自动回写共享 `docs/验收清单.md`，该共享文件不在本会话提交内，由 C 统一纳入）。
 - 提交：仅 `git add` 本会话 3 个独占路径（`asset-board/tests/data_authoritative_drill.test.mjs`、`reports/数据缺陷权威修复预演-2026-12-30.md`、`docs/交接-P2-CR到C.md`），message 内联 `plan-112` / `AB-PLAN-112` / `AB-REQ-116` / `A218`；提交哈希见下条回填提交。未 push 远端。
-- 提交哈希：主提交待回填（由交接回填提交补记）。
+- 提交哈希：主提交 `7b564ccd78c77fe6eaf0b0a7b55c94554be80c8f`（短 `7b564cc`，仅本会话 3 个独占路径；message 内联 `AB-PLAN-112` / `plan-112` / `AB-REQ-116` / `A218`）。本文件随后仅补记该哈希并二次提交，未 push 远端。
