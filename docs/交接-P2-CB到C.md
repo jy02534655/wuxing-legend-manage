@@ -58,7 +58,7 @@ import PublishImpactPanel from '../components/PublishImpactPanel.vue';
 - 脚本登记：`script_66df95d7-750b-4d04-b309-c710c2e79e65`（`POST /api/scripts`，type=integration，timeout=300，gate=none，command=`node "E:/游戏/我的传奇管理台/asset-board/tests/publish_impact.test.mjs"`，client_request_id=`ab-plan-96-cb-publish-impact-script-v1`）。
 - 计划关联：`link_bbf2b075-7a4f-470e-87c0-0d8806c9b4fb`（`POST /api/links`，source_type=plan → `plan_a98d6450-7cdf-4a4c-8d41-d3f9e19b55f5`，relation_type=verify）。
 - `test_run`：`run_a38fbb12-92aa-4121-8a72-9b5c1b21f1aa`（`POST /api/test-runs/run/script_66df95d7-750b-4d04-b309-c710c2e79e65`，plan_id=`plan_a98d6450-7cdf-4a4c-8d41-d3f9e19b55f5`）**status=passed，exit_code=0，耗时 45484ms**；触发前 `/api/health` `running=0, queued=0, retrying=0`，无排队 / 跳过。
-- 提交通知：主提交 `（提交后回填）`（message 含 `plan-96` / `AB-PLAN-96` / `AB-REQ-100` / `A202`），仅 `git add` 本会话 4 个独占路径。
+- 提交通知：主提交 `f8b9e83`（message 含 `plan-96` / `AB-PLAN-96` / `AB-REQ-100` / `A202`），仅 `git add` 本会话 4 个独占路径；本行哈希更新为后续文档提交。
 - 计划状态：`AB-PLAN-96` 开工置 `in_progress`，测试门槛通过后已置 `done`（checklist 3/3 ☑，`closure_gaps=[]`，`test_run_total=1 / test_passed_total=1`）；验收 `A202` 经 REST 置 `已验证（2026-12-30）`；需求 `AB-REQ-100` 派生状态 `implemented`。
 
 ## 5. 已知限制与注意事项
