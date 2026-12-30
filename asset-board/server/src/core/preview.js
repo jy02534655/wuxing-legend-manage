@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { skillSlugFor, SKILL_ICON_DIR } from './skillIcons.js';
+import { previewExistsCached } from './domain.js'; // AB-PLAN-73 / AB-055：预览存在性探测缓存（按目录索引+mtime 校验）
 
 const manifestCache = new Map(); // absPath -> { mtimeMs, index: Map<number,string> }
 
@@ -36,7 +37,7 @@ function miss(kind, reason) {
 }
 
 function existsRel(projectPath, rel) {
-  return fs.existsSync(path.join(projectPath, rel));
+  return previewExistsCached(projectPath, rel);
 }
 
 export function resolvePreview(projectPath, category, data) {

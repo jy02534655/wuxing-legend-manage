@@ -78,6 +78,13 @@ CREATE TABLE IF NOT EXISTS asset (
 );
 CREATE INDEX IF NOT EXISTS idx_asset_cat    ON asset(project_id, category, subtype);
 CREATE INDEX IF NOT EXISTS idx_asset_status ON asset(project_id, category, status);
+-- AB-PLAN-73 / AB-061：性能基线报告 §4.3 的 5 条幂等索引（老库 getDb 时自动补齐；新库随建表创建）
+-- 分类分页 ORDER BY category,name,biz_key 免 TEMP B-TREE（AB-061）
+CREATE INDEX IF NOT EXISTS idx_asset_order ON asset(project_id, category, name, biz_key);
+-- 待发布草稿计数/最大 updated_at 覆盖索引（/api/publish/pending-count）
+CREATE INDEX IF NOT EXISTS idx_asset_pending ON asset(project_id, status, updated_at);
+-- assets?filter[item_type]=… 等值过滤走覆盖表达式索引（避免全项目回表解析 JSON）
+CREATE INDEX IF NOT EXISTS idx_asset_itemtype ON asset(project_id, category, json_extract(data, '$.item_type'));
 
 CREATE TABLE IF NOT EXISTS asset_relation (
   id          TEXT PRIMARY KEY,
@@ -90,6 +97,8 @@ CREATE TABLE IF NOT EXISTS asset_relation (
   updated_at  TEXT,
   UNIQUE(project_id, from_id, to_id, relation)
 );
+-- AB-PLAN-73：引用/影响按 to_id 反查走 (project_id, to_id) 复合索引
+CREATE INDEX IF NOT EXISTS idx_relation_proj_to ON asset_relation(project_id, to_id);
 
 CREATE TABLE IF NOT EXISTS prob_table (
   id          TEXT PRIMARY KEY,
@@ -185,6 +194,8 @@ CREATE TABLE IF NOT EXISTS media (
   meta        TEXT NOT NULL DEFAULT '{}',
   created_at  TEXT NOT NULL
 );
+-- AB-PLAN-73：/api/media 列表 WHERE project_id ORDER BY kind,path 免全表 SCAN/TEMP B-TREE
+CREATE INDEX IF NOT EXISTS idx_media_proj_kind_path ON media(project_id, kind, path);
 
 CREATE TABLE IF NOT EXISTS publish_job (
   id          TEXT PRIMARY KEY,

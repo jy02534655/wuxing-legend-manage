@@ -31,11 +31,11 @@ const LIVE_PROJECT = process.env.PERF_LIVE_PROJECT || 'proj_1111fe95-dcb4-4e88-a
 // 首次基线测量后按实际超阈项填写；未登记 waiver 的端点超阈 → 用例失败。
 // 详细证据见 reports/性能基线与优化方案-2026-12-30.md；Bug 修复后移除对应条目。
 const WAIVERS = [
-  { scope: 'domain', bug: 'AB-055', note: '/api/domain/items p50≈0.54s/p95≈0.60s 超 250ms 预算；同族 monsters/sets/maps/npcs 同模式（全量重建+逐条预览探测）' },
+  // AB-055（domain/*）与 AB-061（assets:item:60）已由 AB-PLAN-73（BE）修复并移除 waiver；
+  // 若高负载下再次超预算将按新问题处理（不静默豁免）。
   { scope: 'validate', bug: 'AB-056', note: '/api/validate p50≈1.12s/p95≈1.18s 超 500ms 预算；全量校验 6519 资产 + compileSchema 无缓存' },
   { scope: 'publish', bug: 'AB-057', note: '/api/publish/diff p50≈1.20s/p95≈1.35s 超 1000ms 预算；无变更仍全量解析，响应≈684KB' },
   { scope: 'search', bug: 'AB-058', note: 'LIKE 全表扫描（含 data 列）贴近/超 250ms 预算；规模增长必超阈（风险登记）' },
-  { keys: ['assets:item:60'], bug: 'AB-061', note: '分类分页 ORDER BY 走 TEMP B-TREE（缺 idx_asset_order）；并发负载下 p95 曾达 359.9ms 超 200ms 预算' },
 ];
 
 // 精确索引建议（SQLite DDL；基线临时副本上实测计划切换见 EXPLAIN 段）
@@ -395,11 +395,24 @@ async function main() {
       explain.existing_indexes.push({ name: row.name, table: row.tbl_name, sql: row.sql });
     }
     for (const [k, [sql, params]] of Object.entries(EX)) explain.before[k] = { plan: planOf(edb, sql, params), ...timeOf(edb, sql, params) };
-    ok('计划缺陷：/api/assets 分类分页 ORDER BY 触发 TEMP B-TREE（缺 (project_id,category,name,biz_key) 复合索引）', explain.before.assets_order_page.plan.includes('TEMP B-TREE'), explain.before.assets_order_page.plan);
-    ok('计划缺陷：/api/media 列表 SCAN media（media 无 project_id 索引）', /(^|\| )SCAN media/.test(explain.before.media_list.plan), explain.before.media_list.plan);
-    ok('计划缺陷：asset_relation 按 to_id 反查只命中 project_id 前缀（缺 (project_id,to_id) 索引）', !explain.before.relation_to_lookup.plan.includes('to_id=?'), explain.before.relation_to_lookup.plan);
-    ok('计划缺陷：json_extract 过滤无表达式索引（按 project_id 全量回表过滤）', !explain.before.assets_filter_json.plan.includes('COVERING') && explain.before.assets_filter_json.plan.includes('(project_id=?)'), explain.before.assets_filter_json.plan);
-    ok('计划缺陷：草稿计数/最大 updated_at 未走覆盖索引（需回表）', !explain.before.assets_pending.plan.includes('COVERING'), explain.before.assets_pending.plan);
+    // AB-PLAN-73（BE）已把 5 条索引落进 core/db.js 启动迁移：迁移后「before」计划应已走索引；
+    // 仍保留「未迁移老库」缺陷检测分支（若在无索引副本上运行则断言缺陷存在，随后建索引验证切换）。
+    const baseIdx = new Set(explain.existing_indexes.map((x) => x.name));
+    const migrated = INDEX_DDL.every((ddl) => baseIdx.has(ddl.match(/idx_\w+/)[0]));
+    explain.migrated = migrated;
+    if (migrated) {
+      ok('迁移已生效（AB-PLAN-73）：分类分页 before 已走 idx_asset_order、无 TEMP B-TREE', /idx_asset_order/.test(explain.before.assets_order_page.plan) && !explain.before.assets_order_page.plan.includes('TEMP B-TREE'), explain.before.assets_order_page.plan);
+      ok('迁移已生效（AB-PLAN-73）：media 列表 before 已走 idx_media_proj_kind_path', /idx_media_proj_kind_path/.test(explain.before.media_list.plan) && !/(^|\| )SCAN media/.test(explain.before.media_list.plan), explain.before.media_list.plan);
+      ok('迁移已生效（AB-PLAN-73）：asset_relation to_id 反查 before 已走 idx_relation_proj_to', /idx_relation_proj_to/.test(explain.before.relation_to_lookup.plan) && explain.before.relation_to_lookup.plan.includes('to_id=?'), explain.before.relation_to_lookup.plan);
+      ok('迁移已生效（AB-PLAN-73）：json_extract 过滤 before 已走 COVERING 表达式索引', /COVERING INDEX idx_asset_itemtype/.test(explain.before.assets_filter_json.plan), explain.before.assets_filter_json.plan);
+      ok('迁移已生效（AB-PLAN-73）：草稿计数 before 已走 COVERING idx_asset_pending', /COVERING INDEX idx_asset_pending/.test(explain.before.assets_pending.plan), explain.before.assets_pending.plan);
+    } else {
+      ok('计划缺陷：/api/assets 分类分页 ORDER BY 触发 TEMP B-TREE（缺 (project_id,category,name,biz_key) 复合索引）', explain.before.assets_order_page.plan.includes('TEMP B-TREE'), explain.before.assets_order_page.plan);
+      ok('计划缺陷：/api/media 列表 SCAN media（media 无 project_id 索引）', /(^|\| )SCAN media/.test(explain.before.media_list.plan), explain.before.media_list.plan);
+      ok('计划缺陷：asset_relation 按 to_id 反查只命中 project_id 前缀（缺 (project_id,to_id) 索引）', !explain.before.relation_to_lookup.plan.includes('to_id=?'), explain.before.relation_to_lookup.plan);
+      ok('计划缺陷：json_extract 过滤无表达式索引（按 project_id 全量回表过滤）', !explain.before.assets_filter_json.plan.includes('COVERING') && explain.before.assets_filter_json.plan.includes('(project_id=?)'), explain.before.assets_filter_json.plan);
+      ok('计划缺陷：草稿计数/最大 updated_at 未走覆盖索引（需回表）', !explain.before.assets_pending.plan.includes('COVERING'), explain.before.assets_pending.plan);
+    }
 
     for (const ddl of INDEX_DDL) {
       const t0 = performance.now();
