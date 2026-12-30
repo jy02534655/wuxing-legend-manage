@@ -1,5 +1,14 @@
 <template>
   <div class="obj-editor">
+    <el-alert
+      v-if="isReadOnly"
+      class="ro-alert"
+      type="warning"
+      :closable="false"
+      show-icon
+      :title="`只读分类：${roReason}`"
+      description="只读分类不提供保存入口，本编辑器不会发出任何写请求（PUT / POST）。"
+    />
     <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" show-icon style="margin-bottom: 8px" />
 
     <el-collapse v-model="open">
@@ -9,7 +18,7 @@
           <el-tag v-if="grp.quick" size="small" type="success" style="margin-left: 8px">常改</el-tag>
           <el-tag v-else size="small" type="info" style="margin-left: 8px">{{ grp.fields.length }} 项</el-tag>
         </template>
-        <el-form label-width="150px" size="small">
+        <el-form label-width="150px" size="small" :disabled="isReadOnly">
           <template v-for="f in grp.fields" :key="f.key">
             <el-form-item v-if="f.pairLead" :label="`${f.label} / ${labelOf(f.pair)}`" :error="err(f.key) || err(f.pair)">
               <div class="pair">
@@ -102,8 +111,9 @@
     </div>
 
     <div class="actions">
-      <el-button type="primary" :loading="saving" @click="save">保存（草稿）</el-button>
-      <span class="hint">保存后到「系统 → 发布回写」确认 diff 再写回源文件</span>
+      <!-- 只读兜底：readOnly 时不渲染保存按钮，save() 也会直接拦截不发写请求 -->
+      <el-button v-if="!isReadOnly" type="primary" :loading="saving" @click="save">保存（草稿）</el-button>
+      <span class="hint">{{ isReadOnly ? '只读分类：已隐藏保存入口，不会发出写请求' : '保存后到「系统 → 发布回写」确认 diff 再写回源文件' }}</span>
     </div>
   </div>
 </template>
@@ -119,8 +129,15 @@ const props = defineProps({
   asset: { type: Object, required: true },
   // 可选：只显示白名单字段（玩家可见属性）；不传 = 全部字段
   visibleFields: { type: Array, default: null },
+  // 只读兜底（AB-PLAN-31）：只读分类不渲染保存按钮、表单禁用、save() 直接拦截不发写请求
+  readOnly: { type: Boolean, default: false },
+  readOnlyReason: { type: String, default: '' },
 });
 const emit = defineEmits(['saved', 'dirty']);
+
+// 只读判定：显式 readOnly 优先；资产自带 read_only 字段（后端新增时）同样生效
+const isReadOnly = computed(() => props.readOnly === true || !!(props.asset && props.asset.read_only === true));
+const roReason = computed(() => props.readOnlyReason || (props.asset && props.asset.read_only_reason) || '该分类为只读浏览（未开放写回），仅可查看字段');
 
 const form = reactive({});
 const jsonText = reactive({});
@@ -224,7 +241,7 @@ watch(() => form[editor.value.name_field || 'display_name'], (nv) => {
   if (!editor.value.name_field) return;
   clearTimeout(nameTimer);
   nameTimer = setTimeout(async () => {
-    if (!nv) { nameConflict.value = false; return; }
+    if (isReadOnly.value || !nv) { nameConflict.value = false; return; }
     try {
       const r = await api(`/assets/check-name?category=${encodeURIComponent(props.asset.category)}&name=${encodeURIComponent(nv)}&exclude_id=${encodeURIComponent(props.asset.id)}`);
       nameConflict.value = !!r.exists;
@@ -234,6 +251,8 @@ watch(() => form[editor.value.name_field || 'display_name'], (nv) => {
 
 async function save() {
   saveError.value = '';
+  // 只读兜底：即使有调用方绕过按钮，也不发写请求
+  if (isReadOnly.value) { ElMessage.warning(roReason.value); return; }
   if (Object.keys(errors.value).length) { saveError.value = '有字段校验未通过，请先修正'; return; }
   const data = JSON.parse(JSON.stringify(form));
   for (const [k, t] of Object.entries(jsonText)) {
@@ -273,6 +292,7 @@ async function save() {
 .unmapped { margin: 8px 0; padding: 8px; background: var(--bg-tertiary); border-radius: 6px; }
 .unmapped-title { font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
 .actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+.ro-alert { margin-bottom: 8px; }
 .mono :deep(textarea) { font-family: Consolas, monospace; font-size: 12px; }
 .list-edit { width: 100%; }
 .list-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }

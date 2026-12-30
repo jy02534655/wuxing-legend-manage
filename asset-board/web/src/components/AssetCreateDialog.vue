@@ -3,14 +3,15 @@
     <div v-if="loading" class="hint">加载字段定义…</div>
     <template v-else>
       <el-alert
-        v-if="readOnlyReason"
-        :title="readOnlyReason"
+        v-if="isReadOnly"
+        :title="`只读分类：${readOnlyReason}`"
+        description="只读分类（read_only=true）不允许新建；提交已禁用，不会发出 POST /api/assets 请求。"
         type="warning"
         :closable="false"
         show-icon
         style="margin-bottom: 10px"
       />
-      <el-form label-width="150px" size="small">
+      <el-form label-width="150px" size="small" :disabled="isReadOnly">
         <el-form-item
           v-for="f in fields"
           :key="f.key"
@@ -43,7 +44,7 @@
     <div v-if="saveError" class="err">{{ saveError }}</div>
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="save">创建（草稿）</el-button>
+      <el-button type="primary" :loading="saving" :disabled="isReadOnly" @click="save">创建（草稿）</el-button>
     </template>
   </el-dialog>
 </template>
@@ -73,8 +74,13 @@ const jsonText = reactive({});
 
 const fields = computed(() => (editor.value ? editableFields(editor.value) : []));
 const errors = computed(() => (editor.value ? validateForm(editor.value, form) : {}));
-const readOnlyReason = computed(() => (editor.value && editor.value.read_only_reason) || '');
-const title = computed(() => '新建 ' + ((editor.value && editor.value.title) || props.category));
+// 只读兜底（AB-PLAN-31）：read_only=true 的分类禁止提交（按钮禁用 + save() 拦截）
+const isReadOnly = computed(() => !!(editor.value && editor.value.read_only === true));
+const readOnlyReason = computed(() => {
+  if (!isReadOnly.value) return '';
+  return String((editor.value && editor.value.read_only_reason) || '该分类为只读浏览（未开放写回），不能新建');
+});
+const title = computed(() => (isReadOnly.value ? '只读分类 · ' : '新建 ') + ((editor.value && editor.value.title) || props.category));
 const fieldOf = (k) => fields.value.find((x) => x.key === k) || {};
 const pairLabel = (f) => fieldOf(f.pair).label || f.pair;
 
@@ -101,6 +107,8 @@ async function loadEditor() {
 
 async function save() {
   saveError.value = '';
+  // 只读兜底：不发出 POST /api/assets
+  if (isReadOnly.value) { saveError.value = readOnlyReason.value; return; }
   if (Object.keys(errors.value).length) { saveError.value = '有字段未填或不合规，请先修正'; return; }
   const data = Object.assign({}, form);
   for (const [k, t] of Object.entries(jsonText)) {

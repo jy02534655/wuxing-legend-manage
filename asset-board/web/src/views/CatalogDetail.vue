@@ -9,7 +9,7 @@
     <template v-if="asset">
       <el-card shadow="never" class="head-card">
         <div class="head">
-          <PreviewImage v-if="asset.category === 'skill'" class="head-icon" :image="skillImage" :alt="asset.name" />
+          <PreviewImage v-if="hasPreview" class="head-icon" :image="headImage" :alt="asset.name" />
           <div class="info">
             <div class="title">
               {{ asset.name }}
@@ -17,26 +17,51 @@
               <el-tag size="small">{{ asset.category }}</el-tag>
               <el-tag v-if="asset.status === 'draft'" size="small" type="warning">草稿</el-tag>
               <el-tag v-else size="small" type="success">已发布</el-tag>
+              <el-tag v-if="readOnlyInfo.readOnly" size="small" type="warning" effect="dark" :title="readOnlyInfo.reason">只读浏览</el-tag>
             </div>
             <div class="meta">
               来源：{{ asset.source_path || '—' }} · 分类：{{ asset.category }} · 本页只显示 {{ asset.category }} 字段，共 {{ asset.schema?.length || 0 }} 个
             </div>
           </div>
           <div class="actions">
-            <DeleteAsset :asset="asset" :list-path="`/catalog/${category}`" style="margin-right: 8px" />
+            <!-- 只读分类不提供删除等写入口 -->
+            <DeleteAsset v-if="!readOnlyInfo.readOnly" :asset="asset" :list-path="`/catalog/${category}`" style="margin-right: 8px" />
             <el-button @click="$router.push(`/catalog/${category}`)">返回列表</el-button>
           </div>
         </div>
       </el-card>
 
+      <el-alert
+        v-if="readOnlyInfo.readOnly"
+        class="ro-alert"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="`只读浏览：${readOnlyInfo.reason || '该分类未开放写回'}`"
+        description="只读分类不渲染可写编辑器，无保存 / 发布入口；下方为只读字段与完整 JSON（口径来自 /api/categories 的 read_only 字段）。"
+      />
+
       <el-row :gutter="12">
         <el-col :span="15">
-          <el-card shadow="never" header="属性（常改组默认展开，其余折叠）">
-            <ObjectEditor :asset="asset" @saved="onSaved" />
+          <!-- 可写分类：保留 ObjectEditor（PUT 草稿 → 去发布页两步）；只读分类：只读字段 + 完整 JSON -->
+          <el-card v-if="!readOnlyInfo.readOnly" shadow="never" header="属性（常改组默认展开，其余折叠）">
+            <ObjectEditor :asset="asset" :read-only="false" @saved="onSaved" />
           </el-card>
-          <DialogueEntriesEditor v-if="category === 'npc'" :asset="asset" style="margin-top: 12px" @changed="onSaved" />
+          <el-card v-else shadow="never" header="只读字段（只读分类，不提供编辑）">
+            <div v-if="!readOnlyGroups.length" class="hint">该分类没有可展示的字段定义，请查看下方完整 JSON。</div>
+            <el-collapse v-model="openGroups">
+              <el-collapse-item v-for="(g, i) in readOnlyGroups" :key="g.name" :name="g.name">
+                <template #title><b>{{ g.name }}</b><span class="ro-count">{{ g.items.length }} 项</span></template>
+                <el-descriptions :column="2" size="small" border>
+                  <el-descriptions-item v-for="it in g.items" :key="it.key" :label="it.label">{{ it.value }}</el-descriptions-item>
+                </el-descriptions>
+              </el-collapse-item>
+            </el-collapse>
+          </el-card>
+
+          <DialogueEntriesEditor v-if="category === 'npc' && !readOnlyInfo.readOnly" :asset="asset" style="margin-top: 12px" @changed="onSaved" />
           <el-card shadow="never" style="margin-top: 12px">
-            <el-collapse>
+            <el-collapse v-model="openRaw">
               <el-collapse-item title="完整 JSON（只读）" name="raw">
                 <pre class="raw">{{ JSON.stringify(asset.data, null, 2) }}</pre>
               </el-collapse-item>
@@ -65,23 +90,49 @@ import PreviewImage from '../components/PreviewImage.vue';
 import DialogueEntriesEditor from '../components/DialogueEntriesEditor.vue';
 import RefPanel from '../components/RefPanel.vue';
 import DeleteAsset from '../components/DeleteAsset.vue';
+import { catalogImage, readOnlyFieldGroups, resolveReadOnly } from '../lib/catalogCardModel.js';
 
 const route = useRoute();
 const category = computed(() => route.params.category);
 const asset = ref(null);
 const editor = ref(null);
+const categories = ref([]);
+const editorMeta = ref(null);
 const loading = ref(false);
 const tick = ref(0);
-const skillImage = computed(() => (asset.value && asset.value.preview && !asset.value.preview.missing && asset.value.preview.path
-  ? { url: mediaUrl(asset.value.preview.path), missing: false, reason: '' }
-  : { url: '', missing: true, reason: (asset.value && asset.value.preview && asset.value.preview.reason) || 'no_icon' }));
+const openGroups = ref([]);
+const openRaw = ref([]);
+
+// 只读判定：/api/categories 的 read_only 字段优先，缺失时回退 /api/categories/:key/editor 的 read_only
+const readOnlyInfo = computed(() => {
+  const cat = (asset.value && asset.value.category) || category.value;
+  const catMeta = (categories.value || []).find((c) => c && c.key === cat) || null;
+  return resolveReadOnly(catMeta, editorMeta.value);
+});
+
+// 有预览规则的分类（skill / npc / map 等）才渲染头部预览图；无预览规则（resolvePreview 返回 null）不渲染假图
+const hasPreview = computed(() => !!(asset.value && asset.value.preview));
+const headImage = computed(() => catalogImage(asset.value || {}, (asset.value && asset.value.category) || category.value, mediaUrl));
+const readOnlyGroups = computed(() => readOnlyFieldGroups(editor.value || (asset.value && asset.value.editor), asset.value && asset.value.data));
 
 async function load() {
   loading.value = true;
   asset.value = null;
+  editorMeta.value = null;
   try {
-    asset.value = await api(`/assets/${route.params.id}`);
-    editor.value = asset.value.editor;
+    const cat = String(category.value || '');
+    const [a, cats, em] = await Promise.all([
+      api(`/assets/${route.params.id}`),
+      api('/categories').catch(() => []),
+      api(`/categories/${encodeURIComponent(cat)}/editor`).catch(() => null),
+    ]);
+    asset.value = a;
+    editor.value = a.editor;
+    categories.value = cats || [];
+    editorMeta.value = em;
+    openGroups.value = readOnlyGroups.value.length ? [readOnlyGroups.value[0].name] : [];
+    // 只读分类默认展开完整 JSON，方便直接核对原始字段
+    openRaw.value = readOnlyInfo.value.readOnly ? ['raw'] : [];
   } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
 }
 function onSaved() { tick.value++; load(); }
@@ -100,5 +151,8 @@ watch(() => route.params.id, load, { immediate: true });
 .title { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .meta { margin-top: 4px; color: var(--text-secondary); font-size: 12px; }
 .actions { flex: none; }
+.ro-alert { margin-bottom: 12px; }
+.ro-count { margin-left: 8px; color: var(--text-secondary); font-size: 12px; }
+.hint { color: var(--text-secondary); font-size: 12px; }
 .raw { font-size: 12px; background: var(--bg-tertiary); padding: 10px; border-radius: 4px; max-height: 420px; overflow: auto; margin: 0; }
 </style>
