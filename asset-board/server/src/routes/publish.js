@@ -2,7 +2,7 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { withProject, badRequest, findProject } from './_ctx.js';
+import { withProject, badRequest, findProject, resolveProject } from './_ctx.js';
 import { getDb } from '../core/db.js';
 import { computePublishDiff, publish, listPublishJobs, rollbackPublish } from '../core/publisher.js';
 import { runRegression } from '../core/regression.js';
@@ -108,6 +108,44 @@ r.get('/fingerprints', (req, res) => withProject(req, res, (project, db) => {
 }));
 
 r.get('/jobs', (req, res) => withProject(req, res, (project, db) => listPublishJobs(project, db)));
+
+// AH-1（AB-PLAN-52 / A158）：侧边栏「待发布」徽标的轻量只读计数端点。
+// 默认 O(1) 级 SQLite COUNT(*) WHERE status='draft'（不跑 diff、不读源文件、不写盘、不建 publish_job）；
+// exact=1 时复用 computePublishDiff + parseScope，与 GET/POST /api/publish/diff 同口径给出精确待发布变更数。
+// 异常安全：项目缺失 / 查询或 diff 报错一律返回 200 + 0 + reason，绝不 500、绝不拖慢发布页。
+r.get('/pending-count', (req, res) => {
+  const zero = (reason) => ({
+    draft_count: 0, pending_count: 0, updated_at: null, exact: false,
+    checked_at: new Date().toISOString(), degraded: true, reason,
+  });
+  try {
+    const { project, error } = resolveProject(req);
+    if (!project) return res.json({ success: true, data: zero(error || '尚未登记项目') });
+    const db = getDb(project);
+    const row = db.prepare("SELECT COUNT(*) c, MAX(updated_at) updated_at FROM asset WHERE project_id = ? AND status = 'draft'").get(project.id);
+    const draftCount = Number(row && row.c) || 0;
+    const exact = req.query.exact === '1' || req.query.exact === 'true';
+    const data = {
+      draft_count: draftCount,
+      pending_count: draftCount,
+      updated_at: (row && row.updated_at) || null,
+      exact,
+      checked_at: new Date().toISOString(),
+    };
+    if (exact) {
+      const diff = computePublishDiff(project, db, parseScope(req));
+      const files = Array.isArray(diff && diff.files) ? diff.files : [];
+      const blocked = Array.isArray(diff && diff.blocked) ? diff.blocked : [];
+      data.pending_count = Number(diff && diff.total_changes) || 0;
+      data.diff_files = files.length;
+      data.diff_changes = data.pending_count;
+      data.blocked_count = blocked.length;
+    }
+    return res.json({ success: true, data });
+  } catch (e) {
+    return res.json({ success: true, data: zero('待发布计数计算失败：' + String((e && e.message) || e)) });
+  }
+});
 
 r.post('/', (req, res) => withProject(req, res, (project, db) => {
   const scope = parseScope(req);
