@@ -63,4 +63,4 @@
 - 本会话只改 `potionView.js` 与 `ItemDetailPanel.vue`，`ItemList.vue` 传入的 `:data` 与 `:assets` 契约不变；`DetailDialog` 页签 `attrs` 逻辑不变。
 - 药品分支的关联配置引用 `GET /api/assets/:id/refs`（已存在接口，只读），失败时降级显示「无关联配置」，不影响草稿编辑。
 - dev-board：计划 `AB-PLAN-53` 开工置 `in_progress`，交付完成后置 `done`；脚本登记 + 关联 + test_run passed（见 §2）。
-- 提交：只 `git add asset-board/web/src/lib/potionView.js asset-board/web/src/components/panels/ItemDetailPanel.vue asset-board/tests/potion_view.test.mjs docs/交接-P2-AI到C.md`，commit message 带 `plan-53`（哈希 `HEAD` 交付时补记）。
+- 提交：`cce1b37`（plan-53，4 文件 +527，message 带 `plan-53`）；只 `git add asset-board/web/src/lib/potionView.js asset-board/web/src/components/panels/ItemDetailPanel.vue asset-board/tests/potion_view.test.mjs docs/交接-P2-AI到C.md`。
