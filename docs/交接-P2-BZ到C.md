@@ -70,5 +70,5 @@
 ## 7. 本次提交
 
 - 仅 `git add` 本会话 3 个独占路径：`asset-board/tests/soak_capacity.test.mjs`、`reports/容量与并发压测-2026-12-30.md`、`docs/交接-P2-BZ到C.md`。
-- 主提交：`plan-94 / AB-PLAN-94 / AB-REQ-98 / A200`，包含脚本、报告与本交接；commit 哈希 **`COMMIT_HASH_PENDING`**（回填提交见下一条）。
+- 主提交：`plan-94 / AB-PLAN-94 / AB-REQ-98 / A200`，包含脚本、报告与本交接；commit 哈希 **`585a57f`**（2026-12-30 提交；`test(soak): 6519 资产规模并发与 soak 容量基线`）。
 - 未 `git add -A`，未夹带其他会话未提交改动；未 push 远端；未改业务源码、未写真实库/真实游戏仓、未重启 5280。
