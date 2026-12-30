@@ -88,6 +88,7 @@
 - 回归：`node asset-board/tests/ops_pages.test.mjs` → 63 通过 / 0 失败，exit 0。
 - `npm run build`（asset-board/web）→ exit 0。
 - dev-board：计划 `AB-PLAN-49` 开工置 `in_progress`，交付完成后置 `done`；脚本登记 + 关联 + test_run passed（见 §2）。
+- 关联 Bug：`bug_f7b24f39-f310-476e-88be-03ac6237aab5`（[AB-042] 提交 message 误用并行会话遗留的 `temp/commit_msg.txt`；流程缺陷，severity low，**open**——历史 message 未 rebase 修正，原因见本节上方说明）。
 - 提交：`git add asset-board/web/src/components/DropReversePanel.vue asset-board/web/src/views/Prob.vue asset-board/tests/drop_reverse.test.mjs docs/交接-P2-AE到C.md`，commit message 带 `plan-49`。
 - 主实现提交哈希：`a4ac57b`（4 文件：DropReversePanel.vue 新增 / Prob.vue 改造 / drop_reverse.test.mjs 新增 / 本交接文档；1214 增 / 82 删）。
 - **message 更正说明（如实记录）**：首次提交时 `temp/commit_msg.txt` 里残留着并行会话的旧 message（AB-PLAN-04「数据覆盖补齐」），AE 未先读取该文件即用于 `git commit -F`，导致 `a4ac57b` 的 message 与本次改动不符。该提交之上已有并行会话的 `b032c24f`（docs 登记药品视图/快捷键两会话），为**避免改写他人提交历史**，AE 不做 rebase，改以本次更正提交纠正（message 正确带 `plan-49`），并在此留痕。
