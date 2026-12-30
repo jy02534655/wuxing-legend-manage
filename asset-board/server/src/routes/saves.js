@@ -5,7 +5,7 @@ import express from 'express';
 import { withProject, resolveProject } from './_ctx.js';
 import { getDb, logChange } from '../core/db.js';
 import {
-  saveDirOf, isSafeSaveName, listSaves, readSaveJson, summarizeSave,
+  saveDirOf, isSafeSaveName, isSafeBackupDirName, listSaves, readSaveJson, summarizeSave,
   backupSave, writeSaveAtomic, listSaveBackups, readSaveBackup,
 } from '../core/saveFile.js';
 
@@ -88,7 +88,10 @@ r.post('/:name/restore', (req, res) => withProject(req, res, (project, db) => {
   if (!name) return;
   const dir = saveDirOf(project.path);
   const { bak_dir: bakDir } = req.body || {};
-  if (!bakDir) return res.status(400).json({ success: false, errors: [{ field: 'bak_dir', message: '缺少备份目录' }] });
+  if (bakDir === undefined || bakDir === null || bakDir === '') return res.status(400).json({ success: false, errors: [{ field: 'bak_dir', message: '缺少备份目录' }] });
+  if (!isSafeBackupDirName(bakDir)) {
+    return res.status(400).json({ success: false, errors: [{ field: 'bak_dir', message: '非法备份目录：只允许 .asset-board/file_backups 下的 saves_* 目录名（禁止 ..、绝对路径、盘符、反斜杠与空字节）' }] });
+  }
   const text = readSaveBackup(project.path, dir, name, bakDir);
   if (text === null) return res.status(404).json({ success: false, errors: [{ field: 'bak_dir', message: '备份不存在' }] });
   let json;

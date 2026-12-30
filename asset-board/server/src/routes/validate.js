@@ -5,13 +5,24 @@ import { validateProject, getGaps } from '../core/crossValidators.js';
 
 const r = express.Router();
 
+// AB-035：统一分页参数解析（与 assets/media 同口径）
+function parsePagingInt(raw, fallback, max) {
+  if (raw === undefined || raw === null) return fallback;
+  const s = Array.isArray(raw) ? String(raw[raw.length - 1]) : String(raw);
+  if (s.trim() === '') return fallback;
+  const n = Number(s.trim());
+  if (!Number.isFinite(n)) return fallback;
+  const f = Math.floor(n);
+  return Math.max(1, Math.min(max, f));
+}
+
 r.get('/', (req, res) => withProject(req, res, (project, db) => {
   const { category, severity, code } = req.query;
   const { issues, summary } = validateProject(project, db, { category });
   const filtered = issues.filter((i) => (!severity || i.severity === severity) && (!code || i.code === code));
   const hasPaging = req.query.page !== undefined || req.query.limit !== undefined;
-  const limit = Math.min(Number(req.query.limit || 200), 1000);
-  const page = Math.max(Number(req.query.page || 1), 1);
+  const limit = parsePagingInt(req.query.limit, 50, 500);
+  const page = parsePagingInt(req.query.page, 1, Number.MAX_SAFE_INTEGER);
   const slice = hasPaging ? filtered.slice((page - 1) * limit, page * limit) : filtered;
   return { issues: slice, summary, total: filtered.length, page, limit, paginated: hasPaging, has_more: hasPaging ? page * limit < filtered.length : false };
 }));

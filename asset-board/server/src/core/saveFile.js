@@ -14,9 +14,19 @@ export function saveDirOf(projectPath) {
 }
 
 const SAFE_SAVE = /^char_[A-Za-z0-9_-]+\.sav$/; // 只允许角色档文件名，防路径穿越
+const SAFE_BACKUP_DIR = /^saves_[A-Za-z0-9._-]+$/; // 只允许 file_backups 下的 saves_* 目录名
 
 export function isSafeSaveName(name) {
   return typeof name === 'string' && SAFE_SAVE.test(name);
+}
+
+/** AB-034：备份目录名白名单（禁 .. / 绝对路径 / 盘符 / 反斜杠 / 空字节） */
+export function isSafeBackupDirName(bakDir) {
+  if (typeof bakDir !== 'string') return false;
+  if (!bakDir || bakDir.length > 200) return false;
+  if (bakDir.includes('\0') || bakDir.includes('/') || bakDir.includes('\\') || bakDir.includes(':')) return false;
+  if (bakDir.includes('..')) return false;
+  return SAFE_BACKUP_DIR.test(bakDir);
 }
 
 /** 读 JSON 存档；解析失败返回 { error } 不抛 */
@@ -118,9 +128,19 @@ export function listSaveBackups(projectPath, dir, name) {
   return out;
 }
 
-/** 读取某个存档备份的内容 */
+/** 读取某个存档备份的内容（AB-034：白名单 + path.resolve 根目录边界 + realpath 防符号链接绕过） */
 export function readSaveBackup(projectPath, dir, name, bakDir) {
-  const abs = path.join(projectPath, '.asset-board', 'file_backups', bakDir, name);
-  if (!fs.existsSync(abs)) return null;
-  return fs.readFileSync(abs, 'utf8');
+  if (!isSafeSaveName(name)) return null;
+  if (!isSafeBackupDirName(bakDir)) return null;
+  const root = path.resolve(projectPath, '.asset-board', 'file_backups');
+  const abs = path.resolve(root, bakDir, name);
+  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
+  try {
+    if (!fs.existsSync(root) || !fs.existsSync(abs)) return null;
+    const realRoot = fs.realpathSync(root);
+    const realAbs = fs.realpathSync(abs);
+    if (realAbs !== realRoot && !realAbs.startsWith(realRoot + path.sep)) return null;
+    if (!fs.statSync(realAbs).isFile()) return null;
+    return fs.readFileSync(realAbs, 'utf8');
+  } catch { return null; }
 }

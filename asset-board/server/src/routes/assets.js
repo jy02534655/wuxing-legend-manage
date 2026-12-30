@@ -67,6 +67,18 @@ function parseJsonParam(v) {
   try { return JSON.parse(String(v)); } catch { return null; }
 }
 
+// AB-035：统一分页参数解析（与 media/validate 同口径）
+// 有限数字 → Math.floor → 夹紧 [1, max]；缺省/非法回退 fallback（limit 默认 50，page 默认 1）
+function parsePagingInt(raw, fallback, max) {
+  if (raw === undefined || raw === null) return fallback;
+  const s = Array.isArray(raw) ? String(raw[raw.length - 1]) : String(raw);
+  if (s.trim() === '') return fallback;
+  const n = Number(s.trim());
+  if (!Number.isFinite(n)) return fallback;
+  const f = Math.floor(n);
+  return Math.max(1, Math.min(max, f));
+}
+
 r.get('/', (req, res) => withProject(req, res, (project, db) => {
   const { category, subtype, status, q } = req.query;
   const filter = parseJsonParam(req.query.filter);
@@ -98,11 +110,8 @@ r.get('/', (req, res) => withProject(req, res, (project, db) => {
   const total = db.prepare(`SELECT COUNT(*) c FROM asset WHERE ${w}`).get(...params).c;
 
   const hasPaging = req.query.page !== undefined || req.query.limit !== undefined;
-  let limit = 0, page = 1;
-  if (hasPaging) {
-    limit = Math.min(Number(req.query.limit || 50), 500);
-    page = Math.max(Number(req.query.page || 1), 1);
-  }
+  const limit = parsePagingInt(req.query.limit, 50, 500);
+  const page = parsePagingInt(req.query.page, 1, Number.MAX_SAFE_INTEGER);
   const sql = `SELECT id, category, biz_key, name, subtype, status, source_path, source_hash, source_kind, updated_at, created_at, data
                FROM asset WHERE ${w} ORDER BY category, name, biz_key` + (hasPaging ? ' LIMIT ? OFFSET ?' : '');
   const rows = db.prepare(sql).all(...params, ...(hasPaging ? [limit, (page - 1) * limit] : []));

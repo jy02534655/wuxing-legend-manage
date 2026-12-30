@@ -7,6 +7,17 @@ import { indexMedia } from '../core/mediaIndex.js';
 
 const r = express.Router();
 
+// AB-035：统一分页参数解析（与 assets/validate 同口径）
+function parsePagingInt(raw, fallback, max) {
+  if (raw === undefined || raw === null) return fallback;
+  const s = Array.isArray(raw) ? String(raw[raw.length - 1]) : String(raw);
+  if (s.trim() === '') return fallback;
+  const n = Number(s.trim());
+  if (!Number.isFinite(n)) return fallback;
+  const f = Math.floor(n);
+  return Math.max(1, Math.min(max, f));
+}
+
 // 素材 ↔ 资产 匹配（模块 F：预览卡片上的「编辑属性」入口）
 function matchAsset(db, projectId, m) {
   const g = m.meta && m.meta.group;
@@ -48,8 +59,8 @@ r.get('/', (req, res) => withProject(req, res, (project, db) => {
     items = items.filter((x) => (x.meta.name || '').toLowerCase().includes(s) || x.path.toLowerCase().includes(s));
   }
   const hasPaging = req.query.page !== undefined || req.query.limit !== undefined;
-  const limit = Math.min(Number(req.query.limit || 60), 500);
-  const page = Math.max(Number(req.query.page || 1), 1);
+  const limit = parsePagingInt(req.query.limit, 50, 500);
+  const page = parsePagingInt(req.query.page, 1, Number.MAX_SAFE_INTEGER);
   const slice = hasPaging ? items.slice((page - 1) * limit, page * limit) : items;
   return { items: slice, total: items.length, page, limit, paginated: hasPaging, has_more: hasPaging ? page * limit < items.length : false };
 }));
