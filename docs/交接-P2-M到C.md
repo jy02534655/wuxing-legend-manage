@@ -79,7 +79,7 @@
 - 本地直接运行 `node asset-board/tests/catalog_cards_readonly.test.mjs`：93 通过 / 0 失败（exit 0）；回归 `node asset-board/tests/ui_cards.test.mjs`：110 通过 / 0 失败；`cd asset-board/web && npm run build`：exit 0（vite 6.4.6，1716 modules transformed，built in 8.10s）。
 - 页面实测（5280 旧后端进程 + 新构建 dist，只读访问、未重启服务）：`#/catalog/equip_set` 无「新建」按钮、显示「只读浏览」徽标 + 原因 alert、卡片缺图占位（data-missing=1 / reason=no_image）、点卡片开大弹窗（`?detail=<id>`），页签「只读详情 / 关联 / 完整 JSON」，footer 仅「关闭」、无 ObjectEditor、无保存/发布按钮，关闭后 `?detail=` 清除；`#/catalog/skill` 有「新建」、50 张卡片有图标（data-missing=0），点卡片弹窗有 ObjectEditor「保存（草稿）」+ footer「去发布（写回源文件）」、无「保存并发布」；切「表格」→ `?view=table` + localStorage 记住，表格 50 行 + 分页 + 原有列头，行点击同样进大弹窗。
 - 未重启 5280 活服务；未写真实游戏仓（测试全部在 `os.tmpdir()` 临时副本）；未改 `tests/run_all.mjs`。
-- 提交：`git add` 仅本会话 7 个路径，commit message 带 `plan-31`（哈希见下一行补记）。
+- 提交：`9f32ef5`（`plan-31: M 会话通用分类页卡片化 + 只读分类入口收敛…`，只含本会话 7 个路径，未带入其他会话改动）。
 
 ## 7. 遗留 / 说明
 
