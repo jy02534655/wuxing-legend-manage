@@ -85,7 +85,7 @@
 - 页面自测（5280 旧后端进程 + 新构建 dist，只读访问、未重启服务）：`#/monsters?detail=rm:82` → 掉落组页签的 OriginalDropList 已渲染来源路径告警（`original/monsters.json` 逐怪掉落 + 「必须区分两条路径」+ chance 分母口径）、「编辑（草稿）/ 链路与影响」页签、三个操作按钮（+ 添加掉落 / 保存本组（草稿）/ 去发布页确认 diff）；未修复前分组下拉为空（AB-040），接口层已核实字符串 `filter={"original_monster_id":"82"}` → total 0、数字 → total 1（`82#0`），组件已改为 `monsterIdParam` 转数字。**修复后的整页重渲染目视复查因浏览器被用户接管未完成**（可在 5280 重新打开 `#/monsters?detail=rm:82` 确认分组已加载）。
 - 未重启 5280 活服务；未写真实游戏仓（测试全部在 `os.tmpdir()` 临时副本）；未改 `tests/run_all.mjs` 与父组件 `MonsterDetailPanel.vue`。
 - Bug：`AB-038`（`bug_b44dff9a-4700-42d5-8a7b-86076ff6b5dc`）、`AB-039`（`bug_8ddeef72-7f0e-475f-af17-dc6d66a1fe97`）、`AB-040`（`bug_3c568ed2-6ff3-4b10-93a9-acf0b1a6f125`）已从 `open` 更新为 `fixed` 并写 `fix_info`。
-- 提交：`git add` 仅本会话 5 个路径（2 组件 + lib + 测试 + 本文件），commit message 带 `plan-35`（哈希见下一行补记）。
+- 提交：`52abb45`（`plan-35: Q 会话怪物掉落双路径标注 + 组健康度与爆率影响只读预演…`，只含本会话 5 个路径，未带入其他会话改动）。
 
 ## 9. 遗留 / 说明
 
