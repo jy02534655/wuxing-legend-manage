@@ -96,4 +96,4 @@
 - `AB-PLAN-92`：checklist 三项已勾选，计划状态 `done`（测试门槛：`run_9dc0f9e9-16a9-4965-afca-8ac5531905a1` passed）。
 - 脚本关联：`script_24630b31-ced4-4f73-80ef-dc18f73fae86` ↔ `AB-PLAN-92`（`link_fc50580f-8096-4ba7-b4fd-fc1c9b070398`）。
 - 提交：主提交见下条回填；仅含 `reports/断言口径一致性与验收证据-2026-12-30.md`、`asset-board/tests/assertion_audit.test.mjs`、`docs/交接-P2-BX到C.md`（message 带 `plan-92`）。
-- 主提交哈希：`PENDING_BX_COMMIT`（提交后于本文件回填）。
+- 主提交哈希：`7b45d1c`（`plan-92: BX 全仓断言口径审计 33 条补丁清单 + 27 条验收证据回填 12 条`；仅 3 个 BX 独占文件）；本文件哈希回填为紧随其后的 docs 提交。
