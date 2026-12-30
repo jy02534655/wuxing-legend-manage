@@ -7,7 +7,7 @@
           <el-radio-button label="sprite_strip">序列帧</el-radio-button>
           <el-radio-button label="tileset">地图瓦片</el-radio-button>
           <el-radio-button label="portrait">头像</el-radio-button>
-          <el-radio-button label="icon">道具图标</el-radio-button>
+          <el-radio-button label="icon">图标</el-radio-button>
         </el-radio-group>
         <el-select v-model="group" placeholder="分组" style="width: 150px" clearable @change="reload">
           <el-option label="怪物 enemy" value="enemy" />
@@ -17,6 +17,7 @@
           <el-option label="怪物头像 monster_face" value="monster_face" />
           <el-option label="NPC 头像 npc_face" value="npc_face" />
           <el-option label="道具图标 item_icon" value="item_icon" />
+          <el-option label="技能图标 skill_icon" value="skill_icon" />
         </el-select>
         <el-input v-model="q" placeholder="按名称搜索" style="width: 220px" clearable @keyup.enter="reload" @clear="reload" />
         <el-button type="primary" @click="reload">搜索</el-button>

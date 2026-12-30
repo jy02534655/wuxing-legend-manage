@@ -29,6 +29,11 @@
       @row-click="(row) => $router.push(`/catalog/${activeCat}/${row.id}`)"
     >
       <el-table-column label="编号" prop="biz_key" width="170" show-overflow-tooltip />
+      <el-table-column v-if="activeCat === 'skill'" label="图标" width="72">
+        <template #default="{ row }">
+          <div class="mini"><PreviewImage :image="skillImage(row)" :alt="row.name" /></div>
+        </template>
+      </el-table-column>
       <el-table-column v-for="c in columns" :key="c.key" :label="c.label" min-width="130" show-overflow-tooltip>
         <template #default="{ row }">{{ fmt(row.cols ? row.cols[c.key] : row[c.key]) }}</template>
       </el-table-column>
@@ -52,8 +57,9 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { api, qs } from '../api.js';
+import { api, qs, mediaUrl } from '../api.js';
 import AssetCreateDialog from '../components/AssetCreateDialog.vue';
+import PreviewImage from '../components/PreviewImage.vue';
 import { ACHIEVEMENT_CATEGORIES } from '../navigation.js';
 
 const route = useRoute();
@@ -102,6 +108,12 @@ function fmt(v) {
   if (typeof v === 'boolean') return v ? '是' : '否';
   if (typeof v === 'object') return JSON.stringify(v);
   return String(v);
+}
+
+function skillImage(row) {
+  return row && row.preview_path
+    ? { url: mediaUrl(row.preview_path), missing: false, reason: '' }
+    : { url: '', missing: true, reason: 'no_icon' };
 }
 
 async function load() {
@@ -177,4 +189,5 @@ if (route.params.category === 'achievement') {
 .pager { display: flex; justify-content: flex-end; margin-top: 10px; }
 .ach-tabs { margin-bottom: 8px; }
 :deep(.clickable) { cursor: pointer; }
+.mini :deep(.preview-image) { width: 36px; height: 36px; }
 </style>

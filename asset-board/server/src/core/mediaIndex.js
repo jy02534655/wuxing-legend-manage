@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { nowIso, newId } from './db.js';
 import { monsterKind } from './relations.js';
+import { loadSkillSlugMap } from './skillIcons.js';
 
 function firstPng(dir) {
   try {
@@ -61,6 +62,7 @@ function buildAssetIndex(db, projectId) {
 
 function resolveAssetId(row, meta, idx) {
   if (idx.byPath.has(row.path)) return idx.byPath.get(row.path);
+  if (row.kind === 'icon' && meta.group === 'skill_icon') return meta.skill_id ? idx.byBiz.get('skill|' + meta.skill_id) || null : null;
   if (row.kind === 'icon') return idx.byBiz.get('item|' + meta.name) || null;
   if (row.kind === 'portrait' && meta.group === 'npc_face') return idx.byBiz.get('npc|' + meta.name) || null;
   if (row.kind === 'portrait' && meta.group === 'monster_face') return idx.byKind.get(meta.name) || idx.byBiz.get('monster|' + meta.name) || null;
@@ -142,10 +144,27 @@ export function indexMedia(project, db) {
   }
 
   // 6) 道具图标 assets/ui/icons/item/<item_id>.png
+  //    排除历史残留的 micon_<帧号>.png（旧版技能图标，与 assets/ui/icons/magic/ 逐字节重复，不属于道具）
   const iconDir = path.join(root, 'ui', 'icons', 'item');
   if (fs.existsSync(iconDir)) {
     for (const f of fs.readdirSync(iconDir).filter((x) => x.endsWith('.png'))) {
+      if (/^micon_\d+\.png$/i.test(f)) continue;
       rows.push({ kind: 'icon', path: rel(project.path, path.join(iconDir, f)), meta: { group: 'item_icon', name: f.replace(/\.png$/, '') } });
+    }
+  }
+
+  // 7) 技能图标 assets/ui/icons/skill_2x/<slug>.png（ART-004 F3 重绘，109 张）
+  //    meta.skill_id 由 skills.json / batch_manifest 的 skill_id → slug 映射反查，用于绑定 skill 资产
+  const skillIconDir = path.join(root, 'ui', 'icons', 'skill_2x');
+  if (fs.existsSync(skillIconDir)) {
+    const slugToSkill = new Map();
+    for (const [skillId, slug] of loadSkillSlugMap(project.path)) if (!slugToSkill.has(slug)) slugToSkill.set(slug, skillId);
+    for (const f of fs.readdirSync(skillIconDir).filter((x) => x.endsWith('.png'))) {
+      const slug = f.replace(/\.png$/, '');
+      const meta = { group: 'skill_icon', name: slug };
+      const skillId = slugToSkill.get(slug);
+      if (skillId) meta.skill_id = skillId;
+      rows.push({ kind: 'icon', path: rel(project.path, path.join(skillIconDir, f)), meta });
     }
   }
 

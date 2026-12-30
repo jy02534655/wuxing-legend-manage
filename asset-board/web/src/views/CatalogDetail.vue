@@ -9,6 +9,7 @@
     <template v-if="asset">
       <el-card shadow="never" class="head-card">
         <div class="head">
+          <PreviewImage v-if="asset.category === 'skill'" class="head-icon" :image="skillImage" :alt="asset.name" />
           <div class="info">
             <div class="title">
               {{ asset.name }}
@@ -58,8 +59,9 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { api } from '../api.js';
+import { api, mediaUrl } from '../api.js';
 import ObjectEditor from '../components/ObjectEditor.vue';
+import PreviewImage from '../components/PreviewImage.vue';
 import DialogueEntriesEditor from '../components/DialogueEntriesEditor.vue';
 import RefPanel from '../components/RefPanel.vue';
 import DeleteAsset from '../components/DeleteAsset.vue';
@@ -70,6 +72,9 @@ const asset = ref(null);
 const editor = ref(null);
 const loading = ref(false);
 const tick = ref(0);
+const skillImage = computed(() => (asset.value && asset.value.preview && !asset.value.preview.missing && asset.value.preview.path
+  ? { url: mediaUrl(asset.value.preview.path), missing: false, reason: '' }
+  : { url: '', missing: true, reason: (asset.value && asset.value.preview && asset.value.preview.reason) || 'no_icon' }));
 
 async function load() {
   loading.value = true;
@@ -90,6 +95,7 @@ watch(() => route.params.id, load, { immediate: true });
 .crumbs .cur { color: var(--text-secondary); }
 .head-card { margin-bottom: 12px; }
 .head { display: flex; gap: 14px; align-items: center; }
+.head-icon { width: 56px; height: 56px; flex: none; }
 .info { flex: 1; min-width: 0; }
 .title { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .meta { margin-top: 4px; color: var(--text-secondary); font-size: 12px; }

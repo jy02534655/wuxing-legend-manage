@@ -1,9 +1,10 @@
-// preview.js — 预览解析（A-4）：道具图标 / 原版装备 item_store / 怪物与 NPC 头像 / 地图图集
+// preview.js — 预览解析（A-4）：道具图标 / 原版装备 item_store / 技能图标 / 怪物与 NPC 头像 / 地图图集
 // 统一返回 { kind, path, url?, missing, reason } | null
 //   missing=true 时 path='' 且 reason ∈ no_icon | no_face | no_atlas | no_image
 // 缺图一律显式标记，不允许回退到别的图冒充。
 import fs from 'node:fs';
 import path from 'node:path';
+import { skillSlugFor, SKILL_ICON_DIR } from './skillIcons.js';
 
 const manifestCache = new Map(); // absPath -> { mtimeMs, index: Map<number,string> }
 
@@ -53,6 +54,14 @@ export function resolvePreview(projectPath, category, data) {
     const img = d.image;
     if (img === undefined || img === null || img === '') return miss('icon', 'no_icon');
     const rel = `assets/ui/icons/item_store/store_${img}.png`;
+    return existsRel(projectPath, rel) ? hit('icon', rel) : miss('icon', 'no_icon');
+  }
+
+  // ART-004 F3：技能图标 = skill_2x/<slug>.png（只认重绘新图标，缺图显式标记，不回退旧 micon）
+  if (category === 'skill') {
+    const slug = skillSlugFor(d);
+    if (!slug) return miss('icon', 'no_icon');
+    const rel = `${SKILL_ICON_DIR}/${slug}.png`;
     return existsRel(projectPath, rel) ? hit('icon', rel) : miss('icon', 'no_icon');
   }
 

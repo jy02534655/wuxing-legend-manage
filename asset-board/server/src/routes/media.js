@@ -15,6 +15,11 @@ function matchAsset(db, projectId, m) {
   if (g === 'item_icon') {
     return db.prepare(`SELECT id, category, biz_key, name FROM asset WHERE project_id = ? AND category = 'item' AND biz_key = ?`).get(projectId, name) || null;
   }
+  if (g === 'skill_icon') {
+    const skillId = (m.meta && m.meta.skill_id) || '';
+    if (!skillId) return null;
+    return db.prepare(`SELECT id, category, biz_key, name FROM asset WHERE project_id = ? AND category = 'skill' AND biz_key = ?`).get(projectId, skillId) || null;
+  }
   if (g === 'map') {
     return db.prepare(`SELECT id, category, biz_key, name FROM asset WHERE project_id = ? AND category = 'map' AND subtype = ?`).get(projectId, name) || null;
   }
