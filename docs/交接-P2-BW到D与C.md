@@ -106,7 +106,7 @@ function onThumbHotspot(e) {
 - 计划关联：`link_f78982c8-989e-417e-a2eb-cd99d57bd507`（`POST /api/links`，source_type=plan → `plan_dbfb39a2-cb43-41a9-b5de-9b649e68f12e`，relation_type=verify）。
 - dev-board 触发（终跑）：`run_b2d4cfeb-6e1e-4217-8f4f-469277a172e1` — **status=passed / exit_code=0 / 耗时 1229ms**（本地直跑同结果 77/0；触发前 `/api/health` `running=0, queued=0, retrying=0`，无排队/跳过）。
 - 计划：`AB-PLAN-91` 已置 `done`（checklist 4/4 ☑，`closure_gaps=[]`，`test_run_total=1 / test_passed_total=1`）；验收 `A197` 经 REST 置 `已验证（2026-12-30）`（`coverage=covered`，字段级 change_log 由服务端写入）。
-- 提交：仅 `git add` 本会话 4 个独占路径，主提交 `（见提交后回填）`（message 带 `plan-91` / `AB-PLAN-91` / `AB-REQ-95` / `A197`）。
+- 提交：仅 `git add` 本会话 4 个独占路径，主提交 `b50a63a3fbf67ff58b9811ec3520a726f7554893`（`b50a63a`，message 带 `plan-91` / `AB-PLAN-91` / `AB-REQ-95` / `A197`）；本行哈希回填为后续文档提交。
 
 ## 6. 已知限制与注意事项
 
