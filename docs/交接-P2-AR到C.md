@@ -58,7 +58,8 @@ node "E:/游戏/我的传奇管理台/asset-board/tests/commit_msg_guard.mjs" --
 | 计划 | `AB-PLAN-62`（`plan_38dd9667-c354-4cb6-b0a6-2674f9446fd8`），开工 `in_progress` → 测试通过后 `done` 并勾选 checklist |
 | 脚本登记 | `script_f51f615e-0cd2-4c94-bca4-4586cfd4ef43`（`type=integration`、`gate=none`、`timeout=600`、`tags=[integration,audit]`，命令 `node "E:/游戏/我的传奇管理台/asset-board/tests/commit_msg_guard.mjs"`，`client_request_id=ab-plan-62-commit-msg-guard-script`） |
 | 计划关联 | `link_1a992966-0029-44b3-8cf7-3b275e9afe1d` → `AB-PLAN-62`（`source_type=plan`、`relation_type=verify`，`client_request_id=ab-plan-62-commit-msg-guard-link`） |
-| test_run | `run_8488c178-c4fd-4886-812e-5e53f5217bcf` — **status=passed，exit_code=0，耗时 2090ms**（触发前 `/api/health` running=0/queued=0/retrying=0，无排队/跳过；日志 `.dev-board/logs/run_8488c178-c4fd-4886-812e-5e53f5217bcf.log`，自检 12 通过 / 0 失败） |
+| test_run（首次） | `run_8488c178-c4fd-4886-812e-5e53f5217bcf` — **status=passed，exit_code=0，耗时 2090ms**（触发前 `/api/health` running=0/queued=0/retrying=0，无排队/跳过；日志 `.dev-board/logs/run_8488c178-c4fd-4886-812e-5e53f5217bcf.log`，自检 12 通过 / 0 失败） |
+| test_run（加固后复跑） | `run_570743aa-8b98-48d9-a612-6672a62c13a3` — **status=passed，exit_code=0，耗时 2995ms**（触发前 `/api/test-runs?status=running` 为空，无排队/跳过；自检 12 通过 / 0 失败）。触发原因：并行会话持续提交后 `a4ac57b` 滑出最近 30 条窗口，守卫自检失败；已补历史锚点只读补入（`a4ac57b` / `27af1ba`，窗口外固定纳入，`--commit=` 单提交模式自检同步按锚点补算），提交 `8802936` |
 | Bug 台账 | `AB-042`（`bug_f7b24f39-f310-476e-88be-03ac6237aab5`）：`open` → `fixed`，`fix_info` 记录日期 / 文件 / 处置（不改写共享历史）/ 验证命令与真实结果 / 更正提交哈希 |
 
 ### 4.2 本地直接运行
@@ -69,7 +70,9 @@ node "E:/游戏/我的传奇管理台/asset-board/tests/commit_msg_guard.mjs" --
 ### 4.3 本会话提交
 
 - **主提交（更正说明提交）**：哈希 `56bdd6d`（`56bdd6d6df363ac5eda838dbeb353bd206623fa5`）；仅 `asset-board/tests/commit_msg_guard.mjs`、`docs/提交规范-2026-12-30.md`、`docs/交接-P2-AR到C.md` 三文件；message 内联且带 `plan-62` / `AB-042`，正文说明更正对象 `a4ac57b` 与不改写历史处置。
-- **补记提交**：在主提交之后补记本行哈希与 dev-board 闭环证据（同名 `plan-62` / `AB-042`，仅本交接文档变更），见 `git log --grep plan-62`。
+- **补记提交**：`d0fc358`（交接补记 `56bdd6d` 哈希与 dev-board 闭环证据）、`ffb8204`（规范文档补记 `56bdd6d`）；均仅文档变更。
+- **守卫加固提交**：`8802936`（`commit_msg_guard.mjs` 历史锚点 + 规范文档 §3.1/§5 补记；复跑 `run_570743aa-8b98-48d9-a612-6672a62c13a3` passed / exit 0）。
+- 其余 `plan-62` 补记见 `git log --grep plan-62`。
 - **dev-board 闭环确认（2026-12-30）**：`AB-042`（`bug_f7b24f39-f310-476e-88be-03ac6237aab5`）→ `fixed` + `fix_info`（commit `56bdd6d`、test_run `run_8488c178-c4fd-4886-812e-5e53f5217bcf` passed / exit 0 / 2090ms）；`AB-PLAN-62` → `done`，3 项 checklist 已勾选；脚本 `script_f51f615e-0cd2-4c94-bca4-4586cfd4ef43` + 关联 `link_1a992966-0029-44b3-8cf7-3b275e9afe1d` 已登记。
 
 ## 5. 红线自查
