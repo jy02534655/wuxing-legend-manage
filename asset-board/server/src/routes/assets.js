@@ -7,6 +7,7 @@ import { resolvePreview, statsOf, getEditorModel } from '../core/mir3.js';
 import { getImpact, cascadeRename } from '../core/publisher.js';
 import { rebuildRelations, rewriteReferences, monsterKind } from '../core/relations.js';
 import { validateDialogueEntries } from '../core/npcDialogue.js';
+import { readOnlyRejection, readOnlyReasonOf, readOnlySkippedItem, isReadOnlyCategory } from '../core/readOnlyGuard.js';
 import {
   acquireWriteLock, releaseWriteLock, expectedHashOf, verifyExpectedHash, assetVersionHash, nextUpdatedAt,
   idempotencyKeyOf, beginIdempotent, completeIdempotent, abortIdempotent, conflictPayload,
@@ -152,11 +153,35 @@ r.post('/batch', (req, res) => withProject(req, res, (project, db) => {
   if (!SAFE_KEY.test(String(field || ''))) return badRequest(res, [{ field: 'field', message: 'field 非法' }]);
   if (!['set', 'mul', 'add'].includes(op)) return badRequest(res, [{ field: 'op', message: 'op 仅支持 set / mul / add' }]);
 
+  // CN-R6：前置扫描只读分类（唯一口径 publisher.js READONLY_BROWSE ∪ READONLY_CATEGORIES）
+  const existingBatch = new Map();
+  const readOnlyBatch = new Map();
+  for (const id of ids) {
+    const a = db.prepare('SELECT id, category, biz_key FROM asset WHERE project_id = ? AND id = ?').get(project.id, id);
+    if (!a) continue;
+    if (!existingBatch.has(a.id)) existingBatch.set(a.id, a);
+    if (isReadOnlyCategory(a.category) && !readOnlyBatch.has(a.id)) readOnlyBatch.set(a.id, a);
+  }
+  if (readOnlyBatch.size && readOnlyBatch.size === existingBatch.size) {
+    const rows = [...readOnlyBatch.values()];
+    const reasons = [...new Set(rows.map((a) => readOnlyReasonOf(a.category)))];
+    const reasonText = reasons.join('；');
+    res.status(403).json({
+      success: false,
+      code: 'read_only_category',
+      read_only_reason: reasonText,
+      errors: [{ field: 'ids', message: `只读分类服务端禁止写入（${[...new Set(rows.map((a) => a.category))].join(', ')}）：${reasonText}`, read_only_reason: reasonText }],
+      rejected: rows.map((a) => readOnlySkippedItem(a)),
+    });
+    return;
+  }
+
   const updated = [];
   const skipped = [];
   for (const id of ids) {
     const a = db.prepare('SELECT * FROM asset WHERE project_id = ? AND id = ?').get(project.id, id);
     if (!a) { skipped.push({ id, reason: '不存在' }); continue; }
+    if (readOnlyBatch.has(id)) { skipped.push(readOnlySkippedItem(a)); continue; }
     const schema = schemaOf(db, a.category);
     const def = schema.find((f) => f.key === field);
     if (!def) { skipped.push({ id, biz_key: a.biz_key, reason: `字段 ${field} 不在 ${a.category} 的字段定义中` }); continue; }
@@ -186,7 +211,9 @@ r.post('/batch', (req, res) => withProject(req, res, (project, db) => {
   }
   logChange(db, project.id, 'asset', 'batch', 'batch_update', { op, field, value, updated: updated.length, skipped: skipped.length }, 'user');
   rebuildRelations(project, db);
-  return { updated: updated.length, skipped, preview: updated };
+  const batchResult = { updated: updated.length, skipped, preview: updated };
+  if (readOnlyBatch.size) batchResult.read_only_rejected = readOnlyBatch.size;
+  return batchResult;
 }));
 
 r.get('/:id', (req, res) => withProject(req, res, (project, db) => {
@@ -211,6 +238,9 @@ r.get('/:id/impact', (req, res) => withProject(req, res, (project, db) => {
 r.post('/', (req, res) => withProject(req, res, (project, db) => {
   const body = req.body || {};
   const category = String(body.category || '');
+  // CN-R6：只读分类服务端前置拒绝（唯一口径来自 publisher.js 既有只读集合）
+  const ro = readOnlyRejection(category);
+  if (ro) { res.status(ro.status).json(ro.body); return; }
   const cat = db.prepare('SELECT * FROM category_def WHERE key = ?').get(category);
   if (!cat) return badRequest(res, [{ field: 'category', message: `未知分类：${category}` }]);
   const schema = compileSchema(category, cat.schema_json);
@@ -234,6 +264,12 @@ r.post('/', (req, res) => withProject(req, res, (project, db) => {
 
 r.put('/:id', (req, res) => withProject(req, res, (project, db) => {
   const assetId = req.params.id;
+  // CN-R6：只读分类服务端前置拒绝（在写锁/幂等校验前拦截；可写分类路径零变化）
+  const preAsset = db.prepare('SELECT category FROM asset WHERE project_id = ? AND id = ?').get(project.id, assetId);
+  if (preAsset) {
+    const ro = readOnlyRejection(preAsset.category);
+    if (ro) { res.status(ro.status).json(ro.body); return; }
+  }
   const scope = `asset:${assetId}`;
   // AB-PLAN-87：同资产草稿写进程内互斥（显式 409）；finally 保证异常也释放
   let lock = null;
@@ -331,6 +367,9 @@ r.put('/:id', (req, res) => withProject(req, res, (project, db) => {
 r.delete('/:id', (req, res) => withProject(req, res, (project, db) => {
   const a = db.prepare('SELECT * FROM asset WHERE project_id = ? AND id = ?').get(project.id, req.params.id);
   if (!a) return undefined;
+  // CN-R6：只读分类服务端前置拒绝（含 force=true，不允许删除只读记录）
+  const ro = readOnlyRejection(a.category);
+  if (ro) { res.status(ro.status).json(ro.body); return; }
   const rels = db.prepare('SELECT COUNT(*) c FROM asset_relation WHERE project_id = ? AND (from_id = ? OR to_id = ?)').get(project.id, a.id, a.id).c;
   const impact = getImpact(project, db, a);
   const refs = (impact.total || 0) + rels;
