@@ -187,7 +187,6 @@ const itemIds = ref(null);
 const rawLoaded = ref(false);
 const itemsLoaded = ref(false);
 const serverTotal = ref(0);
-const facets = ref({ groups: [], sources: {}, missing_image: 0 });
 const meta = ref(null);
 const loading = ref(false);
 
@@ -208,15 +207,14 @@ const tabs = [
 async function fetchAllSetCards() {
   const out = [];
   let total = 0;
-  let f = { groups: [], sources: {}, missing_image: 0 };
   for (let p = 1; p <= 20; p += 1) {
     const d = await api('/domain/sets' + qs({ page: p, limit: 200 }));
-    if (p === 1) { total = d.total || 0; f = d.facets || f; }
+    if (p === 1) total = d.total || 0;
     const got = d.items || [];
     out.push(...got);
     if (!got.length || out.length >= total) break;
   }
-  return { cards: out, total, facets: f };
+  return { cards: out, total };
 }
 
 // equip_set 原始明细（members / bonuses / required_item_ids）：一次拉全，供加成属性筛选与缺成员判定
@@ -256,7 +254,6 @@ async function load() {
     const res = await fetchAllSetCards();
     cards.value = res.cards;
     serverTotal.value = res.total;
-    facets.value = res.facets || { groups: [], sources: {}, missing_image: 0 };
     meta.value = { imported: (res.total || 0) > 0 };
   } catch (e) {
     ElMessage.error(e.message);
