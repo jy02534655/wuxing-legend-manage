@@ -1,14 +1,13 @@
 import { createRouter, createWebHashHistory } from 'vue-router';
 import Overview from './views/Overview.vue';
 import ItemList from './views/ItemList.vue';
-import ItemDetail from './views/ItemDetail.vue';
 import MonsterList from './views/MonsterList.vue';
-import MonsterDetail from './views/MonsterDetail.vue';
 import MapList from './views/MapList.vue';
-import MapDetail from './views/MapDetail.vue';
+import SetList from './views/SetList.vue';
 import CatalogList from './views/CatalogList.vue';
 import CatalogDetail from './views/CatalogDetail.vue';
-import QuestChain from './views/QuestChain.vue';
+import QuestBoard from './views/QuestBoard.vue';
+import NpcBoard from './views/NpcBoard.vue';
 import Media from './views/Media.vue';
 import Logs from './views/Logs.vue';
 import Prob from './views/Prob.vue';
@@ -20,33 +19,43 @@ import Publish from './views/Publish.vue';
 import Saves from './views/Saves.vue';
 import Gm from './views/Gm.vue';
 
-// 信息架构：一级导航按业务对象划分（道具/装备、怪物、素材、地图/刷怪、系统），
-// 列表页与详情页各有独立路由，浏览器前进/后退可用；详情页 meta.menu 指向所属一级菜单。
+// 信息架构（AB-PLAN-18 §4.5）：
+// 固定一级 9 项 + 系统分组（/system/* 不变）+ 更多分类（/catalog/:category）。
+// 旧地址（/original-items、/original-monsters、/quests/chain、/shops、/items/:id 等）统一重定向，
+// 保留 id/参数；ItemDetail/MonsterDetail/MapDetail 文件保留但不直接被路由指向。
 export default createRouter({
   history: createWebHashHistory(),
   routes: [
     { path: '/', redirect: '/overview' },
     { path: '/overview', component: Overview, meta: { title: '总览', menu: '/overview' } },
 
-    { path: '/items', component: ItemList, meta: { title: '道具 / 装备', menu: '/items', category: 'item', listPath: '/items' } },
-    { path: '/items/:id', component: ItemDetail, meta: { title: '道具详情', menu: '/items', category: 'item', listPath: '/items' } },
-    // A1：原版装备库（original/items.json）复用道具列表 / 详情组件，按 meta.category 切分类
-    { path: '/original-items', component: ItemList, meta: { title: '原版装备', menu: '/original-items', category: 'original_item', listPath: '/original-items' } },
-    { path: '/original-items/:id', component: ItemDetail, meta: { title: '原版装备详情', menu: '/original-items', category: 'original_item', listPath: '/original-items' } },
-    { path: '/monsters', component: MonsterList, meta: { title: '怪物', menu: '/monsters', category: 'monster', listPath: '/monsters' } },
-    { path: '/monsters/:id', component: MonsterDetail, meta: { title: '怪物详情', menu: '/monsters', category: 'monster', listPath: '/monsters' } },
-    // A2：原版怪物库（original/monsters.json）复用怪物列表 / 详情组件，按 meta.category 切分类
-    { path: '/original-monsters', component: MonsterList, meta: { title: '原版怪物', menu: '/original-monsters', category: 'original_monster', listPath: '/original-monsters' } },
-    { path: '/original-monsters/:id', component: MonsterDetail, meta: { title: '原版怪物详情', menu: '/original-monsters', category: 'original_monster', listPath: '/original-monsters' } },
-    { path: '/maps', component: MapList, meta: { title: '地图 / 刷怪', menu: '/maps' } },
-    { path: '/maps/:id', component: MapDetail, meta: { title: '地图详情', menu: '/maps' } },
+    // ── 固定一级：道具 / 怪物 / 套装 / 地图 / 任务 / NPC / 商店 / 素材 ──
+    { path: '/items', component: ItemList, meta: { title: '道具', menu: '/items', kind: 'item' } },
+    { path: '/items/:id', redirect: (to) => ({ path: '/items', query: { detailAsset: to.params.id } }) },
+    { path: '/monsters', component: MonsterList, meta: { title: '怪物', menu: '/monsters', kind: 'monster' } },
+    { path: '/monsters/:id', redirect: (to) => ({ path: '/monsters', query: { detailAsset: to.params.id } }) },
+    { path: '/sets', component: SetList, meta: { title: '套装', menu: '/sets' } },
+    { path: '/maps', component: MapList, meta: { title: '地图', menu: '/maps' } },
+    { path: '/maps/:id', redirect: (to) => ({ path: '/maps', query: { detailAsset: to.params.id } }) },
+    { path: '/quests', component: QuestBoard, meta: { title: '任务', menu: '/quests' } },
+    { path: '/npcs', component: NpcBoard, meta: { title: 'NPC', menu: '/npcs' } },
     { path: '/media', component: Media, meta: { title: '素材', menu: '/media' } },
 
-    // 其余分类（任务 / NPC / 商店 / 卡牌 / 技能 / 成就 / 挖宝点 / 卜卦 / 刷怪密度）：通用列表 + 通用详情
-    { path: '/quests/chain', component: QuestChain, meta: { title: '任务链', menu: '/catalog/quest' } },
+    // ── 其余分类（商店 / 技能 / 成就 / 挖宝点 / 卜卦 / 刷怪密度 / 图鉴 / 副本 / 传送档案等）──
+    { path: '/shops', redirect: '/catalog/shop' },
+    { path: '/catalog/quest', redirect: '/quests' },
+    { path: '/catalog/npc', redirect: '/npcs' },
     { path: '/catalog/:category', component: CatalogList, meta: { title: '分类列表', menu: (to) => `/catalog/${to.params.category}` } },
     { path: '/catalog/:category/:id', component: CatalogDetail, meta: { title: '记录详情', menu: (to) => `/catalog/${to.params.category}` } },
 
+    // ── 旧路由兼容（保留 id / 参数；不 404）──
+    { path: '/original-items', redirect: '/items' },
+    { path: '/original-items/:id', redirect: (to) => ({ path: '/items', query: { detailAsset: to.params.id } }) },
+    { path: '/original-monsters', redirect: '/monsters' },
+    { path: '/original-monsters/:id', redirect: (to) => ({ path: '/monsters', query: { detailAsset: to.params.id } }) },
+    { path: '/quests/chain', redirect: (to) => ({ path: '/quests', query: { ...to.query, view: 'graph' } }) },
+
+    // ── 系统分组（/system/* 不变）──
     { path: '/system/publish', component: Publish, meta: { title: '发布回写', menu: '/system/publish' } },
     { path: '/system/import', component: ImportBackup, meta: { title: '导入与备份', menu: '/system/import' } },
     { path: '/system/saves', component: Saves, meta: { title: '存档管理', menu: '/system/saves' } },
@@ -58,7 +67,7 @@ export default createRouter({
     { path: '/system/categories', component: Categories, meta: { title: '分类与字段', menu: '/system/categories' } },
     { path: '/system/logs', component: Logs, meta: { title: '变更日志', menu: '/system/logs' } },
 
-    // 旧地址兼容（P1 的单页入口已拆成对象页面）
+    // ── 旧系统地址兼容 ──
     { path: '/assets', redirect: '/items' },
     { path: '/publish', redirect: '/system/publish' },
     { path: '/import', redirect: '/system/import' },

@@ -30,8 +30,9 @@
     <div class="app-body">
       <aside class="sidebar" :class="{ collapsed: sidebarCollapsed }">
         <nav class="sidebar-nav">
+          <!-- 固定一级 9 项 -->
           <router-link
-            v-for="key in navOrder"
+            v-for="key in fixedItems"
             :key="key"
             :to="ALL_NAV_ITEMS[key].path"
             class="nav-item"
@@ -42,19 +43,60 @@
             <span v-show="!sidebarCollapsed" class="nav-label">{{ ALL_NAV_ITEMS[key].label }}</span>
           </router-link>
 
-          <div v-show="!sidebarCollapsed" v-if="others.length" class="nav-divider" />
-          <router-link
-            v-for="c in others"
-            :key="c.key"
-            :to="`/catalog/${c.key}`"
-            class="nav-item"
-            :class="{ active: isActive(`/catalog/${c.key}`) }"
-            :title="c.name"
+          <!-- 系统分组（折叠） -->
+          <div class="nav-divider" />
+          <button
+            v-if="!sidebarCollapsed"
+            type="button"
+            class="nav-group-toggle"
+            :aria-expanded="systemOpen"
+            @click="systemOpen = !systemOpen"
           >
-            <el-icon class="nav-icon"><component :is="MoreFilled" /></el-icon>
-            <span v-show="!sidebarCollapsed" class="nav-label">{{ c.name }}</span>
-            <span v-show="!sidebarCollapsed" class="nav-count">{{ c.asset_count }}</span>
-          </router-link>
+            <el-icon class="nav-group-arrow" :class="{ open: systemOpen }"><ArrowRight /></el-icon>
+            <span class="nav-group-label">{{ GROUP_LABELS.system }}</span>
+          </button>
+          <template v-if="systemOpen || sidebarCollapsed">
+            <router-link
+              v-for="key in systemItems"
+              :key="key"
+              :to="ALL_NAV_ITEMS[key].path"
+              class="nav-item nav-item--sub"
+              :class="{ active: isActive(ALL_NAV_ITEMS[key].path) }"
+              :title="ALL_NAV_ITEMS[key].label"
+            >
+              <el-icon class="nav-icon"><component :is="ALL_NAV_ITEMS[key].icon" /></el-icon>
+              <span v-show="!sidebarCollapsed" class="nav-label">{{ ALL_NAV_ITEMS[key].label }}</span>
+            </router-link>
+          </template>
+
+          <!-- 更多分类（折叠，动态区） -->
+          <div v-if="!sidebarCollapsed" class="nav-divider" />
+          <button
+            v-if="!sidebarCollapsed"
+            type="button"
+            class="nav-group-toggle"
+            :aria-expanded="moreOpen"
+            @click="moreOpen = !moreOpen"
+          >
+            <el-icon class="nav-group-arrow" :class="{ open: moreOpen }"><ArrowRight /></el-icon>
+            <span class="nav-group-label">{{ GROUP_LABELS.more }}</span>
+            <span class="nav-group-count">{{ moreCats.length }}</span>
+          </button>
+          <template v-if="moreOpen || sidebarCollapsed">
+            <router-link
+              v-for="c in moreCats"
+              :key="c.key"
+              :to="c.key === 'achievement' ? '/catalog/achievement' : `/catalog/${c.key}`"
+              class="nav-item nav-item--sub"
+              :class="{ active: isActive(c.key === 'achievement' ? '/catalog/achievement' : `/catalog/${c.key}`) }"
+              :title="c.name"
+            >
+              <el-icon class="nav-icon"><component :is="moreIcon(c)" /></el-icon>
+              <span v-show="!sidebarCollapsed" class="nav-label">{{ c.name }}</span>
+              <span v-show="!sidebarCollapsed" class="nav-count">{{ c.asset_count }}</span>
+            </router-link>
+            <div v-if="!moreCats.length && !sidebarCollapsed" class="nav-empty">暂无更多分类</div>
+          </template>
         </nav>
       </aside>
 
@@ -90,11 +132,11 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { Fold, Expand, MoreFilled } from '@element-plus/icons-vue';
+import { Fold, Expand, ArrowRight } from '@element-plus/icons-vue';
 import { api } from './api.js';
 import { getToken, setToken } from './lib/session.js';
 import { getProjectId, setProjectId, pickProject } from './lib/project.js';
-import { ALL_NAV_ITEMS, NAV_ORDER, DEDICATED } from './navigation.js';
+import { ALL_NAV_ITEMS, NAV_GROUPS, GROUP_LABELS, MORE_ICONS, buildMoreCategories } from './navigation.js';
 
 const route = useRoute();
 const sidebarCollapsed = ref(false);
@@ -123,13 +165,25 @@ const tokenInput = ref('');
 const loginError = ref('');
 
 const cats = ref([]);
-const others = computed(() => cats.value.filter((c) => !DEDICATED.has(c.key)));
+const moreCats = computed(() => buildMoreCategories(cats.value));
 
-const navOrder = NAV_ORDER;
+const fixedItems = NAV_GROUPS.fixed;
+const systemItems = NAV_GROUPS.system;
+
+const systemOpen = ref(localStorage.getItem('assetboard-nav-system') !== '0');
+const moreOpen = ref(localStorage.getItem('assetboard-nav-more') !== '0');
+function persistOpen() {
+  localStorage.setItem('assetboard-nav-system', systemOpen.value ? '1' : '0');
+  localStorage.setItem('assetboard-nav-more', moreOpen.value ? '1' : '0');
+}
+
+const moreIcon = (c) => MORE_ICONS[c.key] || MORE_ICONS.default;
 
 const isActive = (path) => {
   if (route.path === path) return true;
   if (path !== '/overview' && route.path.startsWith(path + '/')) return true;
+  // 商店入口落在 /catalog/shop，子路由（/catalog/shop/:id）同样高亮
+  if (path === '/catalog/shop' && route.path.startsWith('/catalog/shop/')) return true;
   return false;
 };
 
@@ -176,6 +230,10 @@ onMounted(async () => {
   } catch { /* 忽略 */ }
   try { cats.value = await api('/categories'); } catch { /* 菜单保持静态项 */ }
 });
+
+// 折叠状态持久化（watch 两个 ref 的点击写入）
+import { watch } from 'vue';
+watch([systemOpen, moreOpen], persistOpen);
 </script>
 
 <style>
@@ -183,4 +241,16 @@ onMounted(async () => {
 .logo__mark { color: var(--accent); font-size: 16px; }
 .hint { color: var(--text-secondary); font-size: 12px; }
 .err { color: var(--danger); font-size: 13px; margin-top: 8px; }
+.nav-group-toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 20px; margin-top: 2px;
+  background: transparent; border: none; color: var(--text-secondary); font-size: 12px; cursor: pointer; text-align: left;
+}
+.nav-group-toggle:hover { color: var(--text-primary); background: var(--bg-tertiary); border-radius: var(--radius-sm); }
+.nav-group-arrow { transition: transform 0.15s; font-size: 12px; }
+.nav-group-arrow.open { transform: rotate(90deg); }
+.nav-group-label { font-weight: 600; }
+.nav-group-count { margin-left: auto; font-size: 11px; color: var(--text-tertiary); }
+.nav-item--sub { padding-left: 32px; font-size: 13px; }
+.sidebar.collapsed .nav-item--sub { padding-left: 10px; }
+.nav-empty { color: var(--text-tertiary); font-size: 12px; padding: 4px 20px; }
 </style>
