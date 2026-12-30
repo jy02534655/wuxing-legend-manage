@@ -67,4 +67,4 @@
 
 - 计划 `AB-PLAN-51`（`plan_96f3de2d-fe75-41ed-a600-912709d8ab24`）：开工置 `in_progress`，交付完成后置 `done`。
 - 脚本登记 / 关联 / test_run：见 §2。
-- 提交：只 `git add asset-board/web/src/components/QuickWizard.vue asset-board/web/src/views/CatalogDetail.vue asset-board/tests/quick_wizard.test.mjs docs/交接-P2-AG到C.md`，commit message 带 `plan-51`（哈希交付时补记）。
+- 提交：`7a28908`（plan-51，4 文件 +844 / -3，message 带 `plan-51`）；只 `git add asset-board/web/src/components/QuickWizard.vue asset-board/web/src/views/CatalogDetail.vue asset-board/tests/quick_wizard.test.mjs docs/交接-P2-AG到C.md`。
