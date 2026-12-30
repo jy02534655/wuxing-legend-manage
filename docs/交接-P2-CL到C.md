@@ -60,5 +60,5 @@
 
 ## 8. 提交
 
-- 主提交：见下方回填提交（`git add` 仅本会话 3 个独占文件；commit message 内联 `plan-106` / `AB-PLAN-106` / `AB-REQ-110` / `A212`）。
-- 回填提交：本交接文档哈希回填。
+- 主提交：`37af2e3` — `docs(dict): plan-106 全量数据字典（33 分类×字段×归属×指纹）与一致性守卫（AB-PLAN-106 / AB-REQ-110 / A212）`（3 files changed：`docs/数据字典-2026-12-30.md`、`asset-board/tests/data_dictionary.test.mjs`、`docs/交接-P2-CL到C.md`；仅 `git add` 本会话独占路径，未带入并行会话改动）。
+- 回填提交：本交接文档哈希回填（`docs(handoff): plan-106 CL 交接回填主提交哈希 37af2e3`）。
