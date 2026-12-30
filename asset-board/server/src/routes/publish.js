@@ -177,7 +177,16 @@ r.post('/:id/verify', async (req, res) => {
 });
 
 r.post('/:id/rollback', (req, res) => withProject(req, res, (project, db) => {
-  try { return rollbackPublish(project, db, req.params.id); } catch (e) { return badRequest(res, [{ field: '', message: String(e.message || e) }]); }
+  // AB-063（CG）：按 BA 交接 §4.2 透传 body.force（显式确认才覆盖外部漂移）；
+  // 冲突异常（err.status/err.code，如 rollback_conflict）交由 withProject 映射 409 并透出 conflicts/external_backup_dir；
+  // 其余错误保持原有 400 + 可读信息，不吞掉。
+  const raw = req.body && req.body.force;
+  const force = raw === true || raw === 'true' || raw === 1 || raw === '1';
+  try { return rollbackPublish(project, db, req.params.id, { force }); } catch (e) {
+    const status = Number(e && e.status);
+    if (Number.isInteger(status) && status >= 400 && status <= 599) throw e;
+    return badRequest(res, [{ field: '', message: String(e.message || e) }]);
+  }
 }));
 
 export default r;

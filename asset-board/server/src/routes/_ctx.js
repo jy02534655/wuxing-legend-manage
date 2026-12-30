@@ -26,6 +26,26 @@ export function findProject(req) {
   return resolveProject(req).project;
 }
 
+// AB-063（CG）：冲突类异常按 err.status / err.code 映射 HTTP 状态码，并透出结构化冲突信息
+// （锁信息：lock_key / lock；回滚外部漂移：conflicts / external_backup_dir / external_backup / job_id）。
+// 只映射状态码与附加字段，不改变 BA 的拒绝语义，也不吞掉可读错误信息。
+function errorPayload(e) {
+  const payload = {
+    success: false,
+    errors: [{ field: '', message: String((e && e.message) || e) }],
+  };
+  if (e && typeof e === 'object') {
+    if (e.code !== undefined) payload.code = e.code;
+    if (e.lock_key !== undefined) payload.lock_key = e.lock_key;
+    if (e.lock !== undefined) payload.lock = e.lock;
+    if (e.conflicts !== undefined) payload.conflicts = e.conflicts;
+    if (e.external_backup_dir !== undefined) payload.external_backup_dir = e.external_backup_dir;
+    if (e.external_backup !== undefined) payload.external_backup = e.external_backup;
+    if (e.job_id !== undefined) payload.job_id = e.job_id;
+  }
+  return payload;
+}
+
 export function withProject(req, res, fn) {
   const { project, error, projects } = resolveProject(req);
   if (!project) {
@@ -39,6 +59,11 @@ export function withProject(req, res, fn) {
     if (out !== undefined) res.json({ success: true, data: out });
     else res.status(404).json({ success: false, errors: [{ field: '', message: '未找到对应记录' }] });
   } catch (e) {
+    const status = Number(e && e.status);
+    if (Number.isInteger(status) && status >= 400 && status <= 599) {
+      res.status(status).json(errorPayload(e));
+      return;
+    }
     res.status(500).json({ success: false, errors: [{ field: '', message: String(e && e.message || e) }] });
   }
 }
