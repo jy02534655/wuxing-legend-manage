@@ -1,18 +1,185 @@
 <template>
-  <div class="page">
+  <div class="page npc-board">
     <div class="bar">
       <b>NPC</b>
-      <span class="hint">A-0 桩：A-11 实现 NPC 卡片 + 详情弹窗 + 台词编辑</span>
+      <el-input v-model="q" placeholder="按名称 / ID / 地图搜索" clearable style="width: 240px" @keyup.enter="applyFilters" @clear="applyFilters" />
+      <el-checkbox v-model="missing" @change="applyFilters">只看缺图（{{ facets.missing_image ?? 0 }}）</el-checkbox>
+      <el-button @click="load">刷新</el-button>
+      <span class="total">共 {{ total }} 位 NPC</span>
     </div>
+
+    <CardGrid
+      :items="items"
+      :loading="loading"
+      :total="total"
+      :page="page"
+      :page-size="limit"
+      empty-text="没有 NPC 数据"
+      empty-hint="请到 系统 → 导入与备份 执行导入"
+      @update:page="onPage"
+      @open="openNpc"
+    />
+
+    <DetailDialog
+      :model-value="detailOpen"
+      :title="detail?.card?.title || ''"
+      :subtitle="detail?.card?.subtitle || ''"
+      :image="detail?.card?.image || null"
+      :badges="detailBadges"
+      :tabs="detailTabs"
+      v-model:active-tab="activeTab"
+      :loading="detailLoading"
+      :dirty="dirty"
+      size="wide"
+      @close="closeDetail"
+    >
+      <template #tab-overview>
+        <NpcDetailPanel v-if="detail" :uid="detail.biz_key" :data="detail" :assets="panelAssets" tab="overview" @saved="onSaved" @open="onPanelOpen" @dirty="dirty = $event" />
+      </template>
+      <template #tab-dialogue>
+        <NpcDetailPanel v-if="detail" :uid="detail.biz_key" :data="detail" :assets="panelAssets" tab="dialogue" @saved="onSaved" @open="onPanelOpen" @dirty="dirty = $event" />
+      </template>
+      <template #tab-quests>
+        <NpcDetailPanel v-if="detail" :uid="detail.biz_key" :data="detail" :assets="panelAssets" tab="quests" @saved="onSaved" @open="onPanelOpen" @dirty="dirty = $event" />
+      </template>
+      <template #tab-location>
+        <NpcDetailPanel v-if="detail" :uid="detail.biz_key" :data="detail" :assets="panelAssets" tab="location" @saved="onSaved" @open="onPanelOpen" @dirty="dirty = $event" />
+      </template>
+      <template #footer>
+        <el-button @click="closeDetail">关闭</el-button>
+        <el-button type="primary" :disabled="!detail?.asset_id" @click="goPublish">去发布</el-button>
+      </template>
+    </DetailDialog>
   </div>
 </template>
 
 <script setup>
-// A-0 桩：A-11 实现 /npcs 页面（NPC 卡片 + 弹窗 + 台词）
+// NpcBoard — /npcs：NPC 卡片列表 + 大弹窗（概览/台词+条件台词/相关任务/位置）；?detail= / ?detailAsset= 深链。
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { ElMessage } from 'element-plus';
+import { api, qs } from '../api.js';
+import CardGrid from '../components/CardGrid.vue';
+import DetailDialog from '../components/DetailDialog.vue';
+import NpcDetailPanel from '../components/panels/NpcDetailPanel.vue';
+import { buildBadges } from '../lib/cardModels.js';
+
+const route = useRoute();
+const router = useRouter();
+const limit = 60;
+const q = ref(String(route.query.q || ''));
+const missing = ref(route.query.missing === '1');
+const page = ref(Number(route.query.page) || 1);
+const items = ref([]);
+const total = ref(0);
+const facets = ref({ missing_image: 0 });
+const loading = ref(false);
+
+function syncQuery(extra = {}) {
+  const query = {};
+  const base = { ...route.query, q: q.value || undefined, missing: missing.value ? '1' : undefined, page: page.value > 1 ? String(page.value) : undefined, ...extra };
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && v !== null && v !== '') query[k] = v;
+  router.replace({ path: '/npcs', query });
+}
+function applyFilters() { page.value = 1; syncQuery({}); load(); }
+function onPage(p) { page.value = p; syncQuery({}); load(); }
+
+async function load() {
+  loading.value = true;
+  try {
+    const d = await api('/domain/npcs' + qs({ q: q.value, missing: missing.value ? '1' : '', page: page.value, limit }));
+    items.value = d.items || [];
+    total.value = d.total || 0;
+    facets.value = d.facets || facets.value;
+  } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
+}
+
+// 详情
+const detailOpen = ref(false);
+const detailLoading = ref(false);
+const detailKey = ref('');
+const detail = ref(null);
+const dirty = ref(false);
+const activeTab = ref('overview');
+const detailTabs = [
+  { name: 'overview', label: '概览' },
+  { name: 'dialogue', label: '台词' },
+  { name: 'quests', label: '相关任务' },
+  { name: 'location', label: '位置' },
+];
+const detailBadges = computed(() => (detail.value?.card ? buildBadges(detail.value.card) : []));
+const panelAssets = computed(() => ({ updated_at: detail.value?.updated_at || '' }));
+
+function openNpc(item) {
+  const key = String(item && (item.biz_key || (item.uid || '').replace(/^npc:/, '')) || '');
+  if (!key) return;
+  if (String(route.query.detail || '') !== key) router.push({ path: '/npcs', query: { ...route.query, detail: key, detailAsset: undefined } });
+  fetchDetail(key);
+}
+async function fetchDetail(key) {
+  if (!key) return;
+  detailKey.value = String(key);
+  detailOpen.value = true;
+  detailLoading.value = true;
+  try {
+    detail.value = await api(`/domain/npcs/${encodeURIComponent(key)}`);
+  } catch (e) {
+    ElMessage.error(e.message);
+    closeDetail();
+  } finally {
+    detailLoading.value = false;
+  }
+}
+function closeDetail() {
+  detailOpen.value = false;
+  detail.value = null;
+  detailKey.value = '';
+  dirty.value = false;
+  if (route.query.detail !== undefined || route.query.detailAsset !== undefined) {
+    router.replace({ path: '/npcs', query: { ...route.query, detail: undefined, detailAsset: undefined } });
+  }
+}
+function goPublish() {
+  if (detail.value?.asset_id) router.push({ path: '/system/publish', query: { asset: detail.value.asset_id } });
+}
+function onPanelOpen(target) {
+  if (target && target.kind === 'quest' && target.quest_id) {
+    router.push({ path: '/quests', query: { detail: target.quest_id, view: 'graph' } });
+  }
+}
+async function onSaved(payload) {
+  if (payload && payload.updated_at && detail.value) detail.value = { ...detail.value, updated_at: payload.updated_at };
+  dirty.value = false;
+  await load();
+  if (detailKey.value) fetchDetail(detailKey.value);
+}
+watch(() => [route.query.detail, route.query.detailAsset], async ([key, assetId]) => {
+  if (key) {
+    if (String(key) !== detailKey.value || !detailOpen.value) fetchDetail(String(key));
+    return;
+  }
+  if (assetId) {
+    try {
+      const d = await api('/domain/npcs' + qs({ asset_id: assetId, limit: 1 }));
+      const hit = (d.items || [])[0];
+      if (hit && hit.biz_key) router.replace({ path: '/npcs', query: { ...route.query, detail: hit.biz_key, detailAsset: undefined } });
+      else { ElMessage.warning('未找到对应的 NPC 资产'); router.replace({ path: '/npcs', query: { ...route.query, detailAsset: undefined } }); }
+    } catch (e) { ElMessage.error(e.message); }
+    return;
+  }
+  if (detailOpen.value && !detailLoading.value) {
+    detailOpen.value = false;
+    detail.value = null;
+    detailKey.value = '';
+    dirty.value = false;
+  }
+}, { immediate: true });
+
+onMounted(load);
 </script>
 
 <style scoped>
-.page { padding: 16px; }
-.bar { display: flex; gap: 8px; align-items: center; }
-.hint { color: var(--text-secondary); font-size: 12px; }
+.npc-board { padding: 12px 16px 20px; }
+.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--bg-card); padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
+.total { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
 </style>

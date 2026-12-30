@@ -16,12 +16,45 @@ function schemaOf(db, category) {
   return c ? compileSchema(category, c.schema_json) : [];
 }
 
-// 分类专属的结构校验（AB-PLAN-16）：npc 条件台词 dialogue_entries
-function validationExtras(project, db, category, data) {
-  if (category !== 'npc') return [];
-  const quests = new Set(db.prepare("SELECT biz_key FROM asset WHERE project_id = ? AND category = 'quest'").all(project.id).map((r) => r.biz_key));
-  return validateDialogueEntries(data && data.dialogue_entries, { quests })
-    .map((e) => ({ severity: 'error', code: 'dialogue_invalid', field: e.field, message: e.message }));
+// 任务前置自引用 / 成环校验（§4.6）：两处调用（POST / PUT）共用
+function questPrereqErrors(project, db, keyOverride, data) {
+  const rows = db.prepare("SELECT biz_key, data FROM asset WHERE project_id = ? AND category = 'quest'").all(project.id);
+  const graph = new Map();
+  for (const row of rows) {
+    if (keyOverride && row.biz_key === keyOverride) continue;
+    let d = {};
+    try { d = JSON.parse(row.data || '{}'); } catch { /* noop */ }
+    graph.set(row.biz_key, Array.isArray(d.prerequisites) ? d.prerequisites.map(String) : []);
+  }
+  const selfKey = String(keyOverride || (data && data.quest_id) || '');
+  const pres = Array.isArray(data && data.prerequisites) ? data.prerequisites.map(String) : [];
+  if (selfKey && pres.includes(selfKey)) {
+    return [{ severity: 'error', code: 'quest_cycle', field: 'data.prerequisites', message: `任务不能把自己设为前置：${selfKey}` }];
+  }
+  graph.set(selfKey, pres);
+  const seen = new Set();
+  const stack = [...pres];
+  while (stack.length) {
+    const k = stack.pop();
+    if (selfKey && k === selfKey) {
+      return [{ severity: 'error', code: 'quest_cycle', field: 'data.prerequisites', message: `前置关系成环，涉及任务：${selfKey}` }];
+    }
+    if (seen.has(k)) continue;
+    seen.add(k);
+    for (const p of (graph.get(k) || [])) stack.push(p);
+  }
+  return [];
+}
+
+// 分类专属的结构校验（AB-PLAN-16 / §4.6）
+function validationExtras(project, db, category, data, keyOverride) {
+  if (category === 'npc') {
+    const quests = new Set(db.prepare("SELECT biz_key FROM asset WHERE project_id = ? AND category = 'quest'").all(project.id).map((r) => r.biz_key));
+    return validateDialogueEntries(data && data.dialogue_entries, { quests })
+      .map((e) => ({ severity: 'error', code: 'dialogue_invalid', field: e.field, message: e.message }));
+  }
+  if (category === 'quest') return questPrereqErrors(project, db, keyOverride, data);
+  return [];
 }
 
 function searchText(name, bizKey, data) {
@@ -171,7 +204,7 @@ r.post('/', (req, res) => withProject(req, res, (project, db) => {
   const data = body.data && typeof body.data === 'object' ? body.data : {};
   const bizKey = String(body.biz_key ?? data[cat.key_field] ?? '');
   if (!bizKey) return badRequest(res, [{ field: cat.key_field, message: '业务主键不能为空' }]);
-  const errors = [...validateAssetData(data, schema, { mode: 'write' }), ...validationExtras(project, db, category, data)];
+  const errors = [...validateAssetData(data, schema, { mode: 'write' }), ...validationExtras(project, db, category, data, bizKey)];
   if (errors.some((e) => e.severity === 'error')) return res.status(400).json({ success: false, errors });
   const dup = db.prepare('SELECT id FROM asset WHERE project_id = ? AND category = ? AND biz_key = ?').get(project.id, category, bizKey);
   if (dup) return res.status(409).json({ success: false, errors: [{ field: cat.key_field, message: `已存在：${bizKey}` }] });
@@ -226,7 +259,7 @@ r.put('/:id', (req, res) => withProject(req, res, (project, db) => {
     }
   }
 
-  const errors = [...validateAssetData(data, schema, { mode: 'write' }), ...validationExtras(project, db, a.category, data)];
+  const errors = [...validateAssetData(data, schema, { mode: 'write' }), ...validationExtras(project, db, a.category, data, newKey)];
   if (errors.some((e) => e.severity === 'error')) return res.status(400).json({ success: false, errors });
   const name = String(body.name ?? data[cat && cat.name_field ? cat.name_field : ''] ?? a.name) || a.name;
   const subtype = String(body.subtype ?? a.subtype);
