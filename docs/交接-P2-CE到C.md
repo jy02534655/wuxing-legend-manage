@@ -104,4 +104,4 @@ node asset-board/tests/delivery_gate.test.mjs
 - 本次只新增/修改：`asset-board/tests/delivery_gate.test.mjs`、`reports/交付门禁核验-2026-12-30.md`、`docs/交接-P2-CE到C.md`；未触碰 `server/src`、`web/src`、既有测试、`tests/run_all.mjs`、路由/导航/App 等 C 独占文件。
 - dev-board 侧仅通过 REST 写入：计划状态（`in_progress`→`done`）、脚本登记、计划关联、`test_run`（由服务端触发）、`A205` 状态更新（服务端自动写 `change_log`）；未直接读写 `.dev-board/dev-board.db`。
 - 未运行 `npm run build`、未重启 5280、未写游戏仓；报告中所有「未运行/排队/跳过」均未写成通过。
-- 提交：主提交见 `git log`（message 含 `plan-99` / `AB-PLAN-99` / `AB-REQ-103` / `A205`）；提交哈希回填见后续 docs 提交。
+- 提交：主提交 `5e80029`（message：`feat(gate): 会话 CE 交付终态自动化守门与跨仓合规核验器（plan-99 / AB-PLAN-99 / AB-REQ-103 / A205）`），含 3 个文件（`asset-board/tests/delivery_gate.test.mjs`、`reports/交付门禁核验-2026-12-30.md`、`docs/交接-P2-CE到C.md`）；本文件提交哈希回填见后续 docs 提交（message 带 `plan-99`）。
