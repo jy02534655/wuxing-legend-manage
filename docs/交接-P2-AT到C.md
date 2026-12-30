@@ -59,4 +59,4 @@ app.use('/api/media-refs', mediaRefsRoutes); // GET /api/media-refs/media/unused
 
 - 计划 `AB-PLAN-64`（`plan_b2bd669d-5c42-4ab9-8b01-5ce119d6c56c`）：开工置 `in_progress`，交付完成后置 `done`。
 - 脚本登记 / 关联 / test_run：见 §4。
-- 提交：只 `git add asset-board/server/src/routes/mediaRefs.js asset-board/web/src/lib/mediaRefFilter.js asset-board/web/src/views/Media.vue asset-board/tests/media_unused.test.mjs docs/交接-P2-AT到C.md`，commit message 带 `plan-64`（哈希交付时补记）。
+- 提交：`b499034`（plan-64，5 文件 +540 / -1，message 带 `plan-64`）；只 `git commit --only -- asset-board/server/src/routes/mediaRefs.js asset-board/web/src/lib/mediaRefFilter.js asset-board/web/src/views/Media.vue asset-board/tests/media_unused.test.mjs docs/交接-P2-AT到C.md`（并发会话同仓暂存区隔离）。
