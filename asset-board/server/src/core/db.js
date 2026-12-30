@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import { ensureSearchBlob } from './searchIndex.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DATA_DIR = process.env.ASSETBOARD_DATA_DIR
@@ -67,6 +68,8 @@ CREATE TABLE IF NOT EXISTS asset (
   status        TEXT NOT NULL DEFAULT 'draft',
   data          TEXT NOT NULL DEFAULT '{}',
   search_text   TEXT NOT NULL DEFAULT '',
+  -- AB-PLAN-79 / AB-058：紧凑搜索文本（由 core/searchIndex.js 生成与维护）
+  search_blob   TEXT NOT NULL DEFAULT '',
   source_path   TEXT NOT NULL DEFAULT '',
   source_hash   TEXT NOT NULL DEFAULT '',
   entry_hash    TEXT NOT NULL DEFAULT '',
@@ -256,12 +259,17 @@ export function getDb(project) {
   ensureProjectDirs(project.path);
   const db = new DatabaseSync(projectDbPath(project.path));
   db.exec('PRAGMA journal_mode = WAL;');
+  // AB-PLAN-79 / AB-058：mmap + 页缓存让 compact search_blob 的 LIKE 扫描脱离分页拷贝（实测 ~5x）
+  try { db.exec('PRAGMA cache_size = -16384'); } catch { /* noop */ }
+  try { db.exec('PRAGMA mmap_size = 268435456'); } catch { /* noop */ }
   db.exec(PROJECT_SCHEMA);
   // 老库补 asset.entry_hash 列（条目级哈希：漂移判定下沉到条目粒度，见 sourceIndex.js）
   try {
     const cols = db.prepare('PRAGMA table_info(asset)').all().map((c) => c.name);
     if (!cols.includes('entry_hash')) db.exec("ALTER TABLE asset ADD COLUMN entry_hash TEXT NOT NULL DEFAULT ''");
   } catch { /* noop */ }
+  // AB-PLAN-79 / AB-058：search_blob 列幂等迁移（老库补列+回填）、维护触发器与覆盖索引
+  ensureSearchBlob(db);
   dbCache.set(project.id, { db, path: projectDbPath(project.path) });
   return db;
 }
