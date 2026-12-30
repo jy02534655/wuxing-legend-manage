@@ -71,7 +71,7 @@
 - 游戏仓提交：`E:/游戏/我的传奇`（分支 `feat/v1`）；本次提交包含 `scripts/core/g_item_catalog.gd`、`resources/data/original/skill_descriptions.json`、`tests/unit/test_original_skill_desc.gd`（message 带 `plan-59` / `AB-032`）。
 - 管理台提交：本次提交包含 `docs/文件权威源归属.md`、`docs/交接-P2-AO到管理台.md`（message 带 `plan-59` / `AB-032`）。提交哈希见下：
   - 游戏仓：`2c09d14e`（`feat/v1`）
-  - 管理台：`COMMIT_ADMIN_PLACEHOLDER`（本交接所在主提交；哈希由后续补记提交回填）
+  - 管理台：`83038e0`（归属登记与 AO 交接主提交）
 - 未执行 `git add -A`；只暂存本会话独占路径；未改写并行共享历史、未 push。
 
 ## 7. 对管理台 `original_item` / 技能描述的后续纳管建议
