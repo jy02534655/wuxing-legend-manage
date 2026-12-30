@@ -56,4 +56,5 @@
 
 ## 6. 提交
 
-- 主提交：待提交后回填哈希（仅 `git add` 本会话 3 个独占文件；commit message 内联 `plan-110` / `AB-PLAN-110` / `AB-REQ-114` / `A216`）。
+- 主提交：`246e962`（`docs(env): dev-board Node v24 CSPRNG 崩溃取证与稳定化方案`，仅 `git add` 本会话 3 个独占文件；commit message 内联 `AB-PLAN-110` / `plan-110` / `AB-REQ-114` / `A216` / `CJ-P0-ENV`）。
+- 回填提交：本交接文档回填哈希（`docs(handoff): CP 交接回填主提交哈希 246e962（plan-110）`）。
