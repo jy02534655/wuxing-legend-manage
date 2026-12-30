@@ -47,7 +47,7 @@
 | dev-board 脚本 | `script_4ede853a-47a1-4736-8d9d-de79a5180336`（CZ 低危合规收敛，timeout=300） |
 | dev-board 关联 | `link_899b555a-6243-4517-b7f8-e4f2790492fc`（plan `plan_f9a884f5-e865-4955-a80d-290d6e15fb59`，`relation_type=verify`） |
 | dev-board test_run | `run_d40bc7d3-13c4-4e5a-b5a3-2a4ef565f39c` → **status=passed / exit_code=0 / duration_ms=357**，stdout 94 行，末行 `汇总: PASS=87 FAIL=0 (端口 5196 预留；纯函数测试不启服务)`；触发前 `/api/health` running=0/queued=0，无排队/跳过；日志 `.dev-board/logs/run_d40bc7d3-13c4-4e5a-b5a3-2a4ef565f39c.log` |
-| 提交 | 主提交待提交（message 带 `plan-120`/`AB-072`，仅 add 本会话 6 路径）；哈希回填见 §7 |
+| 提交 | 主提交 `8cd58e0`（仅 add 本会话 6 路径：三模块 + 测试 + 报告 + 本交接；message 带 `plan-120`/`AB-072`/`A226`）；哈希回填见 §7 |
 
 ## 6. 口径边界（交 C/BH 集成）
 
@@ -57,8 +57,9 @@
 4. **短期签名 secret**：生产由 C/BH 通过环境变量 `ASSETBOARD_MEDIA_SIGN_SECRET` 注入；本包不做密钥管理。
 5. **AB-072 状态**：整改包已验证置 `fixed` 时 `fix_info` 必须带 `scope_note` 说明线上未挂载、接线待 C/BH；不得写成线上已修复。
 
-## 7. 后续回填（提交/触发后更新本节）
+## 7. 后续回填（已回填）
 
-- commit 哈希：待提交。
-- test_run：待触发。
-- 台账：`AB-PLAN-120` → `done`、`A226` → `已验证`、`AB-072` → `fixed` + `fix_info`（如实标注 scope_note）。
+- 主提交哈希：`8cd58e0`（`feat(security): CZ 低危合规收敛包补强（GM 类型/范围校验、挂载红线对拍、87 断言；plan-120 / AB-072 / A226）`；仅 6 个独占路径，前序初稿 `5e04a52`）。
+- 回填提交：紧随主提交的 `docs(handoff)` 提交（仅更新本交接 §5/§7）。
+- test_run：`run_d40bc7d3-13c4-4e5a-b5a3-2a4ef565f39c` → passed / exit_code=0 / duration_ms=357（`POST /api/test-runs/run/script_4ede853a-47a1-4736-8d9d-de79a5180336`，`plan_id=plan_f9a884f5-e865-4955-a80d-290d6e15fb59`）。
+- 台账：`AB-PLAN-120` → `done`（checklist 3 项 ☑，`config.test_cases` 3 条保留）；`A226` → `已验证（2026-12-30；run_d40bc7d3… passed；三模块未挂载、线上行为未变、接线待 C/BH；87 通过 / 0 失败）`；`AB-072` → `fixed` + `fix_info`（commit=`8cd58e0`、files、change、verify、plan_ref、acceptance_ref、test_run、scope_note=整改包已验证/线上未挂载待 C/BH、wiring_status=pending_c_bh_integration）；`AB-REQ-124` 派生状态 `implemented`。
