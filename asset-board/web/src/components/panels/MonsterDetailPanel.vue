@@ -11,12 +11,17 @@
           <span class="sub">草稿保存只改库内数据；发布仍需到「系统 → 发布回写」确认 diff</span>
         </div>
         <ObjectEditor
+          ref="primaryEditor"
           :key="`primary:${primaryAsset.id}:${primaryAsset.updated_at || ''}`"
           :asset="primaryAsset"
           :visible-fields="primaryVisibleFields"
           @saved="onPrimarySaved"
           @dirty="(v) => setDirty('primary', v)"
         />
+        <div class="publish-row">
+          <el-button v-if="canPublish(primaryAsset)" type="success" plain size="small" :loading="publishing" @click="saveAndPublish('primary')">保存并发布</el-button>
+          <span class="hint">{{ canPublish(primaryAsset) ? '严格三步：保存草稿（PUT）→ 展示 diff 二次确认 → 发布' : '该分类只读，不提供保存并发布（monster / 只读分类）' }}</span>
+        </div>
       </template>
       <el-empty v-else-if="!loading" :image-size="56" description="主数据资产未找到" />
 
@@ -34,11 +39,16 @@
             title="演示层字段只写入 Demo 层怪物，不覆盖运行期主数据（original/monsters.json）。"
           />
           <ObjectEditor
+            ref="linkedEditor"
             :key="`linked:${linkedAsset.id}:${linkedAsset.updated_at || ''}`"
             :asset="linkedAsset"
             @saved="onLinkedSaved"
             @dirty="(v) => setDirty('linked', v)"
           />
+          <div class="publish-row">
+            <el-button v-if="canPublish(linkedAsset)" type="success" plain size="small" :loading="publishing" @click="saveAndPublish('linked')">保存并发布（演示层）</el-button>
+            <span class="hint">只发布演示层对应资产，不覆盖运行期主数据</span>
+          </div>
         </el-collapse-item>
       </el-collapse>
     </template>
@@ -164,8 +174,8 @@
 
 <script setup>
 // MonsterDetailPanel — 怪物详情：属性 / 掉落组 / 出没地图 / 关联 / 来源
-import { computed, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { computed, h, ref, watch } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../../api.js';
 import ObjectEditor from '../ObjectEditor.vue';
 import RefPanel from '../RefPanel.vue';
@@ -187,6 +197,16 @@ const linkedAsset = ref(null);
 const loading = ref(false);
 const refsTick = ref(0);
 const dirtyMap = ref({ primary: false, linked: false });
+const primaryEditor = ref(null);
+const linkedEditor = ref(null);
+const pendingPublish = ref('');
+const publishing = ref(false);
+
+// 只读分类契约（§4.4）：equip_set、5 个 R 层分类、monster 不显示「保存并发布」
+const READONLY_PUBLISH_CATEGORIES = new Set([
+  'equip_set', 'original_npc', 'original_dialog_page', 'original_map', 'original_map_link', 'original_safe_zone', 'monster',
+]);
+const canPublish = (asset) => !!asset && !!asset.id && !READONLY_PUBLISH_CATEGORIES.has(String(asset.category || ''));
 
 const card = computed(() => props.data.card || {});
 const img = computed(() => normalizeImage(card.value.image));
@@ -222,15 +242,94 @@ async function loadAssets() {
   } finally { loading.value = false; }
 }
 
-function onPrimarySaved(asset, payload) {
+function fmtDiffVal(v) {
+  if (v === null || v === undefined) return '（空）';
+  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  return s && s.length > 120 ? s.slice(0, 120) + '…' : (s ?? '');
+}
+
+function buildDiffSummary(diff) {
+  const lines = [];
+  for (const f of (diff && diff.files) || []) {
+    lines.push(`文件：${f.path}`);
+    for (const c of f.changes || []) {
+      lines.push(`  · ${c.name || c.biz_key || c.category}${c.is_new ? '（新增）' : ''}`);
+      for (const ch of c.changes || []) lines.push(`      ${ch.label || ch.field}: ${fmtDiffVal(ch.old)} → ${fmtDiffVal(ch.new)}`);
+    }
+  }
+  if (diff && (diff.blocked || []).length) {
+    lines.push(`已阻止：${diff.blocked.map((b) => `${b.category}（${b.reason || '只读'}）`).join('；')}`);
+  }
+  lines.push(`共 ${(diff && diff.total_changes) || 0} 处变更；确认后写回源文件（写前自动备份，可回滚）。`);
+  return lines.join('\n');
+}
+
+// 把「保存并发布」转发到现有 ObjectEditor 的保存按钮：先完成 PUT 草稿，再在 @saved 里进入 diff 确认。
+function editorRoot(editorRef) {
+  const inst = editorRef && editorRef.value !== undefined ? editorRef.value : editorRef;
+  return inst && (inst.$el || inst);
+}
+
+function saveAndPublish(scope) {
+  const asset = scope === 'linked' ? linkedAsset.value : primaryAsset.value;
+  const editorRef = scope === 'linked' ? linkedEditor : primaryEditor;
+  if (!canPublish(asset)) { ElMessage.warning('该资产分类只读，不支持保存并发布'); return; }
+  const root = editorRoot(editorRef);
+  const btn = root && root.querySelector ? root.querySelector('.actions button') : null;
+  if (!btn) { ElMessage.warning('未找到保存草稿按钮，请先展开属性编辑'); return; }
+  pendingPublish.value = asset.id;
+  btn.click();
+  setTimeout(() => { if (pendingPublish.value === asset.id) pendingPublish.value = ''; }, 10000);
+}
+
+async function publishAsset(assetId) {
+  publishing.value = true;
+  try {
+    // 第二步：必须展示 diff，绝不跳过确认直接 publish
+    const diff = await api('/publish/diff', { method: 'POST', body: { asset_ids: [assetId], include_prob: false, include_config: false } });
+    const changeCount = Number((diff && diff.total_changes) || 0);
+    const blocked = Array.isArray(diff && diff.blocked) ? diff.blocked : [];
+    if (!changeCount) {
+      if (blocked.length) ElMessage.warning(`该分类不可发布：${blocked[0].reason || blocked[0].category}`);
+      else ElMessage.info('没有待发布的变更，无需发布');
+      return;
+    }
+    try {
+      await ElMessageBox.confirm(
+        h('pre', { style: 'white-space: pre-wrap; max-height: 50vh; overflow: auto; font-size: 12px; margin: 0' }, buildDiffSummary(diff)),
+        '发布确认（diff 二次确认）',
+        { type: 'warning', confirmButtonText: '确认发布', cancelButtonText: '取消' },
+      );
+    } catch { return; }
+    // 第三步：用户确认后才发布
+    const res = await api('/publish', { method: 'POST', body: { asset_ids: [assetId], include_prob: false, include_config: false } });
+    if (res && res.job_id) ElMessage.success(`发布成功：${res.stats?.files ?? 0} 个文件 / ${res.stats?.changes ?? 0} 处变更`);
+    else ElMessage.warning((res && res.message) || '没有可发布的变更');
+    emit('saved', { scope: 'publish', assetId });
+  } catch (e) {
+    ElMessage.error((e && e.message) || '发布失败');
+  } finally {
+    publishing.value = false;
+  }
+}
+
+async function onPrimarySaved(asset, payload) {
   if (asset && asset.id) primaryAsset.value = { ...primaryAsset.value, ...asset };
   refsTick.value++;
   emit('saved', payload || { scope: 'primary', assetId: props.data.asset_id, asset });
+  if (asset && asset.id && pendingPublish.value === asset.id) {
+    pendingPublish.value = '';
+    await publishAsset(asset.id);
+  }
 }
-function onLinkedSaved(asset) {
+async function onLinkedSaved(asset) {
   if (asset && asset.id) linkedAsset.value = { ...linkedAsset.value, ...asset };
   refsTick.value++;
   emit('saved', { scope: 'linked', assetId: props.data.linked_asset_id, asset });
+  if (asset && asset.id && pendingPublish.value === asset.id) {
+    pendingPublish.value = '';
+    await publishAsset(asset.id);
+  }
 }
 function onChildSaved() {
   refsTick.value++;
@@ -252,4 +351,5 @@ watch(() => props.uid, () => { dirtyMap.value = { primary: false, linked: false 
 .demo-layer { margin-top: 14px; }
 .linked-refs { margin-top: 14px; }
 .hint { color: var(--text-secondary); font-size: 12px; }
+.publish-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 </style>

@@ -1,5 +1,6 @@
 <template>
   <div class="detail-panel">
+    <div v-if="!publishable" class="hint" style="margin-bottom: 8px">只读分类（equip_set）：无写回入口，不提供保存并发布按钮</div>
     <!-- 成员 -->
     <template v-if="tab === 'members'">
       <div class="stats-row">
@@ -78,6 +79,8 @@ const props = defineProps({
 });
 defineEmits(['open', 'saved', 'dirty']);
 
+// 只读分类契约（§4.4）：equip_set 不提供「保存并发布」，本面板仅只读展示（无写回入口）。
+const publishable = computed(() => false);
 const card = computed(() => props.data.card || {});
 const memberByItemId = computed(() => {
   const m = new Map();

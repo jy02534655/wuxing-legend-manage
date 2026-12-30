@@ -45,6 +45,7 @@
         <slot name="footer">
           <el-button @click="requestClose">关闭</el-button>
         </slot>
+        <el-button v-if="publishable" type="success" @click="emit('save-and-publish')">保存并发布</el-button>
       </div>
     </template>
   </el-dialog>
@@ -68,8 +69,10 @@ const props = defineProps({
   loading: { type: Boolean, default: false },
   size: { type: String, default: 'default' },
   dirty: { type: Boolean, default: false },
+  // P2（AB-PLAN-24）：只读分类（equip_set / 5 个 R 层分类 / monster）不传或传 false → 隐藏「保存并发布」
+  publishable: { type: Boolean, default: false },
 });
-const emit = defineEmits(['update:modelValue', 'update:activeTab', 'close']);
+const emit = defineEmits(['update:modelValue', 'update:activeTab', 'close', 'save-and-publish']);
 
 const width = computed(() => (props.size === 'wide' ? 'min(1480px, 96vw)' : 'min(1280px, 94vw)'));
 const localTab = ref(props.activeTab || (props.tabs[0] && props.tabs[0].name) || '');

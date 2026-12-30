@@ -9,6 +9,16 @@
         </div>
       </div>
       <div class="top-bar-right">
+        <el-input
+          v-model="searchQ"
+          class="global-search"
+          size="small"
+          placeholder="全局搜索（≥2 字，回车）"
+          clearable
+          :prefix-icon="Search"
+          title="全局搜索：跨道具 / 怪物 / 套装 / 地图 / 任务 / NPC"
+          @keyup.enter="gotoSearch"
+        />
         <el-select
           v-model="projectId"
           size="small"
@@ -131,15 +141,30 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
-import { Fold, Expand, ArrowRight } from '@element-plus/icons-vue';
+import { useRoute, useRouter } from 'vue-router';
+import { Fold, Expand, ArrowRight, Search } from '@element-plus/icons-vue';
 import { api } from './api.js';
 import { getToken, setToken } from './lib/session.js';
 import { getProjectId, setProjectId, pickProject } from './lib/project.js';
 import { ALL_NAV_ITEMS, NAV_GROUPS, GROUP_LABELS, MORE_ICONS, buildMoreCategories } from './navigation.js';
+import router from './router.js';
+import SearchBoard from './views/SearchBoard.vue';
+
+// P2 F-2：C-0 的 router.js 尚未注册 /search 时先做条件回退注册；C 在 router.js 补静态路由后这里自动跳过。
+if (!router.resolve('/search').matched.length) {
+  router.addRoute({ path: '/search', name: 'p2-search-fallback', component: SearchBoard, meta: { title: '全局搜索' } });
+}
 
 const route = useRoute();
+const appRouter = useRouter();
 const sidebarCollapsed = ref(false);
+const searchQ = ref('');
+
+function gotoSearch() {
+  const q = String(searchQ.value || '').trim();
+  const query = q ? { q } : {};
+  appRouter.push({ path: '/search', query }).catch(() => {});
+}
 
 const themeOptions = [
   { value: 'light', label: '暖白' },
@@ -237,6 +262,8 @@ watch([systemOpen, moreOpen], persistOpen);
 </script>
 
 <style>
+.global-search { width: 220px; }
+.top-bar-right { display: flex; align-items: center; gap: 8px; }
 .logo { display: flex; align-items: center; gap: 6px; }
 .logo__mark { color: var(--accent); font-size: 16px; }
 .hint { color: var(--text-secondary); font-size: 12px; }
