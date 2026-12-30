@@ -77,4 +77,4 @@ assert.ok(!readWeb('views', 'Publish.vue').includes('刷新 diff'));
 
 - 计划 `AB-PLAN-45`（`plan_0b60cbee-0c79-46df-ad5c-d06ad79b5250`）：开工置 `in_progress`，完成后置 `done`。
 - 脚本登记 / 关联 / test_run：见 §4。
-- 提交：只 `git commit --only -- web/src/lib/routeMap.js web/src/views/{ItemDetail,MonsterDetail,MapDetail,QuestChain,Publish,Overview,OriginalMapBoard,OriginalNpcBoard}.vue asset-board/tests/legacy_routes.test.mjs docs/全站文案与术语对照-2026-12-30.md docs/交接-P2-AA到C.md`，commit message 带 `plan-45`（哈希交付时补记）。
+- 提交：`e46a155`（plan-45，12 文件 +367 / -22，message 带 `plan-45`）；只 `git commit --only -- <上述自己路径>`，未碰 C 独占文件与其他会话暂存区。
