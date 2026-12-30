@@ -178,7 +178,7 @@ export function classifyPending(ctx) {
     const sessions = [...new Set(aps.map(sessionOf))];
     const session = sessions.join('/') || '未标注';
     const methodText = `${a.must || ''} ${a.method || ''}`;
-    const rsAll = (p) => ctx.runsByPlan[p.id] || [];
+    const rsAll = (p) => (ctx.runsByPlan[p.id] || []).filter((r) => r.status !== 'running'); // in-flight running 不参与判定（与 CE 门禁一致）
     const anyFailedOnly = aps.some((p) => { const rs = rsAll(p); return rs.length > 0 && rs.every((r) => r.status !== 'passed'); });
     const anyPassed = aps.some((p) => rsAll(p).some((r) => r.status === 'passed'));
     const allDone = aps.length > 0 && aps.every((p) => p.status === 'done' || p.status === 'archived');

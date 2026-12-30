@@ -42,7 +42,7 @@
 | 注册脚本 | `script_c766cdb8-56cb-4f74-8149-9bddfbb14e40`（名称：DB 待验证验收证据巡检与门禁复核（acceptance_gap_audit.test.mjs，5194）） |
 | 脚本关联 | `link_18ed28f8-0d09-49a6-bf8a-c9554570ad2e`：`source_type=plan`、`source_id=plan_8abc0d31-7577-4b21-a755-1d76428a8e90`（AB-PLAN-122）、`relation_type=verify` |
 | 直接运行 | 回填前：三分类 35 条（可补证 12 / 集成阻塞 9 / 证据缺失 14），断言按预期拦截未回填项；回填后本地：分类与断言通过（计划/缺陷收口项在收口后通过） |
-| dev-board 触发 test_run | 见 §7（回填提交补记 run id / 状态 / 耗时） |
+| dev-board 触发 test_run | `run_8d45609e-0019-4229-a0ae-b0213a4fccb2` → passed / exit 0 / 2585ms（18 通过 / 0 失败，输出「待验证 23 = 可补证 0 / 集成阻塞 9 / 证据缺失 14」，阻断 92→81）；终态复验 `run_23f5e7a7-d079-4fe6-998b-0ad8d2a7fc40` → passed / exit 0 / 2282ms（18 通过 / 0 失败，输出「待验证 22 = 可补证 0 / 集成阻塞 9 / 证据缺失 13」，阻断 92→79、R3 35→22） |
 | 覆盖点 | 三分类逐条（含证据字段）；12 条回填证据链逐项；9 条阻塞项状态+门禁级别+kind；37 条已验证 run 真实性；R1～R8 与基线对比；脚本自登记/关联；6 例样本 |
 
 ## 5. dev-board 台账状态
@@ -57,9 +57,19 @@
 1. 复跑 `node "E:/游戏/我的传奇管理台/asset-board/tests/acceptance_gap_audit.test.mjs"` 应全绿；dev-board 脚本 `script_c766cdb8-56cb-4f74-8149-9bddfbb14e40` 可直接复用。
 2. **集成阻塞 9 条**（A124–A128、A143、A182、A211、A217）在 C/BH 完成 M01–M13 挂载并持锁重启 5280 后，由对应责任会话拿真实 passed run 证据经 REST 回填；在此之前脚本会持续拦截误回填（若被改为「已验证」而关联 run 未通过，`verified_but_coverage_failed` 与脚本全局 run 真实性断言会报错）。
 3. **证据缺失 14 条**中，A227/A223/A221/A229 等在会话窗口内已被并发会话推进（A229 已回填，A223/A221 已并发回填）；剩余由各自责任会话完成后回填。脚本每次运行都会重算「实时可补证项」，若出现未回填的可补证项会直接失败，可作为 C 的入库守门。
-4. CE 门禁报告 `reports/交付门禁核验-2026-12-30.md` 的文末快照（`generated_at=13:26:04Z`）已落后于并发会话进展：`delivery_gate.test.mjs` 当前运行会因 `A199(plan_not_done_tested)`、`A190(evidence_missing)` 两个「快照未登记且早于快照时间」的 key 变更而失败（并非本会话改动，本会话未触碰 CE 文件/快照）。建议 C 在集成收口后按 CE 脚本 `--emit` 规则刷新该报告快照。
+4. CE 门禁报告 `reports/交付门禁核验-2026-12-30.md` 的文末快照（`generated_at=13:26:04Z`）已落后于并发会话进展：本会话 14:53 复跑 `delivery_gate.test.mjs` 时即在快照一致性断言失败（差集 `A199(plan_not_done_tested)`、`A190(evidence_missing)`；之后并发继续推进差集更多，并非本会话改动，本会话未触碰 CE 文件/快照）。建议 C 在集成收口后按 CE 脚本 `--emit` 规则刷新该报告快照。
 5. 本会话未触碰 `asset-board/server/**`、`asset-board/web/**`、游戏仓 `resources/data/**`，未重启 5280/5180；`docs/验收清单.md` 的改动来自 dev-board 自动回写，请 C 统一纳入，勿回滚。
 
 ## 7. 终态实测与提交（回填提交补记）
 
-待本会话收口后由回填提交补记：主提交哈希、dev-board 触发 run、终态 R1～R8 实测数与 `A228` / `AB-074` 回填证据。
+- **主提交**：`0ab2e05` — `test(audit): plan-122 待验证验收证据巡检、12 条可补证回填与门禁 R1~R8 复核（AB-PLAN-122 / AB-REQ-126 / A228 / AB-074）`（仅 3 个独占文件：`asset-board/tests/acceptance_gap_audit.test.mjs`、`reports/验收证据补链与门禁复核-2026-12-30.md`、`docs/交接-P2-DB到C.md`，702 insertions；未带入并行会话改动）。
+- **回填提交**：`docs(handoff): plan-122 DB 交接回填主提交哈希与终态实测`（补记主提交哈希、run 证据与终态实测数；并对巡检脚本补一处 running 记录过滤修正，使 A228 在自执行在途 run 期间分类为 no_evidence 而非 acceptance_no_pass，与 CE 门禁排除 running 的口径一致；hash 见 `git log -1`）。
+- **dev-board 触发 run（均 passed / exit 0，18 项断言通过、0 失败）**：
+  - `run_8d45609e-0019-4229-a0ae-b0213a4fccb2`（15:05:31.427Z→15:05:34.013Z，2585ms）：回填 12 条后、本计划置 done 前；输出「待验证 23 = 可补证 0 / 集成阻塞 9 / 证据缺失 14」「阻断 92 → 81」。
+  - `run_23f5e7a7-d079-4fe6-998b-0ad8d2a7fc40`（15:06:16.471Z→15:06:18.754Z，2282ms）：终态复验（计划 done、A228 回填、AB-074 fixed 后）；输出「待验证 22 = 可补证 0 / 集成阻塞 9 / 证据缺失 13」「阻断 92 → 79，R3 35 → 22」。
+- **A228 回填**：`已验证（2026-12-30；run_8d45609e-0019-4229-a0ae-b0213a4fccb2 passed；AB-PLAN-122 / AB-REQ-126；commit 0ab2e05；tests/acceptance_gap_audit.test.mjs；reports/验收证据补链与门禁复核-2026-12-30.md）`。
+- **AB-PLAN-122**：`done`（checklist DB-1/DB-2/DB-3 三项 ☑ 回填）。
+- **AB-074**：`fixed` + `fix_info`（fix_date=2026-12-30；commit=0ab2e05；files=3 份独占交付；verify_cmd；verify_result；test_run=run_23f5e7a7…；test_runs 两条）。
+- **终态门禁实测**（CE 核验器 `--emit`，`2026-12-30T15:06:31.093Z`）：阻断 **79**（P0=10 / P1=69 / P2=0），告警 39；R1=14、R2=17、R3=22、R4=2、R5=0、R6=0、R7=24、R8=0；待验证 22（集成阻塞 9 + 证据缺失 13 + 可补证 0）。较基线 `14:53:29Z` 的 92（R3=35）净减 13；分解与并发噪声见 `reports/验收证据补链与门禁复核-2026-12-30.md` §7。
+- **共享文件**：13 条验收回填（12 清单 + A229）与 A228 回填均经 dev-board 自动回写 `docs/验收清单.md` 并写 change_log；该共享文件未纳入本会话提交。
+- **红线复核**：未改业务源码；未重启 5280/5180；未直改 `.dev-board` 库；未手工改 `test_run.status`；未无据回填。
