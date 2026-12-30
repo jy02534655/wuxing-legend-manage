@@ -47,5 +47,7 @@
 ## 5. 本会话提交
 
 - `git add` 仅：`reports/UI冒烟-2026-12-30.md`、`reports/images/ui-smoke-2026-12-30/`（30 张 PNG）、`asset-board/tests/ui_e2e_smoke.mjs`、`docs/交接-P2-AP到C.md`。
-- commit message 内联并带 `plan-60` / `AB-059`、验证命令与 `run_ebf093ed…` 结果；提交哈希见 `git log --grep plan-60`（本文件不自我引用哈希以避免循环）。
+- **并行提交覆盖说明（如实记录）**：AP 完成 `git add` 后、执行 `git commit` 期间，AZ 会话（plan-68）的并发提交把已暂存的本会话 34 个文件一并收进了 `9fcafd5`（提交信息为 plan-68 总控收口，非 AP 本意）。AP 不改写共享历史；随后新增本 follow-up 提交（message 带 `plan-60`）补记本说明并移除走查草稿误入目录的 `probe-overview.png`，本会话正式交付物以 `9fcafd5` + 本 follow-up 提交为准。
+- 本会话交付文件清单：`reports/UI冒烟-2026-12-30.md`、`reports/images/ui-smoke-2026-12-30/01…29*.png`（30 张，索引见报告 §7）、`asset-board/tests/ui_e2e_smoke.mjs`、`docs/交接-P2-AP到C.md`。
+- 提交信息内联并带 `plan-60` / `AB-059`、验证命令与 `run_ebf093ed…` 结果；提交哈希见 `git log --grep plan-60`（本文件不自我引用哈希以避免循环）。
 - 未 push 远端；未改业务源码；未重启 5280；真实游戏仓零写入。
