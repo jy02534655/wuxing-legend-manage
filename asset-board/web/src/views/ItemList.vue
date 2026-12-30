@@ -108,6 +108,22 @@
             <span v-if="!(row.stats || []).length" class="sub">—</span>
           </template>
         </el-table-column>
+        <el-table-column v-for="col in inlineColumns" :key="col.field" :label="col.label" width="96">
+          <template #default="{ row }">
+            <InlineValueEditor
+              v-if="row.asset_id"
+              :row="row"
+              :field="col.field"
+              :label="col.label"
+              :read-only="inlineColumnReadOnly(col.field)(row.source_category === 'item' ? 'item' : 'original_item')"
+              :read-only-reason="inlineReadOnly[row.source_category === 'item' ? 'item' : 'original_item']?.reason || ''"
+              :editor-meta="inlineEditorMeta(row)"
+              :spec="inlineColumnSpec(row, col.field)"
+              @saved="onInlineSaved"
+            />
+            <span v-else class="sub">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="84">
           <template #default="{ row }">
             <el-tag size="small" :type="row.status === 'draft' ? 'warning' : 'success'">{{ row.status === 'draft' ? '草稿' : '已发布' }}</el-tag>
@@ -179,7 +195,9 @@ import CardGrid from '../components/CardGrid.vue';
 import DetailDialog from '../components/DetailDialog.vue';
 import PreviewImage from '../components/PreviewImage.vue';
 import ItemDetailPanel from '../components/panels/ItemDetailPanel.vue';
+import InlineValueEditor from '../components/InlineValueEditor.vue';
 import { buildBadges, emptyStateText, sortGroups } from '../lib/cardModels.js';
+import { inlineFieldsForCategory, inlineFieldSpec, isInlineEditBlocked } from '../lib/inlineEdit.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -197,6 +215,7 @@ const items = ref([]);
 const total = ref(0);
 const facets = ref({ groups: [], sources: { runtime: 0, merged: 0, demo: 0 }, missing_image: 0 });
 const meta = ref(null);
+const readOnlyMap = ref({});
 const loading = ref(false);
 const createOpen = ref(false);
 
@@ -226,6 +245,34 @@ const tabs = [
 ];
 
 const orderedGroups = computed(() => sortGroups(facets.value.groups || []));
+// 只读分类动态口径：/api/categories/:key/editor 的 read_only 字段（不硬编码分类清单）
+const inlineColumns = computed(() => inlineFieldsForCategory('original_item'));
+const inlineReadOnly = computed(() => {
+  const m = readOnlyMap.value;
+  return {
+    original_item: isInlineEditBlocked(m.original_item),
+    item: isInlineEditBlocked(m.item),
+  };
+});
+function inlineColumnReadOnly(field) {
+  // 演示层 item 与运行期 original_item 任一为只读时，该列对对应来源的行禁用
+  return (cat) => {
+    const ro = inlineReadOnly.value[cat];
+    return !!(ro && ro.blocked);
+  };
+}
+function inlineEditorMeta(row) {
+  const cat = row?.source_category === 'item' ? 'item' : 'original_item';
+  return readOnlyMap.value[cat] || null;
+}
+function inlineColumnSpec(row, field) {
+  const cat = row?.source_category === 'item' ? 'item' : 'original_item';
+  const spec = inlineFieldSpec(field);
+  if (!spec) return null;
+  // 演示层 max_stack 上限 99999，运行期 original_item 上限 9999999
+  if (field === 'max_stack' && cat === 'item') return { ...spec, max: 99999 };
+  return spec;
+}
 const empty = computed(() => emptyStateText({ meta: meta.value, q: q.value.trim(), group: group.value, total: total.value }));
 const dialogTitle = computed(() => detail.value?.card?.title || (detailLoading.value ? '加载中…' : '道具详情'));
 const dialogSubtitle = computed(() => {
@@ -365,6 +412,11 @@ function gotoPublish(assetId) {
   router.push({ path: '/system/publish', query: { asset: assetId } });
 }
 
+function onInlineSaved(payload) {
+  // 已入草稿并提示去发布；不触发 publish/diff 或 publish
+  load();
+}
+
 function onDetailSaved() {
   if (detailUid.value) loadDetailByUid(detailUid.value);
   load();
@@ -425,6 +477,8 @@ watch(() => route.query.detailAsset, (v) => { if (v) resolveDetailAsset(String(v
 
 onMounted(() => {
   load();
+  api('/categories/item/editor').then((m) => { readOnlyMap.value = { ...readOnlyMap.value, item: m }; }).catch(() => {});
+  api('/categories/original_item/editor').then((m) => { readOnlyMap.value = { ...readOnlyMap.value, original_item: m }; }).catch(() => {});
   const qDetail = route.query.detail ? String(route.query.detail) : '';
   const qAsset = route.query.detailAsset ? String(route.query.detailAsset) : '';
   if (qDetail) {
