@@ -8,8 +8,7 @@
         <div class="field"><label>类型（quest_type）</label><el-input-number v-model="d.quest_type" :controls="false" style="width: 100%" /></div>
         <div class="field"><label>最低等级</label><el-input-number v-model="d.min_level" :controls="false" :min="0" style="width: 100%" /></div>
         <div class="field"><label>最高等级</label><el-input-number v-model="d.max_level" :controls="false" :min="0" style="width: 100%" /></div>
-        <div class="field"><label>章节（chapter）</label><el-input v-model="d.chapter" placeholder="选填" /></div>
-        <div class="field"><label>描述键（desc_key）</label><el-input v-model="d.desc_key" placeholder="选填" /></div>
+        <div class="field"><label>章节（chapter · int）</label><el-input-number v-model="d.chapter" :controls="false" style="width: 100%" /></div>
         <div class="field"><label>追踪文本键（tracking_text_key）</label><el-input v-model="d.tracking_text_key" placeholder="选填" /></div>
       </div>
       <div class="switches">
@@ -184,7 +183,7 @@ async function save() {
       quest_type: Number(d.quest_type ?? 0),
       min_level: d.min_level === '' || d.min_level === null ? undefined : Number(d.min_level),
       max_level: d.max_level === '' || d.max_level === null ? undefined : Number(d.max_level),
-      chapter: d.chapter || undefined,
+      chapter: d.chapter === '' || d.chapter === null || d.chapter === undefined ? undefined : Number(d.chapter),
       desc_key: d.desc_key || undefined,
       tracking_text_key: d.tracking_text_key || undefined,
       repeatable: !!d.repeatable,

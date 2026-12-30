@@ -84,11 +84,11 @@
       <div class="form-grid">
         <div class="field"><label>quest_id（唯一）</label><el-input v-model="form.quest_id" placeholder="如 q_custom_01" /></div>
         <div class="field"><label>标题（title_key）</label><el-input v-model="form.title_key" placeholder="任务标题" /></div>
-        <div class="field"><label>发布 NPC</label><el-select v-model="form.giver_npc" filterable clearable allow-create default-first-option placeholder="选择 NPC">
-          <el-option v-for="(name, id) in npcNames" :key="id" :label="`${name}（${id}）`" :value="id" />
+        <div class="field"><label>发布 NPC</label><el-select v-model="form.giver_npc" filterable clearable placeholder="选择 NPC">
+          <el-option v-for="id in questNpcOptions" :key="id" :label="`${npcNames[id] || id}（${id}）`" :value="id" />
         </el-select></div>
-        <div class="field"><label>交付 NPC</label><el-select v-model="form.turn_in_npc" filterable clearable allow-create default-first-option placeholder="选择 NPC">
-          <el-option v-for="(name, id) in npcNames" :key="id" :label="`${name}（${id}）`" :value="id" />
+        <div class="field"><label>交付 NPC</label><el-select v-model="form.turn_in_npc" filterable clearable placeholder="选择 NPC">
+          <el-option v-for="id in questNpcOptions" :key="id" :label="`${npcNames[id] || id}（${id}）`" :value="id" />
         </el-select></div>
         <div class="field"><label>最低等级</label><el-input-number v-model="form.min_level" :controls="false" :min="0" style="width: 100%" /></div>
         <div class="field"><label>前置任务（可多选）</label>
@@ -129,6 +129,7 @@ const loading = ref(false);
 
 const chain = ref({ quests: [], issues: [], chapters: [], summary: { quests: 0, edges: 0, missing: 0, cycles: 0, retired: 0 } });
 const npcNames = ref({});
+const questNpcOptions = ref([]);
 
 const issueByQuest = computed(() => {
   const m = new Map();
@@ -201,9 +202,10 @@ function onPage(p) { page.value = p; syncQuery({}); }
 async function load() {
   loading.value = true;
   try {
-    const [c, npc] = await Promise.all([
+    const [c, npc, cat] = await Promise.all([
       api('/quests/chain'),
       api('/assets' + qs({ category: 'npc', limit: 500 })),
+      api('/categories/quest'),
     ]);
     chain.value = c;
     const map = {};
@@ -213,6 +215,8 @@ async function load() {
       map[a.biz_key] = d.display_name || a.name || a.biz_key;
     }
     npcNames.value = map;
+    const giverField = (cat.schema || []).find((f) => f.key === 'giver_npc');
+    questNpcOptions.value = (giverField && Array.isArray(giverField.options) ? giverField.options : []).map(String);
   } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
 }
 
@@ -308,7 +312,7 @@ watch(() => route.query.detail, (uid) => {
     detail.value = null;
     detailKey.value = '';
   }
-}, { immediate: true });
+});
 
 // 新增任务
 const createOpen = ref(false);
@@ -374,7 +378,10 @@ async function submitCreate() {
   }
 }
 
-onMounted(load);
+onMounted(async () => {
+  await load();
+  if (route.query.detail) fetchDetail(String(route.query.detail));
+});
 </script>
 
 <style scoped>
