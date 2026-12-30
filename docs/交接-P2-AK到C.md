@@ -62,4 +62,4 @@
 ## 5. 提交
 
 - 计划 `AB-PLAN-55`（`plan_d883a46c-cf60-42aa-9f9c-614e21bd077e`）：开工置 `in_progress`，交付完成后置 `done`。
-- 提交：只 `git add docs/管理台使用手册-2026-12-30.md asset-board/tests/manual_links.test.mjs docs/交接-P2-AK到C.md`，commit message 带 `plan-55`（哈希交付时补记）。
+- 提交：`ee83d4b`（plan-55，3 文件 +507，message 带 `plan-55`）；只 `git add docs/管理台使用手册-2026-12-30.md asset-board/tests/manual_links.test.mjs docs/交接-P2-AK到C.md`。
