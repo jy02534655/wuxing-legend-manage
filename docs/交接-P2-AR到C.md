@@ -68,8 +68,9 @@ node "E:/游戏/我的传奇管理台/asset-board/tests/commit_msg_guard.mjs" --
 
 ### 4.3 本会话提交
 
-- **主提交（更正说明提交）**：哈希 `（见补记提交）`；仅 `asset-board/tests/commit_msg_guard.mjs`、`docs/提交规范-2026-12-30.md`、`docs/交接-P2-AR到C.md` 三文件；message 内联且带 `plan-62` / `AB-042`，正文说明更正对象 `a4ac57b` 与不改写历史处置。
-- **补记提交**：在主提交之后补记哈希与 dev-board 证据（同名 `plan-62` / `AB-042`），见 `git log --grep plan-62`。
+- **主提交（更正说明提交）**：哈希 `56bdd6d`（`56bdd6d6df363ac5eda838dbeb353bd206623fa5`）；仅 `asset-board/tests/commit_msg_guard.mjs`、`docs/提交规范-2026-12-30.md`、`docs/交接-P2-AR到C.md` 三文件；message 内联且带 `plan-62` / `AB-042`，正文说明更正对象 `a4ac57b` 与不改写历史处置。
+- **补记提交**：在主提交之后补记本行哈希与 dev-board 闭环证据（同名 `plan-62` / `AB-042`，仅本交接文档变更），见 `git log --grep plan-62`。
+- **dev-board 闭环确认（2026-12-30）**：`AB-042`（`bug_f7b24f39-f310-476e-88be-03ac6237aab5`）→ `fixed` + `fix_info`（commit `56bdd6d`、test_run `run_8488c178-c4fd-4886-812e-5e53f5217bcf` passed / exit 0 / 2090ms）；`AB-PLAN-62` → `done`，3 项 checklist 已勾选；脚本 `script_f51f615e-0cd2-4c94-bca4-4586cfd4ef43` + 关联 `link_1a992966-0029-44b3-8cf7-3b275e9afe1d` 已登记。
 
 ## 5. 红线自查
 
