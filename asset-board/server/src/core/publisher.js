@@ -22,6 +22,11 @@ export const READONLY_BROWSE = {
   teleport_profile: '传送档案源文件是 .tres，发布链路只支持 JSON 源文件写回；传送档案请在 Godot 侧维护（只读浏览）',
   codex: '图鉴条目由 achievements/map_sets.json 与 codex/groups.json 派生，不能单独回写；请改前置文件后重新导入（只读浏览）',
   codex_group: '图鉴分组由 achievements/map_sets.json 与 codex/groups.json 派生，不能单独回写；请改前置文件后重新导入（只读浏览）',
+  // A-1：套装本期只读（先登记归属，写回后议）；源文件 original/set_bonuses.json
+  equip_set: '套装（original/set_bonuses.json）本期只读登记，尚未开放发布写回；请在 Godot 侧维护（只读浏览）',
+  // AB-031：monster 源文件是 resources/data/monsters/*.tres（Godot 资源），发布链路只开放
+  // 地图 spawn_regions/spawn_key 与 .tres 数值表的字段级写回，怪物属性字段尚未开放 → 明确原因，不再笼统说「.tres 都不支持」
+  monster: '怪物源文件是 resources/data/monsters/*.tres（Godot 资源），发布链路目前只开放地图的 spawn_regions/spawn_key 与 .tres 数值表的字段级写回，怪物属性尚未开放写回（只读浏览）；请在 Godot 侧维护',
 };
 
 // 掉落表（drops.json）也可发布：table_key → 文件里的 table_id
