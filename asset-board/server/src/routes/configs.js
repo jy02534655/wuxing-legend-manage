@@ -58,6 +58,10 @@ r.get('/:key/history', (req, res) => withProject(req, res, (project, db) => {
 r.post('/:key/rollback', (req, res) => withProject(req, res, (project, db) => {
   const row = db.prepare('SELECT * FROM config_item WHERE project_id = ? AND key = ?').get(project.id, req.params.key);
   if (!row) return undefined;
+  const def = db.prepare('SELECT * FROM config_def WHERE key = ?').get(req.params.key);
+  if (!writableSource(def && def.source_path)) {
+    return badRequest(res, [{ field: 'key', message: `系统配置键只读，不可回滚：${req.params.key}`, read_only_reason: 'system_config_readonly' }]);
+  }
   const version = Number(req.body && req.body.version);
   const h = db.prepare('SELECT * FROM config_history WHERE project_id = ? AND key = ? AND version = ?').get(project.id, req.params.key, version);
   if (!h) return badRequest(res, [{ field: 'version', message: `版本 v${version} 不存在` }]);
@@ -74,6 +78,9 @@ r.put('/:key', (req, res) => withProject(req, res, (project, db) => {
   const row = db.prepare('SELECT * FROM config_item WHERE project_id = ? AND key = ?').get(project.id, req.params.key);
   if (!row) return undefined;
   const def = db.prepare('SELECT * FROM config_def WHERE key = ?').get(req.params.key);
+  if (!writableSource(def && def.source_path)) {
+    return badRequest(res, [{ field: 'key', message: `系统配置键只读，不可改写：${req.params.key}`, read_only_reason: 'system_config_readonly' }]);
+  }
   const value = req.body && req.body.value;
   const errs = checkValue(def, value);
   if (errs.length) return badRequest(res, errs);

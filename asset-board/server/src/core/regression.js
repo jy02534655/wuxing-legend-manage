@@ -16,7 +16,7 @@ export const REGRESSION_DEFAULTS = [
   { key: 'publish.regression.scenarios', label: '回归场景（覆盖）', value_type: 'json', value: [], description: '为空时按范围自动选：动到 drops / cards / shops → town_smoke_chain；只动 items / balance → human_smoke' },
   { key: 'publish.regression.python', label: 'Python 解释器', value_type: 'string', value: 'python', description: '运行 tools/sim/run_sim.py 的解释器' },
   { key: 'publish.regression.sim_root', label: 'sim 工具目录', value_type: 'string', value: 'tools/sim', description: '相对项目根目录' },
-  { key: 'publish.regression.runner', label: '自定义回归命令（可选）', value_type: 'string', value: '', description: '留空用 python -B <sim_root>/run_sim.py <场景>；非空时按空格拆分，{scenario} 替换为场景相对路径' },
+  { key: 'publish.regression.runner', label: '自定义回归命令（已废弃，不再生效）', value_type: 'string', value: '', description: '已废弃：为消除配置驱动任意进程执行高危（CN-R1），runner 覆盖不再被 buildCommand 使用；回归固定走 python -B <sim_root>/run_sim.py <场景>' },
 ];
 
 export function ensureRegressionConfig(project, db) {
@@ -48,6 +48,26 @@ export function regressionConfig(db) {
   };
 }
 
+// CN-R1 高危消除：解释器只能是裸名称（无路径分隔符/盘符/..），sim_root 必须是项目内相对路径（无绝对路径/..）。
+// 出现 shell 元字符一律拒绝；runner 覆盖已废弃，不再参与命令拼装。
+const SHELL_META = /[;&|`$(){}[\]<>!~*?\\]/;
+export function assertSafeInterpreter(name) {
+  const v = String(name || '').trim();
+  if (!v) return 'python';
+  if (/[/\\:]/.test(v) || v.includes('..') || SHELL_META.test(v)) {
+    throw new Error(`回归解释器非法（含路径/../shell 元字符），已拒绝：${v}`);
+  }
+  return v;
+}
+export function assertSafeSimRoot(root) {
+  const v = String(root || '').trim().replace(/[\\/]+$/, '');
+  if (!v) return 'tools/sim';
+  if (/^[a-zA-Z]:/.test(v) || v.startsWith('/') || v.includes('..') || SHELL_META.test(v)) {
+    throw new Error(`sim_root 非法（绝对路径/../shell 元字符），已拒绝：${v}`);
+  }
+  return v;
+}
+
 // 发布范围 → 场景选择：动到 drops / cards / shops 走整链，其余走 human_smoke
 const CHAIN_CATEGORIES = new Set(['card', 'shop', 'prob_table', 'card_pool']);
 export function pickScenarios(projectPath, cfg, scope = {}) {
@@ -67,14 +87,12 @@ export function pickScenarios(projectPath, cfg, scope = {}) {
 export function buildCommand(projectPath, cfg, scenario) {
   const scenarioRel = `resources/data/sim/${scenario}.json`;
   if (!fs.existsSync(path.join(projectPath, scenarioRel))) return null;
-  if (cfg.runner) {
-    const parts = cfg.runner.split(/\s+/).map((s) => s.replace('{scenario}', scenarioRel));
-    return { bin: parts[0], args: parts.slice(1), display: parts.join(' ') };
-  }
-  const scriptRel = `${cfg.sim_root}/run_sim.py`;
+  const python = assertSafeInterpreter(cfg.python);
+  const simRoot = assertSafeSimRoot(cfg.sim_root);
+  const scriptRel = `${simRoot}/run_sim.py`;
   if (!fs.existsSync(path.join(projectPath, scriptRel))) return null;
   const args = ['-B', scriptRel, scenarioRel];
-  return { bin: cfg.python, args, display: `${cfg.python} ${args.join(' ')}` };
+  return { bin: python, args, display: `${python} ${args.join(' ')}` };
 }
 
 function killTree(child) {
@@ -141,7 +159,12 @@ export async function runRegression(project, db, jobId, opts = {}) {
   if (cfg.mode === 'off') return finish('skipped', { ...base, reason: 'publish.regression.mode=off', scenarios: [] });
   const scenarios = Array.isArray(opts.scenarios) && opts.scenarios.length ? opts.scenarios : pickScenarios(project.path, cfg, scope);
   if (!scenarios.length) return finish('skipped', { ...base, reason: '没有可运行的场景（resources/data/sim 下找不到对应文件）', scenarios: [] });
-  const run = buildCommand(project.path, cfg, scenarios[0]);
+  let run;
+  try {
+    run = buildCommand(project.path, cfg, scenarios[0]);
+  } catch (e) {
+    return finish('failed', { ...base, scenarios, status: 'failed', exit_code: -1, reason: String((e && e.message) || e), finished_at: nowIso() }, '');
+  }
   if (!run) return finish('skipped', { ...base, reason: `找不到 ${cfg.sim_root}/run_sim.py 或场景文件`, scenarios }, '');
 
   const running = { ...base, scenarios };
