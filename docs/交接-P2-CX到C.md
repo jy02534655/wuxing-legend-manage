@@ -71,4 +71,4 @@
 
 ## 5. 提交
 
-- 主提交：**`____`**（13 个路径：10 视图 + `state_placeholder_views.test.mjs` + `reports/六态占位落地验收-2026-12-30.md` + 本文件；commit message 内联 `plan-118` / `AB-070`）；本文件哈希回填见后续 `plan-118` 文档提交（`git log --grep "plan-118"`）。
+- 主提交：**`463a581`**（全哈希 `463a5814ccd7c193848e904e93e3de368aff3641`；13 个路径：10 视图 + `state_placeholder_views.test.mjs` + `reports/六态占位落地验收-2026-12-30.md` + 本文件；1132 增 / 12 删；commit message 内联 `plan-118` / `AB-070` / `AB-REQ-122` / `A224`）；本文件哈希回填见后续 `plan-118` 文档提交（`git log --grep "plan-118"`）。
