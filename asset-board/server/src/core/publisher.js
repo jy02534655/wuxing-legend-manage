@@ -612,9 +612,12 @@ export function rollbackPublish(project, db, jobId) {
         }
         const entry = asset && w && (w.root || w.arrayRoot) ? locateEntry(restoredJson, w, asset.biz_key) : undefined;
         if (entry !== undefined) {
+          // AB-036：源文件条目需按分类适配器换形回台账形态（original_item/original_monster 的 stats.* 平铺），
+          // entry_hash 仍按文件原始条目计算，避免回滚后 diff 把 stats.* 误报成差异。
+          const flatEntry = w.forward ? w.forward(entry) : entry;
           reverted.push({ id, category: asset.category, biz_key: asset.biz_key, data: asset.data });
           db.prepare('UPDATE asset SET data=?, status=?, source_hash=?, entry_hash=?, updated_at=? WHERE id=?')
-            .run(JSON.stringify(entry), 'draft', hash, entryHash(entry), nowIso(), id);
+            .run(JSON.stringify(flatEntry), 'draft', hash, entryHash(entry), nowIso(), id);
         } else {
           db.prepare('UPDATE asset SET source_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), id);
         }
