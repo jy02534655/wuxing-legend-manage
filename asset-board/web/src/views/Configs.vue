@@ -1,55 +1,84 @@
 <template>
-  <div>
-    <el-card shadow="never" class="bar">
-      <div class="row">
-        <el-input v-model="q" placeholder="搜索 key / 标签 / 说明" style="width: 240px" clearable />
-        <el-select v-model="group" placeholder="全部分组（按组筛选）" filterable clearable style="width: 240px">
-          <el-option v-for="g in groupOptions" :key="g.group_key" :label="`${g.group_key}（${g.count}）`" :value="g.group_key" />
-        </el-select>
-        <el-button type="primary" :loading="loading" @click="load">刷新</el-button>
-        <el-button v-if="q || group" @click="clearFilters">清空筛选</el-button>
-        <span class="total" style="margin-left: auto">显示 {{ items.length }} / 共 {{ allItems.length }} 项</span>
-      </div>
+  <div class="config-layout">
+    <el-card shadow="never" class="group-nav">
+      <div class="group-nav__title">业务分组</div>
+      <button type="button" class="group-nav__item" :class="{ active: !group }" @click="group = ''">
+        <span class="group-nav__name">全部配置</span>
+        <span class="group-nav__count">{{ allItems.length }}</span>
+      </button>
+      <button
+        v-for="g in groupNav"
+        :key="g.key"
+        type="button"
+        class="group-nav__item"
+        :class="{ active: group === g.key }"
+        :title="`${g.name}（${g.rawKeys.join(', ')}）：${g.description}`"
+        @click="group = g.key"
+      >
+        <span class="group-nav__name">{{ g.name }}</span>
+        <span class="group-nav__count">{{ g.count }}</span>
+        <span v-if="g.key === UNGROUPED_KEY" class="group-nav__raw">raw: {{ g.rawKeys.join('、') }}</span>
+      </button>
     </el-card>
 
-    <el-card shadow="never">
-      <el-table :data="items" size="small" height="580" @row-click="open">
-        <el-table-column prop="key" label="key" min-width="250" show-overflow-tooltip />
-        <el-table-column prop="label" label="标签" width="140" show-overflow-tooltip />
-        <el-table-column prop="group_key" label="分组" width="120" show-overflow-tooltip />
-        <el-table-column label="值" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">{{ short(row.value) }}</template>
-        </el-table-column>
-        <el-table-column prop="value_type" label="类型" width="70" />
-        <el-table-column label="版本" width="60">
-          <template #default="{ row }">v{{ row.version }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="80">
-          <template #default="{ row }">
-            <el-tag v-if="row.status === 'draft'" size="small" type="warning">草稿</el-tag>
-            <el-tag v-else size="small" type="success">已发布</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="可发布" width="80">
-          <template #default="{ row }">
-            <el-tag v-if="isWritable(row)" size="small" type="info">{{ sourceTag(row) }}</el-tag>
-            <span v-else class="sub">只读</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="updated_at" label="更新时间" width="170" />
-        <el-table-column label="操作" width="90">
-          <template #default="{ row }">
-            <el-button link type="primary" size="small" @click.stop="openPreview(row)">只读预览</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+    <div class="config-main">
+      <el-card shadow="never" class="bar">
+        <div class="row">
+          <el-input v-model="q" placeholder="搜索中文名称 / key / 标签 / 说明 / 分组" style="width: 300px" clearable />
+          <el-button type="primary" :loading="loading" @click="load">刷新</el-button>
+          <el-button v-if="q || group" @click="clearFilters">清空筛选</el-button>
+          <span class="total" style="margin-left: auto">显示 {{ items.length }} / 共 {{ allItems.length }} 项</span>
+        </div>
+      </el-card>
 
-    <el-drawer v-model="drawer" :title="current ? current.key : ''" size="680px">
+      <el-card shadow="never">
+        <el-table :data="items" size="small" height="580" @row-click="open">
+          <el-table-column label="配置项（中文名称）" min-width="250" show-overflow-tooltip>
+            <template #default="{ row }">
+              <div class="name">{{ labelOf(row) }}</div>
+              <div class="sub mono">{{ row.key }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="说明" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">{{ descriptionOf(row) }}</template>
+          </el-table-column>
+          <el-table-column label="业务分组" width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ groupInfoOf(row.group_key).name }}</template>
+          </el-table-column>
+          <el-table-column label="值" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">{{ short(row.value) }}</template>
+          </el-table-column>
+          <el-table-column prop="value_type" label="类型" width="70" />
+          <el-table-column label="版本" width="60">
+            <template #default="{ row }">v{{ row.version }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="80">
+            <template #default="{ row }">
+              <el-tag v-if="row.status === 'draft'" size="small" type="warning">草稿</el-tag>
+              <el-tag v-else size="small" type="success">已发布</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="可发布" width="80">
+            <template #default="{ row }">
+              <el-tag v-if="isWritable(row)" size="small" type="info">{{ sourceTag(row) }}</el-tag>
+              <span v-else class="sub">只读</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="updated_at" label="更新时间" width="170" />
+          <el-table-column label="操作" width="90">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click.stop="openPreview(row)">只读预览</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+    </div>
+
+    <el-drawer v-model="drawer" :title="current ? labelOf(current) : ''" size="680px">
       <div v-if="current" v-loading="busy">
         <el-alert v-if="!isWritable(current)" type="info" :closable="false" show-icon style="margin-bottom: 8px"
           title="只读预览：该配置项源文件不在发布写回范围（writable=false）；保存仅改台账草稿，不会写回源文件。" />
-        <p class="desc">{{ current.description || current.label }}<span class="sub"> · 类型 {{ current.value_type }} · 当前 v{{ current.version }}<span v-if="current.source_path"> · 源文件 {{ current.source_path }}</span></span></p>
+        <p class="desc">{{ descriptionOf(current) }}<span class="sub"> · {{ groupInfoOf(current.group_key).name }}（{{ current.group_key || '—' }}） · key {{ current.key }} · 类型 {{ current.value_type }} · 当前 v{{ current.version }}<span v-if="current.source_path"> · 源文件 {{ current.source_path }}</span></span></p>
 
         <div class="edit">
           <el-input-number v-if="current.value_type === 'int' || current.value_type === 'float'" v-model="num" :controls="false" :step="current.value_type === 'int' ? 1 : 0.1" style="width: 100%" />
@@ -89,16 +118,18 @@
       </div>
     </el-drawer>
 
-    <el-dialog v-model="previewOpen" :title="previewRow ? `只读预览 · ${previewRow.key}` : '只读预览'" width="720px">
+    <el-dialog v-model="previewOpen" :title="previewRow ? `只读预览 · ${labelOf(previewRow)}` : '只读预览'" width="720px">
       <div v-if="previewRow">
         <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="中文名称">{{ labelOf(previewRow) }}</el-descriptions-item>
           <el-descriptions-item label="key">{{ previewRow.key }}</el-descriptions-item>
-          <el-descriptions-item label="标签">{{ previewRow.label || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="分组">{{ previewRow.group_key || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="业务分组">{{ groupInfoOf(previewRow.group_key).name }}</el-descriptions-item>
+          <el-descriptions-item label="分组 raw">{{ previewRow.group_key || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="说明" :span="2">{{ descriptionOf(previewRow) }}</el-descriptions-item>
           <el-descriptions-item label="类型">{{ previewRow.value_type || '—' }}</el-descriptions-item>
           <el-descriptions-item label="状态">{{ previewRow.status || '—' }} · v{{ previewRow.version }}</el-descriptions-item>
           <el-descriptions-item label="可发布">{{ previewRow.writable ? sourceTag(previewRow) : '只读（不写回源文件）' }}</el-descriptions-item>
-          <el-descriptions-item label="源文件" :span="2">{{ previewRow.source_path || '（台账内置，无源文件）' }}</el-descriptions-item>
+          <el-descriptions-item label="源文件">{{ previewRow.source_path || '（台账内置，无源文件）' }}</el-descriptions-item>
         </el-descriptions>
         <div class="sub" style="margin: 10px 0 4px">当前值（只读）：</div>
         <pre class="preview">{{ formatConfigValue(previewRow.value) }}</pre>
@@ -114,6 +145,9 @@
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
+import {
+  UNGROUPED_KEY, buildGroupNav, groupInfoOf, labelOf, descriptionOf,
+} from '../lib/configGroups.js';
 
 // <pure-helpers>
 // 可发布口径由后端下发（JSON 配置源 + .tres 数值表），前端不再硬编码清单
@@ -167,8 +201,23 @@ const str = ref('');
 const previewOpen = ref(false);
 const previewRow = ref(null);
 
-const items = computed(() => filterConfigs(allItems.value, { q: q.value, group: group.value }));
-const groupOptions = computed(() => groupOptionsOf(allItems.value));
+const items = computed(() => {
+  const base = filterConfigs(allItems.value, { group: group.value === UNGROUPED_KEY ? '' : group.value });
+  const scoped = group.value === UNGROUPED_KEY ? base.filter((it) => !groupInfoOf(it.group_key).known) : base;
+  const kw = q.value.trim().toLowerCase();
+  if (!kw) return scoped;
+  // 中文业务组名 / 中文主标签 / 组说明也参与搜索（不改动后端字段）
+  const seen = new Set(scoped.map((it) => it.key));
+  const cnHits = allItems.value.filter((it) => {
+    if (group.value === UNGROUPED_KEY) {
+      if (groupInfoOf(it.group_key).known) return false;
+    } else if (group.value && !String(it.group_key || '').startsWith(group.value)) return false;
+    return [groupInfoOf(it.group_key).name, labelOf(it), descriptionOf(it)].join(' ').toLowerCase().includes(kw);
+  });
+  for (const it of cnHits) if (!seen.has(it.key)) scoped.push(it);
+  return scoped;
+});
+const groupNav = computed(() => buildGroupNav(allItems.value));
 
 const short = (v) => {
   const s = typeof v === 'string' ? v : JSON.stringify(v);
@@ -196,7 +245,7 @@ function resetEdit() {
 async function load() {
   loading.value = true;
   try {
-    // 全量加载后在本地按组/关键词筛选（配置项 330 条以内；分组选项不会因筛选丢失）
+    // 全量加载后在本地按业务组/关键词筛选（配置项 330 条以内；分组导航不会因筛选丢失）
     const d = await api('/configs?limit=500');
     allItems.value = d.items || [];
   } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
@@ -256,13 +305,25 @@ onMounted(load);
 </script>
 
 <style scoped>
+.config-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; align-items: start; }
+.group-nav { padding: 8px; }
+.group-nav__title { font-size: 13px; font-weight: 600; padding: 4px 8px 8px; color: var(--text-secondary); }
+.group-nav__item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--text-primary); padding: 7px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.group-nav__item:hover { background: var(--bg-tertiary); }
+.group-nav__item.active { background: var(--accent-soft, rgba(64, 158, 255, 0.12)); color: var(--accent); font-weight: 600; }
+.group-nav__name { flex: 1; min-width: 0; }
+.group-nav__count { font-size: 11px; color: var(--text-secondary); background: var(--bg-tertiary); border-radius: 8px; padding: 0 6px; }
+.group-nav__raw { flex: 1 0 100%; font-size: 11px; color: var(--text-secondary); word-break: break-all; }
+.config-main { min-width: 0; }
 .bar { margin-bottom: 12px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .total { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
+.name { font-weight: 500; line-height: 1.4; }
 .sub { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.mono { font-family: Consolas, monospace; font-size: 11px; }
 .desc { color: var(--text-secondary); font-size: 13px; margin: 0 0 10px; }
 .actions { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 .ver { color: var(--text-secondary); font-size: 12px; }
-.mono :deep(textarea) { font-family: Consolas, monospace; font-size: 12px; }
 .preview { max-height: 300px; overflow: auto; background: var(--bg-tertiary); border-radius: 6px; padding: 8px 10px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; }
+@media (max-width: 900px) { .config-layout { grid-template-columns: 1fr; } .group-nav { max-height: 220px; overflow-y: auto; } }
 </style>
