@@ -1,16 +1,23 @@
 <template>
   <div>
     <el-card shadow="never" class="mb">
-      <el-alert v-if="assetScope" type="info" :closable="false" show-icon style="margin-bottom: 10px" :title="`仅处理单个资产：${assetScope}（来自详情弹窗「去发布」）`">
-        <el-button size="small" link type="primary" @click="clearScope">清除范围，查看全部 diff</el-button>
+      <el-alert v-if="assetScope" type="info" :closable="false" show-icon style="margin-bottom: 10px"
+        :title="`仅处理单个资产：${assetScopeLabel}（来自卡片/详情弹窗「去发布」预选）`">
+        <div class="row">
+          <span class="hint">已按 ?asset={{ assetScope }} 预选范围，diff 仅包含该资产。</span>
+          <el-button size="small" link type="primary" @click="clearScope">清除范围，查看全部 diff</el-button>
+        </div>
       </el-alert>
+      <el-alert v-if="assetScope && scopeBlockedReasons.length" type="warning" :closable="false" show-icon style="margin-bottom: 10px"
+        :title="`该资产所属分类只读 / 禁止写回：${scopeBlockedReasons.join('；')}`" />
       <div class="row">
         <el-button type="primary" @click="load">刷新 diff</el-button>
         <el-button type="success" :disabled="!diff || diff.total_changes === 0" :loading="publishing" @click="publishAll">{{ assetScope ? '发布该资产' : '发布全部' }}（{{ diff ? diff.total_changes : 0 }} 处变更）</el-button>
         <span class="hint">发布 = 备份原文件 → 原子替换 → 更新哈希 → 记 publish_job / change_log</span>
       </div>
-      <el-alert v-if="diff && diff.blocked.length" type="warning" :closable="false" style="margin-top: 10px"
-        :title="`.tres 分类（${[...new Set(diff.blocked.map((b) => b.category))].join('、')}）P1 阶段禁止写回，已跳过`" show-icon />
+      <el-alert type="success" :closable="false" show-icon style="margin-top: 10px" :title="FINGERPRINT_NOTE" />
+      <el-alert v-if="diff && diff.blocked && diff.blocked.length" type="warning" :closable="false" style="margin-top: 10px"
+        :title="`只读 / blocked 分类（${blockedGroups.map((g) => g.category).join('、')}）不参与发布，已从可发布列表分离；真实原因见下方分组`" show-icon />
     </el-card>
 
     <el-alert v-if="failedJob" type="error" :closable="false" show-icon class="mb"
@@ -45,27 +52,55 @@
       </el-table>
     </el-card>
 
+    <el-card v-if="blockedGroups.length" shadow="never" class="mb blocked-card">
+      <template #header>
+        <div class="row">
+          <b>只读 / 禁止写回分类（blocked）</b>
+          <el-tag size="small" type="warning">{{ blockedCount }} 条资产 · {{ blockedGroups.length }} 个分类</el-tag>
+          <span class="hint">独立分组展示，不会进入可发布 diff，也不会写回源文件</span>
+        </div>
+      </template>
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 8px"
+        title="以下分类因只读浏览 / R 层只读 / .tres 源文件格式等原因被后端拒绝写回，原因逐条来自后端 blocked 列表。" />
+      <el-table :data="blockedGroups" size="small">
+        <el-table-column label="分类" width="180">
+          <template #default="{ row }"><b>{{ row.category }}</b><div class="sub">{{ row.count }} 条资产</div></template>
+        </el-table-column>
+        <el-table-column label="真实原因" min-width="360">
+          <template #default="{ row }">
+            <div v-for="(r, i) in row.reasons" :key="i" class="reason-line">{{ r }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="示例资产" min-width="240">
+          <template #default="{ row }">
+            <div v-for="it in row.items.slice(0, 3)" :key="it.asset_id || it.biz_key" class="sub">{{ it.biz_key || it.asset_id }}{{ it.asset_id ? ' · ' + it.asset_id : '' }}</div>
+            <div v-if="row.items.length > 3" class="sub">… 其余 {{ row.items.length - 3 }} 条</div>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
     <template v-for="f in (diff ? diff.files : [])" :key="f.path">
     <el-card shadow="never" class="mb">
       <template #header>
         <div class="row">
           <b>{{ f.path }}</b>
           <el-tag size="small" type="warning">{{ f.changes.length }} 个资产有变更</el-tag>
+          <el-tag size="small" type="success" effect="plain">格式指纹保持</el-tag>
           <el-button size="small" type="primary" style="margin-left: auto" @click="publishOne(f.changes.map((c) => c.asset_id))">只发布本文件</el-button>
         </div>
       </template>
+      <div class="fp-line">写回保持源文件格式指纹：<b>缩进 / 换行（LF/CRLF）/ 尾换行 / BOM</b>；仅替换目标条目的字段值，不整份重排。</div>
       <el-table :data="f.changes" size="small">
         <el-table-column label="资产" width="200">
           <template #default="{ row }"><b>{{ row.name }}</b><div class="sub">{{ row.biz_key }}<span v-if="row.is_new">（新增）</span></div></template>
         </el-table-column>
-        <el-table-column label="字段" width="150">
-          <template #default="{ row }"><span v-for="c in row.changes" :key="c.field" class="chg-field">{{ c.label }}</span></template>
-        </el-table-column>
-        <el-table-column label="旧值 → 新值">
+        <el-table-column label="字段名 ｜ 旧值 → 新值">
           <template #default="{ row }">
             <div v-for="c in row.changes" :key="c.field" class="chg">
+              <span class="chg-field">{{ c.label || c.field }}</span>
+              <span class="sub">（{{ c.field }}）</span>
               <span class="old">{{ fmt(c.old) }}</span><span class="arrow">→</span><span class="new">{{ fmt(c.new) }}</span>
-              <span class="sub" style="margin-left: 6px">({{ c.field }})</span>
             </div>
           </template>
         </el-table-column>
@@ -73,7 +108,7 @@
     </el-card>
     </template>
 
-    <el-card v-if="diff && diff.total_changes === 0" shadow="never" class="mb">
+    <el-card v-if="diff && diff.total_changes === 0 && !blockedGroups.length" shadow="never" class="mb">
       <el-empty description="没有待发布的变更（改完数据后点「刷新 diff」）" />
     </el-card>
 
@@ -123,12 +158,78 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
 import { summarizeRemoved, removedConfirmText, buildPublishScope } from '../lib/publishScope.js';
 import { formatJobStats } from '../lib/publishStats.js';
+
+// <pure-helpers>
+const FINGERPRINT_NOTE = '写回保持源文件格式指纹：缩进 / 换行（LF/CRLF）/ 尾换行 / BOM（逐字节保留，不整份重排）';
+
+// blocked 列表按分类分组：每个分类给出真实原因与资产示例
+function groupBlocked(blocked) {
+  const list = Array.isArray(blocked) ? blocked : [];
+  const map = new Map();
+  for (const b of list) {
+    const key = String((b && b.category) || 'unknown');
+    if (!map.has(key)) map.set(key, { category: key, count: 0, reasons: [], items: [] });
+    const g = map.get(key);
+    g.count += 1;
+    const reason = String((b && b.reason) || '只读分类，不参与发布写回');
+    if (!g.reasons.includes(reason)) g.reasons.push(reason);
+    g.items.push({ asset_id: b && b.asset_id, biz_key: b && b.biz_key, name: b && b.name });
+  }
+  return [...map.values()].sort((a, b) => b.count - a.count || a.category.localeCompare(b.category));
+}
+
+// 把 diff 展平成「文件/资产/字段｜旧值 → 新值」行，供确认框与摘要复用
+function flattenDiffFieldRows(diff) {
+  const out = [];
+  for (const f of (diff && diff.files) || []) {
+    for (const c of f.changes || []) {
+      for (const ch of c.changes || []) {
+        out.push({
+          path: f.path,
+          asset: c.name || c.biz_key || c.asset_id || '',
+          biz_key: c.biz_key || '',
+          field: ch.field || '',
+          label: ch.label || ch.field || '',
+          old: ch.old,
+          new: ch.new,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function fmtConfirmVal(v) {
+  if (v === null || v === undefined) return '（空）';
+  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  return s && s.length > 80 ? s.slice(0, 80) + '…' : String(s);
+}
+
+function buildPublishConfirmText(opts = {}) {
+  const rows = flattenDiffFieldRows(opts.diff);
+  const lines = [`${opts.label || '发布'}：共 ${Number((opts.diff && opts.diff.total_changes) || rows.length || 0)} 处变更将写回源文件（写前自动备份，可回滚）。`];
+  lines.push(`格式指纹：${FINGERPRINT_NOTE}`);
+  for (const r of rows.slice(0, 12)) {
+    lines.push(`· ${r.asset}${r.biz_key ? ' (' + r.biz_key + ')' : ''} ｜ ${r.label}${r.label !== r.field ? ' (' + r.field + ')' : ''}：${fmtConfirmVal(r.old)} → ${fmtConfirmVal(r.new)}`);
+  }
+  if (rows.length > 12) lines.push(`… 其余 ${rows.length - 12} 处字段变更`);
+  if (opts.removedCount) lines.push(`另有 ${opts.removedCount} 条源文件中已删除的条目，${opts.allowRestore ? '已开启 allow_restore，将写回' : '默认不写回'}。`);
+  lines.push('确认发布？');
+  return lines.join('\n');
+}
+
+function blockedSummaryText(groups) {
+  const gs = Array.isArray(groups) ? groups : [];
+  if (!gs.length) return '';
+  return gs.map((g) => `${g.category}（${g.count} 条）：${g.reasons.join('；')}`).join('\n');
+}
+// </pure-helpers>
 
 const route = useRoute();
 const router = useRouter();
@@ -140,6 +241,31 @@ const allowRestore = ref(false);
 const removed = computed(() => summarizeRemoved(diff.value ? diff.value.removed_in_source : null));
 const publishing = ref(false);
 const verifying = ref('');
+
+const blockedGroups = computed(() => groupBlocked(diff.value ? diff.value.blocked : []));
+const blockedCount = computed(() => blockedGroups.value.reduce((n, g) => n + g.count, 0));
+
+const scopeAssetRow = computed(() => {
+  if (!assetScope.value || !diff.value) return null;
+  for (const f of diff.value.files || []) {
+    const hit = (f.changes || []).find((c) => c.asset_id === assetScope.value);
+    if (hit) return hit;
+  }
+  const b = (diff.value.blocked || []).find((x) => x.asset_id === assetScope.value);
+  return b || null;
+});
+const assetScopeLabel = computed(() => {
+  const r = scopeAssetRow.value;
+  if (r) return `${r.name || r.biz_key || assetScope.value}（${assetScope.value}）`;
+  return assetScope.value;
+});
+const scopeBlockedReasons = computed(() => {
+  if (!assetScope.value || !diff.value) return [];
+  const b = (diff.value.blocked || []).find((x) => x.asset_id === assetScope.value);
+  if (!b) return [];
+  const groups = groupBlocked([b]);
+  return groups.flatMap((g) => g.reasons.map((r) => `${g.category}：${r}`));
+});
 
 // 最近一次「已发布但回归失败」的任务：红色横幅 + 一键回滚（§6.7）
 const failedJob = computed(() => jobs.value.find((j) => j.type === 'publish' && j.status === 'done' && j.verify_status === 'failed'));
@@ -207,7 +333,13 @@ async function doPublish(scope, label) {
     } catch { return; }
   }
   try {
-    await ElMessageBox.confirm(`${label}：共 ${diff.value.total_changes} 处变更将写回源文件（写前自动备份，可回滚）。确认发布？`, '发布确认', { type: 'warning', confirmButtonText: '确认发布', cancelButtonText: '取消' });
+    const text = buildPublishConfirmText({
+      label,
+      diff: diff.value,
+      removedCount: removed.value.count,
+      allowRestore: allowRestore.value,
+    });
+    await ElMessageBox.confirm(text, '发布确认', { type: 'warning', confirmButtonText: '确认发布', cancelButtonText: '取消', customClass: 'publish-confirm-box' });
   } catch { return; }
   publishing.value = true;
   try {
@@ -227,13 +359,14 @@ function publishOne(ids) { return doPublish({ asset_ids: ids }, '发布本文件
 
 async function rollback(row) {
   try {
-    await ElMessageBox.confirm(`回滚到 ${row.created_at} 发布前的文件版本？`, '回滚确认', { type: 'warning' });
+    await ElMessageBox.confirm(`回滚到 ${row.created_at} 发布前的文件版本？（会还原源文件并同步台账状态）`, '回滚确认', { type: 'warning' });
     const r = await api(`/publish/${row.id}/rollback`, { method: 'POST', body: {} });
     ElMessage.success(`已恢复 ${r.restored.length} 个文件`);
     await load();
   } catch (e) { if (e !== 'cancel') ElMessage.error(e.message || String(e)); }
 }
 
+watch(assetScope, (n, o) => { if (n !== o) load(); });
 onMounted(load);
 </script>
 
@@ -243,12 +376,15 @@ onMounted(load);
 .hint { color: var(--text-secondary); font-size: 12px; }
 .sub { color: var(--text-secondary); font-size: 11px; }
 .chg-field { display: block; font-size: 12px; color: var(--text-secondary); }
-.chg { font-size: 12px; line-height: 18px; }
+.chg { font-size: 12px; line-height: 19px; }
 .old { color: var(--danger); text-decoration: line-through; }
 .arrow { margin: 0 4px; color: var(--text-secondary); }
 .new { color: var(--success); font-weight: 600; }
+.fp-line { font-size: 12px; color: var(--text-secondary); margin: 0 0 8px; }
+.reason-line { font-size: 12px; line-height: 18px; }
 .rep { padding: 4px 12px 8px 48px; font-size: 12px; color: var(--text-secondary); }
 .rep .row { margin: 3px 0; }
 .rep code { font-size: 12px; }
 .tail { background: #1f2329; color: #d4d4d4; padding: 8px; border-radius: 4px; max-height: 200px; overflow: auto; font-size: 11px; white-space: pre-wrap; margin: 6px 0 0; }
+.blocked-card { border-left: 3px solid var(--warning); }
 </style>
