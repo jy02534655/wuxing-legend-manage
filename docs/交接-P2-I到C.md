@@ -60,3 +60,4 @@
 - dev-board 触发测试记录：`run_07404260-c6ee-478d-99c9-1b397a50e1cd` — **status=passed，exit_code=0，63 通过 / 0 失败，耗时 0.2s**（stdout 72 行，日志 `.dev-board/logs/run_07404260-c6ee-478d-99c9-1b397a50e1cd.log`）。
 - 本地直接运行：`node asset-board/tests/quest_graph.test.mjs` → 63 通过 / 0 失败（exit 0）；`node asset-board/tests/npc_dialogue.test.mjs` → 45 通过 / 0 失败（exit 0）；`cd asset-board/web && npm run build` → exit 0（vite 6.4.6，1715 modules transformed，built in 4.60s）。
 - 页面/接口只读自测（5280，不重启）：首页引用新构建 `assets/index-CTOlP2Pd.js`；`/api/quests/chain` 返回 78 任务 / 38 边 / 0 断链 / 0 成环 / 3 停用；`/api/assets?category=map&limit=500&columns=map_id,grid_w,grid_h` 返回 234 张地图（230 张有有效网格宽高）；47 位 NPC 中 43 位匹配有效网格，4 位（地图资产 `grid_w=null`）按设计文本兜底。
+- 提交：`9fb85f5`（`plan-27: I 会话任务图交互与任务/NPC 域增强…`，仅含本会话 7 个前端/测试文件 + 本交接文档；提交后补记哈希并将 amend 保持单提交）。
