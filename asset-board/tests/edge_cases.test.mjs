@@ -5,6 +5,7 @@
 //       异常路径发布拒绝 / GM 白名单拒绝非法动作。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -35,12 +36,64 @@ function sha256File(abs) {
 import crypto from 'node:crypto';
 const cryptoHash = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 
+
 let pass = 0;
 let fail = 0;
 const ok = (name, cond, extra = '') => {
   if (cond) { pass++; console.log(`  ✓ ${name}`); }
   else { fail++; console.log(`  ✗ ${name} ${extra}`); }
 };
+
+// ── AB-034 / AB-035 硬断言谓词（正向断言与负向自检共用同一套判定，避免口径漂移） ──
+/** AB-034：非法 bak_dir 必须 400 且 errors[0].field === 'bak_dir' */
+function bakDirRejected(resp) {
+  return !!(resp && resp.status === 400 && resp.success === false
+    && Array.isArray(resp.errors) && resp.errors[0] && resp.errors[0].field === 'bak_dir');
+}
+/** AB-035：响应必须是 200 且 limit 归一到 [1,500]（绝不能 500 / 负数 / 超上限） */
+function pagingNormalized(resp) {
+  if (!resp || resp.status !== 200 || resp.success === false) return false;
+  const lim = resp.data && resp.data.limit;
+  return typeof lim === 'number' && Number.isFinite(lim) && lim >= 1 && lim <= 500;
+}
+
+/** 负向自检：把服务端源码复制到临时目录并按正则锚点人为破坏行为（只改副本，仓库业务源码零改动） */
+function buildPatchedServer(destRoot, patches) {
+  const srcServer = path.join(ROOT, 'server');
+  fs.mkdirSync(destRoot, { recursive: true });
+  fs.cpSync(path.join(srcServer, 'src'), path.join(destRoot, 'src'), { recursive: true });
+  try { fs.copyFileSync(path.join(srcServer, 'package.json'), path.join(destRoot, 'package.json')); } catch { /* noop */ }
+  try {
+    fs.symlinkSync(path.join(srcServer, 'node_modules'), path.join(destRoot, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+  } catch { /* noop */ }
+  const applied = [];
+  for (const p of patches) {
+    const abs = path.join(destRoot, p.file);
+    const text = fs.readFileSync(abs, 'utf8');
+    const re = new RegExp(p.pattern, 'm');
+    if (!re.test(text)) throw new Error(`补丁锚点未命中：${p.file} :: ${p.pattern}`);
+    fs.writeFileSync(abs, text.replace(re, p.replacement), 'utf8');
+    applied.push(p.file);
+  }
+  return applied;
+}
+
+/** 取一个空闲端口（负向自检的副本服务用，40000+ 避开 undici 禁用端口与 52xx 会话端口） */
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    let tries = 0;
+    const attempt = () => {
+      const port = 40000 + Math.floor(Math.random() * 20000);
+      const srv = net.createServer();
+      srv.unref();
+      srv.once('error', (e) => {
+        if (++tries < 40) attempt(); else reject(e);
+      });
+      srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(port)));
+    };
+    attempt();
+  });
+}
 
 async function main() {
   const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'assetboard-h-edge-'));
@@ -144,23 +197,36 @@ async function main() {
     ok('存档详情路径穿越被 400 拒绝', badGet.status === 400 && badGet.success === false && badGet.errors && badGet.errors[0].field === 'file', JSON.stringify(badGet).slice(0, 180));
     const goodImport = await j('POST', '/api/saves/import', { file: 'char_ok.sav', content: '{"save_version":1,"marker":"safe"}' });
     ok('合法存档导入 char_ok.sav 成功', goodImport.status === 200 && goodImport.success === true && goodImport.data.imported === 'char_ok.sav', JSON.stringify(goodImport).slice(0, 180));
+    const savePath = path.join(SAVES_DIR, 'char_ok.sav');
+    const saveBytesBefore = fs.readFileSync(savePath);
     const backup = await j('POST', `/api/saves/char_ok.sav/backup${q}`, {});
     ok('存档备份成功并落入台账备份目录', backup.status === 200 && backup.success === true && typeof backup.data.backup === 'string' && backup.data.backup.includes('file_backups'), JSON.stringify(backup.data).slice(0, 180));
     if (backup.success && backup.data.backup) {
       const bakDir = path.basename(backup.data.backup);
       const restored = await j('POST', `/api/saves/char_ok.sav/restore${q}`, { bak_dir: bakDir });
       ok('合法备份目录恢复成功', restored.status === 200 && restored.success === true && restored.data.restored === 'char_ok.sav', JSON.stringify(restored).slice(0, 180));
+      const bakFile = path.join(TMP_PROJECT, '.asset-board', 'file_backups', bakDir, 'char_ok.sav');
+      ok('合法备份恢复后当前存档与备份文件逐字节一致', fs.existsSync(bakFile) && Buffer.compare(fs.readFileSync(bakFile), fs.readFileSync(savePath)) === 0, bakFile);
     }
-    // 非阻断诊断：restore 的 bak_dir 未做 basename/前缀校验时可越出 file_backups（真实安全缺陷，见巡检报告 open Bug）。
+    // AB-034 硬断言：restore 的 bak_dir 必须白名单校验 —— 越界/绝对路径/盘符/反斜杠/空字节一律 400（不再是 H 时期的非阻断诊断）
     const outside = path.join(TMP_PROJECT, 'outside');
     fs.mkdirSync(outside, { recursive: true });
     fs.writeFileSync(path.join(outside, 'char_ok.sav'), JSON.stringify({ save_version: 2, marker: 'OUTSIDE_TRAVERSAL' }));
-    const trav = await j('POST', `/api/saves/char_ok.sav/restore${q}`, { bak_dir: '../../outside' });
-    if (trav.status === 200 && trav.success === true) {
-      console.log('  ⚠ 已知 open 缺陷诊断：POST /api/saves/:name/restore 的 bak_dir 未校验，可越出 .asset-board/file_backups 读取任意目录同名文件（详见 reports/一致性巡检-2026-12-30.md）');
-    } else {
-      ok('restore bak_dir 越界被拒绝', trav.status === 400 || trav.status === 404, `status=${trav.status}`);
+    const illegalBakDirs = ['../../outside', '..\\..\\outside', '..', '../', '/etc/passwd', 'C:\\Windows\\Temp', 'a/../b', 'saves_x\\0evil', 'file_backups', 'saves_../evil'];
+    for (const bakDir of illegalBakDirs) {
+      const r = await j('POST', `/api/saves/char_ok.sav/restore${q}`, { bak_dir: bakDir });
+      ok(`restore 非法 bak_dir 一律 400（field=bak_dir）：${JSON.stringify(bakDir)}`,
+        bakDirRejected(r), JSON.stringify(r).slice(0, 180));
     }
+    const noBakDir = await j('POST', `/api/saves/char_ok.sav/restore${q}`, {});
+    ok('restore 缺少 bak_dir 返回 400（field=bak_dir）', bakDirRejected(noBakDir), JSON.stringify(noBakDir).slice(0, 180));
+    const missingBak = await j('POST', `/api/saves/char_ok.sav/restore${q}`, { bak_dir: 'saves_not_exist_20261230' });
+    ok('restore 合法格式但备份不存在返回 404（field=bak_dir）',
+      missingBak.status === 404 && missingBak.success === false && missingBak.errors && missingBak.errors[0].field === 'bak_dir',
+      JSON.stringify(missingBak).slice(0, 180));
+    ok('非法 restore 尝试后当前存档字节不变（未越界写回）',
+      Buffer.compare(fs.readFileSync(savePath), saveBytesBefore) === 0,
+      JSON.stringify({ before: saveBytesBefore.length, after: fs.readFileSync(savePath).length }));
     const mediaBad = await j('GET', `/api/media/file${q}&path=${encodeURIComponent('../../Windows/win.ini')}`);
     ok('媒体文件读取路径穿越被 400 拒绝', mediaBad.status === 400 && mediaBad.success === false && mediaBad.errors[0].field === 'path', JSON.stringify(mediaBad).slice(0, 180));
     const mediaDot = await j('GET', `/api/media/file${q}&path=..`);
@@ -185,13 +251,29 @@ async function main() {
     ok('domain limit=2.5 不 500 且返回条数 ≤2', dFrac.status === 200 && Array.isArray(dFrac.data.items) && dFrac.data.items.length <= 2, JSON.stringify({ limit: dFrac.data && dFrac.data.limit, n: dFrac.data && dFrac.data.items && dFrac.data.items.length }));
     const aHi = await j('GET', `/api/assets${q}&limit=99999&page=1`);
     ok('/api/assets limit 上限夹到 500', aHi.status === 200 && aHi.data.limit === 500 && aHi.data.items.length === 500, JSON.stringify({ limit: aHi.data && aHi.data.limit, n: aHi.data && aHi.data.items && aHi.data.items.length }));
-    // 非阻断诊断：/api/assets 的 limit 解析缺 Number.isFinite/floor/clamp（负数返回全量、非整数/NaN 触发 500 datatype mismatch）。
-    const aBad = await j('GET', `/api/assets${q}&limit=2.5&page=1`);
-    const aNeg = await j('GET', `/api/assets${q}&limit=-5&page=1`);
-    if (aBad.status >= 500 || (aNeg.status === 200 && aNeg.data.limit < 1)) {
-      console.log(`  ⚠ 已知 open 缺陷诊断：/api/assets limit 边界未归一（limit=2.5→${aBad.status}，limit=-5→${aNeg.status}/limit=${aNeg.data && aNeg.data.limit}），详见 reports/一致性巡检-2026-12-30.md`);
-    } else {
-      ok('/api/assets limit 负数/非整数已被保护性归一', aBad.status === 200 && aNeg.data.limit >= 1, '');
+    // AB-035 硬断言：三路由 limit 统一归一到 [1,500]（不再是 H 时期的非阻断诊断）
+    const pagingCases = [
+      { raw: '-5', expect: 1 },
+      { raw: '0', expect: 1 },
+      { raw: '2.5', expect: 2 },
+      { raw: 'abc', expect: 50 },
+      { raw: '1e9', expect: 500 },
+    ];
+    const pagingRoutes = [
+      { path: '/api/assets', itemsKey: 'items' },
+      { path: '/api/media', itemsKey: 'items' },
+      { path: '/api/validate', itemsKey: 'issues' },
+    ];
+    for (const route of pagingRoutes) {
+      for (const c of pagingCases) {
+        const r = await j('GET', `${route.path}${q}&limit=${encodeURIComponent(c.raw)}&page=1`);
+        const d = r.data || {};
+        const arr = Array.isArray(d[route.itemsKey]) ? d[route.itemsKey] : null;
+        const lim = d.limit;
+        ok(`${route.path} limit=${c.raw} → 200 且 limit=${c.expect}（归一到 [1,500]，无 500）`,
+          pagingNormalized(r) && lim === c.expect && Array.isArray(arr) && arr.length === Math.min(lim, d.total),
+          JSON.stringify({ status: r.status, limit: lim, n: arr ? arr.length : null, total: d.total }).slice(0, 200));
+      }
     }
 
     const q1 = await j('GET', `/api/search${q}&q=${encodeURIComponent('木')}`);
@@ -300,7 +382,108 @@ async function main() {
     const gmNoAuth = await rawFetch('POST', `/api/gm/action${q}`, { auth: false, body: { type: 'set_level' } });
     ok('未鉴权 GM 请求被 401 拦截', gmNoAuth.status === 401 && gmNoAuth.success === false, String(gmNoAuth.status));
 
-    console.log(`\nedge_cases.test.mjs: 通过 ${pass} / 失败 ${fail}（端口 ${PORT}）`);
+    console.log('\n[E10] 负向自检：人为破坏 AB-034/AB-035 防护，确认硬断言确实会失败');
+    // 做法：把服务端源码复制到临时目录，在副本里移除 bak_dir 白名单与根目录边界（等价 AB-034 修复前），
+    // 并把三路由 parsePagingInt 退化为 Number(raw)（等价 AB-035 修复前），再验证硬断言在回归态下失败。
+    // 只改临时副本：仓库业务源码零改动；真实游戏仓零写入。
+    let negSrv = null;
+    const negDirs = [];
+    try {
+      const NEG_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'assetboard-w-neg-server-'));
+      negDirs.push(NEG_ROOT);
+      const naivePaging = {
+        file: 'src/routes/assets.js',
+        pattern: 'function parsePagingInt\\(raw, fallback, max\\) \\{[\\s\\S]*?\\n\\}',
+        replacement: `function parsePagingInt(raw, fallback, max) {
+  if (raw === undefined || raw === null) return fallback;
+  return Number(raw); // W 负向自检：移除 AB-035 的有限数/floor/夹紧归一
+}`,
+      };
+      buildPatchedServer(NEG_ROOT, [
+        {
+          file: 'src/core/saveFile.js',
+          pattern: 'export function isSafeBackupDirName\\(bakDir\\) \\{[\\s\\S]*?\\n\\}',
+          replacement: `export function isSafeBackupDirName(bakDir) {
+  return true; // W 负向自检：移除 AB-034 备份目录白名单
+}`,
+        },
+        {
+          file: 'src/core/saveFile.js',
+          pattern: 'export function readSaveBackup\\([\\s\\S]*?\\n\\}',
+          replacement: `export function readSaveBackup(projectPath, dir, name, bakDir) {
+  if (!isSafeSaveName(name)) return null;
+  const root = path.join(projectPath, '.asset-board', 'file_backups');
+  const abs = path.join(root, String(bakDir || ''), name);
+  try {
+    if (!fs.existsSync(abs)) return null;
+    return fs.readFileSync(abs, 'utf8');
+  } catch { return null; }
+}`,
+        },
+        { ...naivePaging, file: 'src/routes/assets.js' },
+        { ...naivePaging, file: 'src/routes/media.js' },
+        { ...naivePaging, file: 'src/routes/validate.js' },
+      ]);
+      const negPort = await findFreePort();
+      negSrv = spawn(process.execPath, ['src/index.js'], {
+        cwd: NEG_ROOT,
+        env: {
+          ...process.env,
+          PORT: String(negPort),
+          ASSETBOARD_DATA_DIR: DATA_DIR,
+          ASSETBOARD_SAVE_DIR: SAVES_DIR,
+          ASSETBOARD_TOKEN: TOKEN,
+          ASSETBOARD_GM_URL: DEAD_GM_URL,
+          ASSETBOARD_GM_TIMEOUT_MS: '1500',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let negLog = '';
+      negSrv.stdout.on('data', (d) => { negLog += d; });
+      negSrv.stderr.on('data', (d) => { negLog += d; });
+      const nj = async (method, p, body) => {
+        const r = await fetch(`http://127.0.0.1:${negPort}` + p, {
+          method,
+          headers: { 'content-type': 'application/json', authorization: 'Bearer ' + TOKEN },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        let data = null;
+        try { data = await r.json(); } catch { data = { success: false, raw: await r.text().catch(() => '') }; }
+        return { status: r.status, ...data };
+      };
+      let negHealth = null;
+      for (let i = 0; i < 60; i++) { try { negHealth = await nj('GET', '/api/health'); if (negHealth.success) break; } catch { await sleep(200); } }
+      ok('负向自检副本服务已启动（人为破坏防护的服务端副本）', !!(negHealth && negHealth.success), negLog.slice(-600));
+      const negProjects = await nj('GET', '/api/projects');
+      const negProj = (negProjects.data || []).find((x) => x.path === TMP_PROJECT);
+      ok('负向自检副本服务可定位同一临时项目', !!negProj, JSON.stringify((negProjects.data || []).map((x) => x.path)).slice(0, 220));
+      const nq = `?project=${negProj.id}`;
+
+      console.log('  -- AB-034 回归态 --');
+      const travNeg = await nj('POST', `/api/saves/char_ok.sav/restore${nq}`, { bak_dir: '../../outside' });
+      ok('负向自检：移除白名单后 bak_dir 越界恢复成功（回归态成立）', travNeg.status === 200 && travNeg.success === true, JSON.stringify(travNeg).slice(0, 200));
+      const outsideNow = fs.readFileSync(savePath, 'utf8');
+      ok('负向自检：越界目录内容确实被写回当前存档（回归态成立）', /OUTSIDE_TRAVERSAL/.test(outsideNow), outsideNow.slice(0, 140));
+      ok('负向自检：AB-034 硬断言在回归态下失败（能捕获穿越回归）', !bakDirRejected(travNeg), JSON.stringify({ status: travNeg.status }));
+
+      console.log('  -- AB-035 回归态 --');
+      const negFrac = await nj('GET', `/api/assets${nq}&limit=2.5&page=1`);
+      const negNeg = await nj('GET', `/api/assets${nq}&limit=-5&page=1`);
+      ok('负向自检：移除分页归一后 limit=2.5 触发 500 / limit=-5 越界（回归态成立）',
+        negFrac.status >= 500 || (negNeg.status === 200 && !(negNeg.data && negNeg.data.limit >= 1 && negNeg.data.limit <= 500)),
+        JSON.stringify({ frac: negFrac.status, neg: negNeg.status, negLimit: negNeg.data && negNeg.data.limit }));
+      ok('负向自检：AB-035 硬断言在回归态下失败（能捕获分页回归）',
+        !pagingNormalized(negFrac) && !pagingNormalized(negNeg),
+        JSON.stringify({ frac: negFrac.status, neg: negNeg.status, negLimit: negNeg.data && negNeg.data.limit }));
+    } catch (e) {
+      fail++;
+      console.error('  ✗ 负向自检执行异常（不得记为通过）:', e);
+    } finally {
+      if (negSrv) { try { negSrv.kill(); } catch { /* noop */ } }
+      for (const d of negDirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* noop */ } }
+    }
+
+
     process.exitCode = fail ? 1 : 0;
   } catch (e) {
     fail++;

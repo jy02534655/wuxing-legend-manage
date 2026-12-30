@@ -4,6 +4,7 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -80,6 +81,60 @@ const ok = (name, cond, extra = '') => {
   if (cond) { pass++; console.log(`  ✓ ${name}`); }
   else { fail++; console.log(`  ✗ ${name} ${extra}`); }
 };
+
+// ── AB-036 硬断言谓词（正向断言与负向自检共用同一套判定，避免自检与断言口径漂移） ──
+/** 回滚后台账形态：必须与 flattenItem 换形后的台账形态逐字段（含 JSON 键序）一致 */
+function rollbackShapeMatches(actual, expected) {
+  if (!actual || typeof actual !== 'object' || Array.isArray(actual)) return false;
+  if (!expected || typeof expected !== 'object' || Array.isArray(expected)) return false;
+  return JSON.stringify(actual) === JSON.stringify(expected);
+}
+/** 回滚后 publish diff 必须为空：无文件、无变更条目 */
+function diffIsEmpty(diffBody) {
+  if (!diffBody || typeof diffBody !== 'object') return false;
+  const files = Array.isArray(diffBody.files) ? diffBody.files : [];
+  const total = diffBody.total_changes;
+  const totalOk = total === undefined || total === null || total === 0;
+  const fileOk = files.every((f) => !(Array.isArray(f.changes) && f.changes.length > 0));
+  return files.length === 0 && totalOk && fileOk;
+}
+
+/** 负向自检：把服务端源码复制到临时目录并按锚点人为破坏行为（只改副本，仓库业务源码零改动） */
+function buildPatchedServer(destRoot, patches) {
+  const srcServer = path.join(ROOT, 'server');
+  fs.mkdirSync(destRoot, { recursive: true });
+  fs.cpSync(path.join(srcServer, 'src'), path.join(destRoot, 'src'), { recursive: true });
+  try { fs.copyFileSync(path.join(srcServer, 'package.json'), path.join(destRoot, 'package.json')); } catch { /* noop */ }
+  try {
+    fs.symlinkSync(path.join(srcServer, 'node_modules'), path.join(destRoot, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+  } catch { /* noop */ }
+  const applied = [];
+  for (const p of patches) {
+    const abs = path.join(destRoot, p.file);
+    const text = fs.readFileSync(abs, 'utf8');
+    if (!text.includes(p.anchor)) throw new Error(`补丁锚点未命中：${p.file} :: ${p.anchor.slice(0, 80)}`);
+    fs.writeFileSync(abs, text.replace(p.anchor, p.replacement), 'utf8');
+    applied.push(p.file);
+  }
+  return applied;
+}
+
+/** 取一个空闲端口（负向自检的副本服务用，40000+ 避开 undici 禁用端口与 52xx 会话端口） */
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    let tries = 0;
+    const attempt = () => {
+      const port = 40000 + Math.floor(Math.random() * 20000);
+      const srv = net.createServer();
+      srv.unref();
+      srv.once('error', (e) => {
+        if (++tries < 40) attempt(); else reject(e);
+      });
+      srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(port)));
+    };
+    attempt();
+  });
+}
 
 const REAL_FILES = [
   'resources/data/original/items.json',
@@ -295,26 +350,98 @@ async function main() {
     ok('回滚后文件条目内容还原', JSON.stringify(rolledJson.items[probeKey]) === JSON.stringify(probeEntryBefore), '');
     const detailRb = await j('GET', `/api/assets/${probeAsset.id}${q}`);
     const rbData = detailRb.data.data || {};
-    ok('回滚后库 data 与源文件条目一致（price/stats 还原）',
-      Number(rbData.price) === Number(probeEntryBefore.price)
-      && JSON.stringify(rbData) === JSON.stringify(probeEntryBefore),
-      JSON.stringify({ price: rbData.price, orig: probeEntryBefore.price }).slice(0, 160));
+    // AB-036 硬断言：回滚后台账按 flattenItem 换形后的台账形态精确比对。
+    // （旧断言比对源文件嵌套形态 probeEntryBefore，与 AB-036 修复后台账按 forward 换形的设计冲突，已在 AB-PLAN-41 升级为硬断言）
+    const rbFlatExpected = flattenItem(probeEntryBefore);
+    ok('回滚后库 data 与 flattenItem 换形后的台账形态精确一致（AB-036）',
+      rollbackShapeMatches(rbData, rbFlatExpected),
+      JSON.stringify({ price: rbData.price, orig: probeEntryBefore.price, flatKeys: Object.keys(rbData).filter((k) => k.startsWith('stats.')) }).slice(0, 220));
+    const flatKeysAfterRb = Object.keys(rbData).filter((k) => k.startsWith('stats.'));
+    ok('回滚后台账保持 stats.* 平铺字段（stats.max_dc 等）',
+      flatKeysAfterRb.length > 0 && rbData['stats.max_dc'] !== undefined,
+      JSON.stringify(flatKeysAfterRb));
     ok('回滚后库 status=draft 且 source_hash 为还原后文件哈希',
       detailRb.data.status === 'draft' && detailRb.data.source_hash === sha256(rolledText),
       JSON.stringify({ status: detailRb.data.status, hashOk: detailRb.data.source_hash === sha256(rolledText) }));
-    // 非阻断诊断：original_item 源文件条目为嵌套 stats，回滚后台账若未重新 flatten，会丢失 stats.* 平铺字段并导致后续 diff 误报。
-    // 该问题属业务源码（publisher.rollbackPublish），按 AGENTS.md 由巡检建 open Bug 跟踪；测试只记录不代改业务代码。
-    const flatKeysAfterRb = Object.keys(rbData).filter((k) => k.startsWith('stats.'));
-    if (flatKeysAfterRb.length === 0) {
-      console.log('  ⚠ 已知 open 缺陷诊断：original_item 回滚后台账 data 未按 flattenItem 还原 stats.* 平铺字段（详见 reports/一致性巡检-2026-12-30.md）');
-    } else {
-      ok('回滚后台账保持 stats.* 平铺形态', flatKeysAfterRb.length > 0, '');
-    }
+    // AB-036 硬断言：回滚后 /api/publish/diff 必须为空（不得出现 stats.max_dc old→null 之类伪差异）
+    const diffAfterRb = await j('POST', `/api/publish/diff${q}`, { asset_ids: [probeAsset.id], include_prob: false, include_config: false });
+    ok('回滚后 /api/publish/diff 为空（files=[] / total_changes=0）',
+      diffAfterRb.status === 200 && diffAfterRb.success === true && diffIsEmpty(diffAfterRb.data),
+      JSON.stringify({ status: diffAfterRb.status, files: (diffAfterRb.data && diffAfterRb.data.files || []).length, total: diffAfterRb.data && diffAfterRb.data.total_changes }).slice(0, 240));
 
     // 真实游戏仓零写入核对
     const REAL_AFTER = realFileSnapshot();
     const realChanged = REAL_FILES.filter((rel) => JSON.stringify(REAL_BEFORE[rel]) !== JSON.stringify(REAL_AFTER[rel]));
     ok('真实游戏仓关键源文件零写入（size/mtime/sha256 未变）', realChanged.length === 0, JSON.stringify(realChanged));
+
+    console.log('\n[C5] 负向自检：人为破坏 AB-036 回滚换形，确认上面两条硬断言确实会失败');
+    // 做法：把服务端源码复制到临时目录，在副本里人为去掉 publisher.rollbackPublish 的 forward 换形（等价 AB-036 修复前行为），
+    // 再跑一遍「发布 → 回滚」：台账 data 不再等于 flattenItem 换形形态、回滚后 diff 非空 → 硬断言必须失败。
+    // 只改临时副本：仓库业务源码零改动；副本与主服务共用临时 DATA_DIR/项目目录，真实游戏仓零写入。
+    let negSrv = null;
+    const negDirs = [];
+    try {
+      const NEG_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'assetboard-w-neg-server-'));
+      negDirs.push(NEG_ROOT);
+      buildPatchedServer(NEG_ROOT, [{
+        file: 'src/core/publisher.js',
+        anchor: 'const flatEntry = w.forward ? w.forward(entry) : entry;',
+        replacement: 'const flatEntry = entry; // W 负向自检：人为破坏 AB-036 的 forward 换形（等价修复前行为）',
+      }]);
+      const negPort = await findFreePort();
+      negSrv = spawn(process.execPath, ['src/index.js'], {
+        cwd: NEG_ROOT,
+        env: { ...process.env, PORT: String(negPort), ASSETBOARD_DATA_DIR: DATA_DIR, ASSETBOARD_SAVE_DIR: path.join(DATA_DIR, 'saves-neg') },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let negLog = '';
+      negSrv.stdout.on('data', (d) => { negLog += d; });
+      negSrv.stderr.on('data', (d) => { negLog += d; });
+      const nj = async (method, p, body) => {
+        const r = await fetch(`http://127.0.0.1:${negPort}` + p, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+        let data = null;
+        try { data = await r.json(); } catch { data = { success: false, raw: await r.text().catch(() => '') }; }
+        return { status: r.status, ...data };
+      };
+      let negHealth = null;
+      for (let i = 0; i < 60; i++) { try { negHealth = await nj('GET', '/api/health'); if (negHealth.success) break; } catch { await sleep(200); } }
+      ok('负向自检副本服务已启动（人为破坏换形的服务端副本）', !!(negHealth && negHealth.success), negLog.slice(-600));
+      const negProjects = await nj('GET', '/api/projects');
+      const negProj = (negProjects.data || []).find((x) => x.path === TMP_PROJECT);
+      ok('负向自检副本服务可定位同一临时项目', !!negProj, JSON.stringify((negProjects.data || []).map((x) => x.path)).slice(0, 220));
+      const nq = `?project=${negProj.id}`;
+      const negProbeList = await nj('GET', `/api/assets${nq}&category=original_item&q=${encodeURIComponent(probeKey)}`);
+      const negAsset = (negProbeList.data && negProbeList.data.items || []).find((x) => String(x.biz_key) === probeKey);
+      ok('负向自检副本服务可定位探针条目', !!negAsset, probeKey);
+      const negDetail = await nj('GET', `/api/assets/${negAsset.id}${nq}`);
+      const negFlat = (negDetail.data && negDetail.data.data) || {};
+      const negNewPrice = Number(probeEntryBefore.price) + 222;
+      const negPut = await nj('PUT', `/api/assets/${negAsset.id}${nq}`, { data: { ...negFlat, price: negNewPrice } });
+      ok('负向自检副本服务 PUT 草稿成功', negPut.status === 200 && negPut.success === true, JSON.stringify(negPut).slice(0, 200));
+      const negPub = await nj('POST', `/api/publish${nq}`, { asset_ids: [negAsset.id], include_prob: false, include_config: false });
+      ok('负向自检副本服务发布成功', negPub.status === 200 && negPub.success === true && !!negPub.data.job_id, JSON.stringify(negPub.data || {}).slice(0, 200));
+      const negRb = await nj('POST', `/api/publish/${negPub.data.job_id}/rollback${nq}`, {});
+      ok('负向自检副本服务回滚成功', negRb.status === 200 && negRb.success === true, JSON.stringify(negRb.data || {}).slice(0, 200));
+      const negDetailRb = await nj('GET', `/api/assets/${negAsset.id}${nq}`);
+      const negRbData = negDetailRb.data.data || {};
+      const negFileNow = fs.readFileSync(origFile);
+      ok('负向自检：副本回滚后源文件仍逐字节还原（仅台账换形被破坏）', Buffer.compare(negFileNow, beforeBuf) === 0, `len ${negFileNow.length} vs ${beforeBuf.length}`);
+      const negFlatKeys = Object.keys(negRbData).filter((k) => k.startsWith('stats.'));
+      ok('负向自检：破坏换形后台账确实缺少 stats.* 平铺字段（回归态成立）', negFlatKeys.length === 0, JSON.stringify(negFlatKeys));
+      ok('负向自检：回滚形态硬断言在回归态下失败（能捕获 AB-036 回归）',
+        !rollbackShapeMatches(negRbData, flattenItem(probeEntryBefore)),
+        JSON.stringify({ keys: Object.keys(negRbData).slice(0, 8) }));
+      const negDiff = await nj('POST', `/api/publish/diff${nq}`, { asset_ids: [negAsset.id], include_prob: false, include_config: false });
+      ok('负向自检：回滚后 diff 为空硬断言在回归态下失败（能捕获伪差异）',
+        !diffIsEmpty(negDiff.data),
+        JSON.stringify({ status: negDiff.status, files: (negDiff.data && negDiff.data.files || []).length, total: negDiff.data && negDiff.data.total_changes }));
+    } catch (e) {
+      fail++;
+      console.error('  ✗ 负向自检执行异常（不得记为通过）:', e);
+    } finally {
+      if (negSrv) { try { negSrv.kill(); } catch { /* noop */ } }
+      for (const d of negDirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* noop */ } }
+    }
 
     console.log(`\nconsistency.test.mjs: 通过 ${pass} / 失败 ${fail}（端口 ${PORT}）`);
     process.exitCode = fail ? 1 : 0;
