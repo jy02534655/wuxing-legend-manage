@@ -369,6 +369,124 @@ function restoreFile(p) {
   } catch { /* noop */ }
 }
 
+// ── AB-044：发布失败原因标准化 + 进程内发布互斥 ──
+// 发布锁按 project.id 互斥（锁记录里带规范化 scope：asset_ids / category / 范围开关，用于冲突提示）。
+// 不同 scope 可能命中同一源文件，因此同项目内一律互斥；竞争时明确冲突，不静默并行覆盖同一源文件与备份目录。
+const publishLocks = new Map();
+
+export function publishLockKey(project, opts = {}) {
+  const ids = Array.isArray(opts.asset_ids)
+    ? [...new Set(opts.asset_ids.map((x) => String(x)))].sort()
+    : [];
+  return [
+    String(project && project.id),
+    'cat=' + (opts.category ? String(opts.category) : ''),
+    'assets=' + ids.join(','),
+    'prob=' + (opts.include_prob === false ? '0' : '1'),
+    'cfg=' + (opts.include_config === false ? '0' : '1'),
+    'restore=' + (opts.allow_restore ? '1' : '0'),
+  ].join('|');
+}
+
+export function acquirePublishLock(project, opts = {}, owner = 'publish') {
+  const key = publishLockKey(project, opts);
+  const held = publishLocks.get(String(project && project.id));
+  if (held) {
+    const err = new Error(
+      `发布冲突：项目 ${project.id} 已有发布正在执行中（当前范围 category=${opts.category || '全部'}，` +
+      `asset_ids=${opts.asset_ids && opts.asset_ids.length ? opts.asset_ids.join(',') : '全部'}，` +
+      `持有者=${held.owner}，开始于 ${held.started_at}）。请等待当前发布完成后再试`
+    );
+    err.code = 'publish_conflict';
+    err.status = 409;
+    err.lock_key = key;
+    err.lock = held;
+    throw err;
+  }
+  const lock = {
+    key,
+    lock_id: String(project && project.id),
+    owner,
+    started_at: nowIso(),
+    project_id: project.id,
+    scope: { asset_ids: opts.asset_ids || null, category: opts.category || null },
+  };
+  publishLocks.set(String(project && project.id), lock);
+  return lock;
+}
+
+export function releasePublishLock(lockOrKey) {
+  const key = typeof lockOrKey === 'string' ? lockOrKey : (lockOrKey && (lockOrKey.lock_id || lockOrKey.key));
+  if (key) publishLocks.delete(key);
+}
+
+export function getActivePublishLocks() {
+  return [...publishLocks.values()].map((l) => ({ ...l, scope: { ...l.scope } }));
+}
+
+function safeProp(obj, key) {
+  try { return obj == null ? undefined : obj[key]; } catch { return undefined; }
+}
+
+/**
+ * 把异常标准化为可读字符串（写入 publish_job.error 与冲突提示）。
+ * 兼容 Error / 字符串 / 普通对象 / Windows node:sqlite 异常对象
+ * （可能 message 为空，错误文本在 errstr / errno / code 等字段）。
+ */
+export function formatPublishError(e) {
+  if (e === null || e === undefined) return '发布失败：未知错误';
+  if (typeof e === 'string') return e.trim() || '发布失败：未知错误';
+  if (typeof e !== 'object') return String(e);
+  const primaryKeys = ['message', 'msg', 'errstr', 'error', 'reason'];
+  let primary = '';
+  for (const k of primaryKeys) {
+    const v = safeProp(e, k);
+    if (typeof v === 'string' && v.trim()) { primary = v.trim(); break; }
+    if (v && typeof v === 'object') {
+      const nested = formatPublishError(v);
+      if (nested && !/^发布失败：未知错误/.test(nested)) { primary = nested; break; }
+    }
+  }
+  if (!primary) {
+    const stack = safeProp(e, 'stack');
+    if (typeof stack === 'string' && stack.trim()) {
+      const first = stack.split(/\r?\n/).map((x) => x.trim()).find(Boolean);
+      if (first) primary = first;
+    }
+  }
+  const extras = [];
+  const seenExtra = new Set();
+  const addExtra = (text) => {
+    const t = String(text || '').trim();
+    if (!t || primary.includes(t) || seenExtra.has(t)) return;
+    seenExtra.add(t);
+    extras.push(t);
+  };
+  for (const k of ['code', 'errcode', 'errno', 'syscall', 'path']) {
+    const v = safeProp(e, k);
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'bigint') addExtra(`${k}=${String(v)}`);
+  }
+  // Windows node:sqlite 异常可能把错误文本放在自有可枚举字段（如 errstr）里；message 为空时兜底
+  if (!primary) {
+    try {
+      for (const k of Object.keys(e)) {
+        const v = e[k];
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') addExtra(`${k}=${String(v)}`);
+      }
+    } catch { /* noop */ }
+  }
+  if (!primary) {
+    try { const j = JSON.stringify(e); if (j && j !== '{}' && j !== '[]') primary = j; } catch { /* noop */ }
+  }
+  if (!primary) {
+    const n = safeProp(e, 'name');
+    if (typeof n === 'string' && n.trim()) primary = n.trim();
+  }
+  if (!primary) primary = '发布失败：未知错误（异常对象无可读信息）';
+  const out = [primary, ...extras].join(' | ');
+  return out.length > 2000 ? out.slice(0, 2000) + '…' : out;
+}
+
 // 同文件所有条目按新文件重算「条目哈希 + 文件哈希」
 // 关键：只有内容真的变了的条目哈希才会变 → 同文件其它条目不再跟着报 drift（R1）
 function refreshFileHashes(db, projectId, relPath, w, newText, fileHash) {
@@ -415,7 +533,44 @@ function likeEscape(s) {
 }
 
 export function publish(project, db, opts = {}) {
-  const diff = computePublishDiff(project, db, opts);
+  // AB-044：按 project.id + 规范化 scope 加进程内互斥；竞争时明确冲突（不静默并行覆盖）
+  const lock = acquirePublishLock(project, opts, opts.operator || 'publish');
+  try {
+    return publishLocked(project, db, opts);
+  } finally {
+    releasePublishLock(lock);
+  }
+}
+
+function failedJobScope(opts = {}) {
+  return {
+    asset_ids: opts.asset_ids || null,
+    category: opts.category || null,
+    categories: [],
+    files: [],
+    error_stage: 'preflight',
+  };
+}
+
+function publishLocked(project, db, opts = {}) {
+  let diff;
+  try {
+    diff = computePublishDiff(project, db, opts);
+  } catch (e) {
+    // AB-044：预演/读源文件阶段失败也要留一条 failed 发布记录，并写入可读的失败原因
+    // （F1 源文件缺失即走这里）；失败不写 change_log、不回写台账 draft/source_hash。
+    const jobId = newId('pub_');
+    const errorText = formatPublishError(e);
+    try {
+      db.prepare('INSERT INTO publish_job (id,project_id,type,scope,status,stats,error,created_at,finished_at) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(jobId, project.id, 'publish', JSON.stringify(failedJobScope(opts)), 'failed', JSON.stringify({}), errorText, nowIso(), nowIso());
+    } catch { /* noop */ }
+    try {
+      if (e && typeof e === 'object' && e.error === undefined) e.error = errorText;
+      if (e && typeof e === 'object' && e.publish_job_id === undefined) e.publish_job_id = jobId;
+    } catch { /* noop */ }
+    throw e;
+  }
   if (!diff.files.length) return { job_id: null, files: [], blocked: diff.blocked, stats: { files: 0, assets: 0, changes: 0 } };
 
   const jobId = newId('pub_');
@@ -511,19 +666,37 @@ export function publish(project, db, opts = {}) {
     try { db.exec('ROLLBACK'); } catch { /* noop */ }
     // 已写盘的文件用原文还原：保证「要么全成、要么全不成」
     for (const p of written) restoreFile(p);
+    const errorText = formatPublishError(e);
     try {
       db.prepare('UPDATE publish_job SET status=?, error=?, finished_at=? WHERE id=?')
-        .run('failed', String((e && e.message) || e), nowIso(), jobId);
+        .run('failed', errorText, nowIso(), jobId);
+    } catch { /* noop */ }
+    try {
+      if (e && typeof e === 'object' && e.error === undefined) e.error = errorText;
+      if (e && typeof e === 'object' && e.publish_job_id === undefined) e.publish_job_id = jobId;
     } catch { /* noop */ }
     throw e;
   }
 
-  fs.writeFileSync(path.join(backupRoot, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
-
   const stats = { files: diff.files.length, assets: diff.files.reduce((n, f) => n + f.changes.length, 0), changes: diff.total_changes };
-  db.prepare('UPDATE publish_job SET status=?, stats=?, finished_at=? WHERE id=?')
-    .run('done', JSON.stringify(stats), nowIso(), jobId);
-  logChange(db, project.id, 'publish', jobId, 'publish', { ...stats, backup: path.relative(project.path, backupRoot).replace(/\\/g, '/') }, opts.operator || 'user');
+  try {
+    fs.writeFileSync(path.join(backupRoot, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+    db.prepare('UPDATE publish_job SET status=?, stats=?, finished_at=? WHERE id=?')
+      .run('done', JSON.stringify(stats), nowIso(), jobId);
+    logChange(db, project.id, 'publish', jobId, 'publish', { ...stats, backup: path.relative(project.path, backupRoot).replace(/\\/g, '/') }, opts.operator || 'user');
+  } catch (e) {
+    // 收尾阶段失败：文件与库已写入，但 manifest/状态/留痕不完整 → 记为 failed 并记录可读原因（不伪造 done）
+    const errorText = formatPublishError(e);
+    try {
+      db.prepare('UPDATE publish_job SET status=?, error=?, finished_at=? WHERE id=?')
+        .run('failed', errorText, nowIso(), jobId);
+    } catch { /* noop */ }
+    try {
+      if (e && typeof e === 'object' && e.error === undefined) e.error = errorText;
+      if (e && typeof e === 'object' && e.publish_job_id === undefined) e.publish_job_id = jobId;
+    } catch { /* noop */ }
+    throw e;
+  }
 
   return {
     job_id: jobId,
@@ -542,8 +715,14 @@ export function listPublishJobs(project, db) {
 
 /**
  * 回滚：从 file_backups 恢复某次发布前的文件（原子替换），并把相关资产哈希改回。
+ * AB-045：回滚前逐文件比对当前源文件哈希/格式指纹与 manifest（after_hash / before_hash / fingerprint）。
+ * 外部漂移（当前文件既不等于发布后版本，也不等于发布前版本）时：
+ *   - 默认拒绝回滚（抛出带 code='rollback_conflict' 的冲突错误，附冲突原因与外部版本备份路径），
+ *     但仍先把外部版本备份到安全目录（不静默覆盖）；
+ *   - 显式确认 opts.force === true 时，先备份外部版本，再执行回滚；
+ *   - 回滚前先完成全部文件的冲突检查，任一文件冲突即整体不写盘。
  */
-export function rollbackPublish(project, db, jobId) {
+export function rollbackPublish(project, db, jobId, opts = {}) {
   const job = db.prepare('SELECT * FROM publish_job WHERE project_id = ? AND id = ?').get(project.id, jobId);
   if (!job) throw new Error('发布记录不存在：' + jobId);
   const root = path.join(projectDir(project), 'file_backups');
@@ -552,10 +731,95 @@ export function rollbackPublish(project, db, jobId) {
   for (const d of dirs) {
     const mf = path.join(root, d, 'manifest.json');
     if (!fs.existsSync(mf)) continue;
-    const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
+    let m;
+    try { m = JSON.parse(fs.readFileSync(mf, 'utf8')); } catch { continue; }
+    // 外部漂移备份目录（AB-045）不是发布备份，跳过，避免误当作发布 manifest
+    if (m.kind === 'external_drift') continue;
     if (m.job_id === jobId) { dir = path.join(root, d); manifest = m; break; }
   }
   if (!dir) throw new Error('找不到该次发布的文件备份');
+
+  // ── AB-045：回滚前外部改动冲突检测（先全量检查，再决定是否写盘）──
+  const force = opts.force === true || opts.force === 'true';
+  const conflicts = [];
+  for (const f of manifest.files || []) {
+    const abs = path.join(project.path, f.path);
+    let curText = null;
+    let missing = false;
+    try {
+      curText = fs.readFileSync(abs, 'utf8');
+    } catch (e) {
+      missing = true;
+    }
+    if (missing) {
+      conflicts.push({ path: f.path, kind: 'missing', reason: '当前源文件不存在（发布后被外部删除或移动）', expected_after_hash: f.after_hash || '', before_hash: f.before_hash || '' });
+      continue;
+    }
+    const curHash = sha256(curText);
+    const sameAfter = !!f.after_hash && curHash === f.after_hash;
+    const sameBefore = !!f.before_hash && curHash === f.before_hash;
+    if (!sameAfter && !sameBefore) {
+      conflicts.push({
+        path: f.path, kind: 'hash_mismatch',
+        reason: `当前源文件哈希与发布记录不一致：current=${curHash}，expected after_hash=${f.after_hash || '(无)'} / before_hash=${f.before_hash || '(无)'}`,
+        current_hash: curHash, expected_after_hash: f.after_hash || '', before_hash: f.before_hash || '',
+      });
+    }
+    const curFpDesc = describeFingerprint(detectFingerprint(curText));
+    if (f.fingerprint && curFpDesc !== f.fingerprint) {
+      conflicts.push({
+        path: f.path, kind: 'fingerprint_mismatch',
+        reason: `当前源文件格式指纹与发布记录不一致：current=${curFpDesc}，manifest=${f.fingerprint}`,
+        current_fingerprint: curFpDesc, manifest_fingerprint: f.fingerprint,
+      });
+    }
+  }
+
+  // 存在外部漂移时，先把当前外部版本备份到安全目录（拒绝回滚与 force 回滚都先留档）
+  let externalBackup = null;
+  if (conflicts.length) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const extDir = path.join(root, `external_${stamp}_${String(jobId).slice(-8)}`);
+    fs.mkdirSync(extDir, { recursive: true });
+    const extManifest = { job_id: jobId, kind: 'external_drift', created_at: nowIso(), files: [] };
+    for (const f of manifest.files || []) {
+      const abs = path.join(project.path, f.path);
+      let text = null;
+      try { text = fs.readFileSync(abs, 'utf8'); } catch { /* missing → 记录缺失 */ }
+      if (text === null) {
+        extManifest.files.push({ path: f.path, missing: true });
+        continue;
+      }
+      const h = sha256(text);
+      const bakName = path.basename(abs) + '.' + h.slice(0, 8) + '.external.bak';
+      fs.writeFileSync(path.join(extDir, bakName), text, 'utf8');
+      extManifest.files.push({
+        path: f.path, backup: bakName, current_hash: h,
+        fingerprint: describeFingerprint(detectFingerprint(text)),
+        before_hash: f.before_hash || '', after_hash: f.after_hash || '',
+      });
+    }
+    fs.writeFileSync(path.join(extDir, 'manifest.json'), JSON.stringify(extManifest, null, 2), 'utf8');
+    externalBackup = {
+      dir: path.relative(project.path, extDir).replace(/\\/g, '/'),
+      abs_dir: extDir,
+      manifest: path.relative(project.path, path.join(extDir, 'manifest.json')).replace(/\\/g, '/'),
+    };
+  }
+  if (conflicts.length && !force) {
+    const err = new Error(
+      `回滚被拒绝：源文件在发布后被外部改动（外部漂移），默认不覆盖。冲突文件 ${conflicts.length} 项：` +
+      conflicts.map((c) => `${c.path}（${c.reason}）`).join('；') +
+      `。外部版本已备份至 ${externalBackup.dir}；确认覆盖外部改动后请显式传 force=true 重试回滚`
+    );
+    err.code = 'rollback_conflict';
+    err.status = 409;
+    err.conflicts = conflicts;
+    err.external_backup = externalBackup;
+    err.external_backup_dir = externalBackup.dir;
+    err.job_id = jobId;
+    throw err;
+  }
 
   const restored = [];
   const reverted = [];
@@ -636,8 +900,16 @@ export function rollbackPublish(project, db, jobId) {
   }
   db.prepare('UPDATE publish_job SET status = ? WHERE id = ?').run('rolled_back', jobId);
   // 回滚会丢弃台账里改过的值，一并记进变更留痕，避免「回滚后找不到改过什么」
-  logChange(db, project.id, 'publish', jobId, 'rollback', { restored: restored.map((r) => r.path), reverted }, 'user');
-  return { job_id: jobId, restored, reverted: reverted.map((r) => ({ id: r.id, biz_key: r.biz_key })) };
+  logChange(db, project.id, 'publish', jobId, 'rollback', {
+    restored: restored.map((r) => r.path), reverted,
+    ...(externalBackup ? { external_backup: externalBackup.dir, force_override: true, conflicts: conflicts.map((c) => ({ path: c.path, kind: c.kind })) } : {}),
+  }, 'user');
+  return {
+    job_id: jobId,
+    restored,
+    reverted: reverted.map((r) => ({ id: r.id, biz_key: r.biz_key })),
+    ...(externalBackup ? { external_backup_dir: externalBackup.dir, force_override: true, conflicts } : {}),
+  };
 }
 
 
