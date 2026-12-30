@@ -2,18 +2,22 @@
   <div>
     <el-card shadow="never" class="bar">
       <div class="row">
-        <el-input v-model="q" placeholder="搜索 key / 标签" style="width: 260px" clearable @keyup.enter="load" @clear="load" />
-        <el-input v-model="group" placeholder="分组前缀，如 数值/战斗" style="width: 240px" clearable @keyup.enter="load" @clear="load" />
-        <el-button type="primary" @click="load">搜索</el-button>
-        <span class="total" style="margin-left: auto">共 {{ total }} 项</span>
+        <el-input v-model="q" placeholder="搜索 key / 标签 / 说明" style="width: 240px" clearable />
+        <el-select v-model="group" placeholder="全部分组（按组筛选）" filterable clearable style="width: 240px">
+          <el-option v-for="g in groupOptions" :key="g.group_key" :label="`${g.group_key}（${g.count}）`" :value="g.group_key" />
+        </el-select>
+        <el-button type="primary" :loading="loading" @click="load">刷新</el-button>
+        <el-button v-if="q || group" @click="clearFilters">清空筛选</el-button>
+        <span class="total" style="margin-left: auto">显示 {{ items.length }} / 共 {{ allItems.length }} 项</span>
       </div>
     </el-card>
 
     <el-card shadow="never">
       <el-table :data="items" size="small" height="580" @row-click="open">
-        <el-table-column prop="key" label="key" min-width="260" show-overflow-tooltip />
-        <el-table-column prop="group_key" label="分组" width="130" />
-        <el-table-column label="值" min-width="170" show-overflow-tooltip>
+        <el-table-column prop="key" label="key" min-width="250" show-overflow-tooltip />
+        <el-table-column prop="label" label="标签" width="140" show-overflow-tooltip />
+        <el-table-column prop="group_key" label="分组" width="120" show-overflow-tooltip />
+        <el-table-column label="值" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ short(row.value) }}</template>
         </el-table-column>
         <el-table-column prop="value_type" label="类型" width="70" />
@@ -29,15 +33,22 @@
         <el-table-column label="可发布" width="80">
           <template #default="{ row }">
             <el-tag v-if="isWritable(row)" size="small" type="info">{{ sourceTag(row) }}</el-tag>
-            <span v-else class="sub">—</span>
+            <span v-else class="sub">只读</span>
           </template>
         </el-table-column>
         <el-table-column prop="updated_at" label="更新时间" width="170" />
+        <el-table-column label="操作" width="90">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click.stop="openPreview(row)">只读预览</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </el-card>
 
     <el-drawer v-model="drawer" :title="current ? current.key : ''" size="680px">
       <div v-if="current" v-loading="busy">
+        <el-alert v-if="!isWritable(current)" type="info" :closable="false" show-icon style="margin-bottom: 8px"
+          title="只读预览：该配置项源文件不在发布写回范围（writable=false）；保存仅改台账草稿，不会写回源文件。" />
         <p class="desc">{{ current.description || current.label }}<span class="sub"> · 类型 {{ current.value_type }} · 当前 v{{ current.version }}<span v-if="current.source_path"> · 源文件 {{ current.source_path }}</span></span></p>
 
         <div class="edit">
@@ -52,6 +63,9 @@
           <el-button @click="resetEdit">还原</el-button>
           <span class="ver">保存后到「系统 → 发布回写」确认 diff 再写回源文件（balance / base_stat / 5 张 .tres 数值表）</span>
         </div>
+
+        <el-divider content-position="left">只看不编辑（当前值预览）</el-divider>
+        <pre class="preview">{{ formatConfigValue(current.value) }}</pre>
 
         <el-divider content-position="left">历史版本（config_history）</el-divider>
         <el-table :data="history" size="small" max-height="320">
@@ -74,22 +88,74 @@
         <el-empty v-if="!history.length" :image-size="48" description="还没有历史版本（每次保存会记一条）" />
       </div>
     </el-drawer>
+
+    <el-dialog v-model="previewOpen" :title="previewRow ? `只读预览 · ${previewRow.key}` : '只读预览'" width="720px">
+      <div v-if="previewRow">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="key">{{ previewRow.key }}</el-descriptions-item>
+          <el-descriptions-item label="标签">{{ previewRow.label || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="分组">{{ previewRow.group_key || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="类型">{{ previewRow.value_type || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ previewRow.status || '—' }} · v{{ previewRow.version }}</el-descriptions-item>
+          <el-descriptions-item label="可发布">{{ previewRow.writable ? sourceTag(previewRow) : '只读（不写回源文件）' }}</el-descriptions-item>
+          <el-descriptions-item label="源文件" :span="2">{{ previewRow.source_path || '（台账内置，无源文件）' }}</el-descriptions-item>
+        </el-descriptions>
+        <div class="sub" style="margin: 10px 0 4px">当前值（只读）：</div>
+        <pre class="preview">{{ formatConfigValue(previewRow.value) }}</pre>
+      </div>
+      <template #footer>
+        <el-button @click="previewOpen = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { api, qs } from '../api.js';
+import { api } from '../api.js';
 
+// <pure-helpers>
 // 可发布口径由后端下发（JSON 配置源 + .tres 数值表），前端不再硬编码清单
 const isWritable = (row) => row.writable === true;
 const sourceTag = (row) => (String(row.source_path || '').endsWith('.tres') ? 'TRES' : 'JSON');
 
+function filterConfigs(items, filters = {}) {
+  const kw = String(filters.q || '').trim().toLowerCase();
+  const group = String(filters.group || '').trim();
+  return (Array.isArray(items) ? items : []).filter((it) => {
+    if (!it) return false;
+    if (group && !String(it.group_key || '').startsWith(group)) return false;
+    if (kw) {
+      const hay = [it.key, it.label, it.description, it.group_key].join(' ').toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+}
+
+function groupOptionsOf(items) {
+  const m = new Map();
+  for (const it of items || []) {
+    const g = String((it && it.group_key) || '').trim();
+    if (!g) continue;
+    m.set(g, (m.get(g) || 0) + 1);
+  }
+  return [...m.entries()].map(([group_key, count]) => ({ group_key, count }))
+    .sort((a, b) => b.count - a.count || a.group_key.localeCompare(b.group_key));
+}
+
+function formatConfigValue(v) {
+  if (v === null || v === undefined) return '（空）';
+  if (typeof v === 'string') return v;
+  try { return JSON.stringify(v, null, 2); } catch { return String(v); }
+}
+// </pure-helpers>
+
+const loading = ref(false);
 const q = ref('');
 const group = ref('');
-const items = ref([]);
-const total = ref(0);
+const allItems = ref([]);
 const drawer = ref(false);
 const current = ref(null);
 const history = ref([]);
@@ -98,11 +164,25 @@ const text = ref('');
 const num = ref(0);
 const flag = ref(false);
 const str = ref('');
+const previewOpen = ref(false);
+const previewRow = ref(null);
+
+const items = computed(() => filterConfigs(allItems.value, { q: q.value, group: group.value }));
+const groupOptions = computed(() => groupOptionsOf(allItems.value));
 
 const short = (v) => {
   const s = typeof v === 'string' ? v : JSON.stringify(v);
   return s && s.length > 80 ? s.slice(0, 80) + '…' : s;
 };
+
+function clearFilters() {
+  q.value = '';
+  group.value = '';
+}
+function openPreview(row) {
+  previewRow.value = row;
+  previewOpen.value = true;
+}
 
 function resetEdit() {
   if (!current.value) return;
@@ -114,11 +194,12 @@ function resetEdit() {
 }
 
 async function load() {
+  loading.value = true;
   try {
-    const d = await api('/configs' + qs({ q: q.value, group: group.value, limit: 500 }));
-    items.value = d.items;
-    total.value = d.total;
-  } catch (e) { ElMessage.error(e.message); }
+    // 全量加载后在本地按组/关键词筛选（配置项 330 条以内；分组选项不会因筛选丢失）
+    const d = await api('/configs?limit=500');
+    allItems.value = d.items || [];
+  } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
 }
 
 async function loadHistory(key) {
@@ -176,11 +257,12 @@ onMounted(load);
 
 <style scoped>
 .bar { margin-bottom: 12px; }
-.row { display: flex; gap: 10px; align-items: center; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .total { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
 .sub { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
 .desc { color: var(--text-secondary); font-size: 13px; margin: 0 0 10px; }
-.actions { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+.actions { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 .ver { color: var(--text-secondary); font-size: 12px; }
 .mono :deep(textarea) { font-family: Consolas, monospace; font-size: 12px; }
+.preview { max-height: 300px; overflow: auto; background: var(--bg-tertiary); border-radius: 6px; padding: 8px 10px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; }
 </style>

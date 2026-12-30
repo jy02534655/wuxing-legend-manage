@@ -1,8 +1,15 @@
 <template>
   <el-row :gutter="12">
     <el-col :span="7">
-      <el-card shadow="never" header="概率表（爆率 / 卡池）">
-        <el-table :data="tables" size="small" highlight-current-row @row-click="pick" height="600">
+      <el-card shadow="never">
+        <template #header>
+          <div class="hd">
+            <b>概率表（爆率 / 卡池）</b>
+            <span class="sub">{{ filteredTables.length }} / {{ tables.length }} 张</span>
+          </div>
+        </template>
+        <el-input v-model="tableQuery" placeholder="搜索 table_key / 名称 / 类型" clearable style="margin-bottom: 8px" />
+        <el-table :data="filteredTables" size="small" highlight-current-row @row-click="pick" height="560">
           <el-table-column prop="table_key" label="table_key" min-width="150" show-overflow-tooltip />
           <el-table-column prop="kind" label="类型" width="90" />
           <el-table-column prop="entry_count" label="条目" width="60" />
@@ -15,26 +22,43 @@
           <div class="hd">
             <span v-if="detail">{{ detail.table_key }} · {{ detail.kind }} · roll_count={{ detail.roll_count }}<span v-if="detail.chance !== null && detail.chance !== undefined"> · chance={{ detail.chance }}</span></span>
             <span v-else>选择左侧概率表</span>
-            <el-button v-if="detail" type="primary" size="small" @click="openAdd">新增条目</el-button>
+            <div class="row" style="margin-left: auto">
+              <el-button v-if="detail" size="small" @click="exportCsv">导出当前表 CSV</el-button>
+              <el-button v-if="detail" type="primary" size="small" @click="openAdd">新增条目</el-button>
+            </div>
           </div>
         </template>
         <div v-if="detail">
+          <div class="row summary-row">
+            <el-tag size="small" type="info">条目 {{ detail.entries.length }}</el-tag>
+            <el-tag size="small" type="info">权重合计 {{ weightTotal }}</el-tag>
+            <el-tag size="small" type="success">概率合计 {{ formatPercent(percentTotal) }}</el-tag>
+            <span class="hint">概率按整池权重归一（后端 /api/prob-tables 的 probability/prob 字段；不按 cond 分组）</span>
+          </div>
           <el-table :data="detail.entries" size="small" max-height="460">
-            <el-table-column label="目标" min-width="190">
+            <el-table-column label="目标" min-width="170">
               <template #default="{ row }">
                 <el-link v-if="row.target_category === 'item'" type="primary" @click="goTarget(row)">{{ row.target_key }}</el-link>
                 <span v-else>{{ row.target_category }} : {{ row.target_key }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="weight" label="权重" width="70" />
-            <el-table-column label="数量" width="76">
+            <el-table-column prop="weight" label="权重" width="64" />
+            <el-table-column label="权重条 / 占比" width="190">
+              <template #default="{ row }">
+                <div class="weight-cell">
+                  <div class="weight-bar"><span class="weight-fill" :style="{ width: Math.min(100, entryPercent(row, weightTotal)) + '%' }" /></div>
+                  <b class="pct">{{ formatPercent(entryPercent(row, weightTotal)) }}</b>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="数量" width="72">
               <template #default="{ row }">{{ row.min_qty }}–{{ row.max_qty }}</template>
             </el-table-column>
-            <el-table-column label="条件" min-width="140">
-              <template #default="{ row }"><code v-if="Object.keys(row.cond).length">{{ JSON.stringify(row.cond) }}</code><span v-else>-</span></template>
+            <el-table-column label="条件区间" min-width="150">
+              <template #default="{ row }">{{ formatCond(row.cond) }}</template>
             </el-table-column>
-            <el-table-column label="概率" width="80">
-              <template #default="{ row }">{{ (row.probability * 100).toFixed(2) }}%</template>
+            <el-table-column label="概率" width="86">
+              <template #default="{ row }">{{ formatPercent(entryPercent(row, weightTotal)) }}</template>
             </el-table-column>
             <el-table-column label="期望数量" width="84">
               <template #default="{ row }">{{ row.expected }}</template>
@@ -98,7 +122,7 @@
           <div class="row"><el-input-number v-model="dlg.min_qty" :controls="false" :min="1" :step="1" /><span>–</span><el-input-number v-model="dlg.max_qty" :controls="false" :min="1" :step="1" /></div>
         </el-form-item>
         <el-form-item v-if="!dlg.id" label="条件">
-          <el-input v-model="dlg.cond" type="textarea" :rows="2" placeholder='可选 JSON，如 {"class_filter":["Warrior"]}' />
+          <el-input v-model="dlg.cond" type="textarea" :rows="2" placeholder='可选 JSON，如 {"min_level":20,"max_level":70}' />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -115,6 +139,99 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api.js';
 
+// <pure-helpers>
+function totalWeightOf(entries) {
+  return (Array.isArray(entries) ? entries : []).reduce((s, e) => s + Number((e && e.weight) || 0), 0);
+}
+
+// 概率优先用后端整池归一的 probability / prob 字段；缺失时回退 weight / total
+function entryProbRatio(entry, totalWeight) {
+  if (!entry) return 0;
+  const rawP = entry.probability !== undefined && entry.probability !== null ? entry.probability : entry.prob;
+  const p = Number(rawP);
+  if (rawP !== undefined && rawP !== null && rawP !== '' && Number.isFinite(p) && p >= 0) return p;
+  const tw = Number(totalWeight) || 0;
+  const w = Number(entry.weight) || 0;
+  return tw > 0 ? w / tw : 0;
+}
+
+function entryPercent(entry, totalWeight) {
+  const pct = entryProbRatio(entry, totalWeight) * 100;
+  return Math.round(pct * 100) / 100;
+}
+
+function entryPercents(entries) {
+  const tw = totalWeightOf(entries);
+  return (Array.isArray(entries) ? entries : []).map((e) => entryPercent(e, tw));
+}
+
+function formatPercent(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  return String(Math.round(n * 100) / 100) + '%';
+}
+
+function formatCond(cond) {
+  let obj = cond;
+  if (typeof cond === 'string') {
+    try { obj = JSON.parse(cond); } catch { return cond || '—'; }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '—';
+  const parts = [];
+  if (obj.min_level !== undefined || obj.max_level !== undefined) {
+    parts.push(`Lv ${obj.min_level ?? '?'}–${obj.max_level ?? '?'}`);
+  }
+  if (Array.isArray(obj.class_filter) && obj.class_filter.length) parts.push(`职业: ${obj.class_filter.join('/')}`);
+  const consumed = new Set(['min_level', 'max_level', 'class_filter']);
+  for (const [k, v] of Object.entries(obj)) {
+    if (consumed.has(k) || v === undefined || v === null || v === '') continue;
+    parts.push(`${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`);
+  }
+  return parts.length ? parts.join(' · ') : '—';
+}
+
+function filterTables(tables, q) {
+  const kw = String(q || '').trim().toLowerCase();
+  const list = Array.isArray(tables) ? tables : [];
+  if (!kw) return list.slice();
+  return list.filter((t) => t && [t.table_key, t.name, t.kind].some((x) => String(x ?? '').toLowerCase().includes(kw)));
+}
+
+function csvCell(v) {
+  const s = v === null || v === undefined ? '' : String(v);
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function entriesToCsv(detail) {
+  const cols = ['table_key', 'kind', 'target_category', 'target_key', 'weight', 'percent', 'probability', 'min_qty', 'max_qty', 'cond', 'expected'];
+  const entries = detail && Array.isArray(detail.entries) ? detail.entries : [];
+  const tw = totalWeightOf(entries);
+  const lines = [cols.join(',')];
+  for (const e of entries) {
+    lines.push([
+      detail && detail.table_key, detail && detail.kind,
+      e.target_category, e.target_key, e.weight,
+      formatPercent(entryPercent(e, tw)),
+      entryProbRatio(e, tw),
+      e.min_qty, e.max_qty,
+      formatCond(e.cond),
+      e.expected,
+    ].map(csvCell).join(','));
+  }
+  return lines.join('\r\n');
+}
+
+function downloadCsvText(filename, text) {
+  const blob = new Blob(['\uFEFF' + text], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+// </pure-helpers>
+
 const route = useRoute();
 const router = useRouter();
 const tables = ref([]);
@@ -128,8 +245,15 @@ const revCategory = ref('item');
 const revKey = ref('');
 const revRows = ref([]);
 const revDone = ref(false);
+const tableQuery = ref('');
 
 const targetOptions = computed(() => (dlg.target_category === 'card' ? cardOpts.value : itemOpts.value));
+const filteredTables = computed(() => filterTables(tables.value, tableQuery.value));
+const weightTotal = computed(() => totalWeightOf(detail.value ? detail.value.entries : []));
+const percentTotal = computed(() => {
+  const entries = detail.value ? detail.value.entries : [];
+  return entries.reduce((sum, e) => sum + entryPercent(e, weightTotal.value), 0);
+});
 
 async function pick(row) {
   try { detail.value = await api('/prob-tables/' + row.id); } catch (e) { ElMessage.error(e.message); }
@@ -141,6 +265,13 @@ async function pickKey(key) {
 
 function goTarget(row) {
   router.push({ path: '/items', query: { q: row.target_key } });
+}
+
+function exportCsv() {
+  if (!detail.value) return;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  downloadCsvText(`prob-${detail.value.table_key}-${stamp}.csv`, entriesToCsv(detail.value));
+  ElMessage.success(`已导出 ${detail.value.entries.length} 条概率条目为 CSV`);
 }
 
 function openAdd() {
@@ -218,7 +349,13 @@ watch(() => route.query.table, pickByQuery);
 </script>
 
 <style scoped>
-.hd { display: flex; align-items: center; justify-content: space-between; }
+.hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hint { color: var(--text-secondary); font-size: 12px; margin-top: 6px; }
+.sub { color: var(--text-secondary); font-size: 12px; }
+.summary-row { margin-bottom: 8px; }
+.weight-cell { display: flex; align-items: center; gap: 8px; }
+.weight-bar { flex: 1; height: 8px; border-radius: 4px; background: var(--el-fill-color); overflow: hidden; min-width: 70px; }
+.weight-fill { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--el-color-primary), var(--el-color-success)); }
+.pct { font-size: 12px; min-width: 42px; text-align: right; }
 </style>
