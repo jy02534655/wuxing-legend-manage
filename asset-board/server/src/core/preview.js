@@ -75,6 +75,20 @@ export function resolvePreview(projectPath, category, data) {
     return existsRel(projectPath, rel) ? hit('face', rel) : miss('face', 'no_face');
   }
 
+  // AB-REQ-44：R 层原版 NPC 头像 = npc_faces 按 export-manifest.json 的 index 映射（字段 image）
+  // 与 npc / original_monster 同口径：仅精确映射，不模糊匹配、不借用其他头像；复用同一 manifest 缓存。
+  if (category === 'original_npc') {
+    const raw = d.image;
+    if (raw === undefined || raw === null || raw === '') return miss('face', 'no_face');
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return miss('face', 'no_face');
+    const idx = loadFaceManifest(projectPath, 'npc_faces');
+    const file = idx ? idx.get(n) : undefined;
+    if (!file) return miss('face', 'no_face');
+    const rel = `assets/ui/npc_faces/${file}`;
+    return existsRel(projectPath, rel) ? hit('face', rel) : miss('face', 'no_face');
+  }
+
   // A-4：NPC 头像 = npc_faces 按 export-manifest.json 的 index 映射（Demo 层字段 npc_image）
   if (category === 'npc') {
     const idx = loadFaceManifest(projectPath, 'npc_faces');
