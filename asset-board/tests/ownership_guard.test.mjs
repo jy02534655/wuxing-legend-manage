@@ -99,12 +99,14 @@ async function main() {
     const { entries, dualWrite } = parseOwnershipDoc(docText);
     ok('解析出已登记条目（含 original/items.json）', entries.some((e) => e.path === 'original/items.json'), `entries=${entries.length}`);
     const itemsEntry = entries.find((e) => e.path === 'original/items.json');
-    ok('original/items.json 为已登记条目但无显式指纹（→ 未登记·仅列实测）', itemsEntry && itemsEntry.fingerprint === null, JSON.stringify(itemsEntry));
+    ok('original/items.json 为已登记条目且带显式指纹（AB-PLAN-116 / AB-068 后）', itemsEntry && itemsEntry.fingerprint !== null && itemsEntry.fingerprint.indent === '  ' && itemsEntry.fingerprint.eol === '\n' && itemsEntry.fingerprint.trailingNewline === false && itemsEntry.fingerprint.bom === false, JSON.stringify(itemsEntry));
     ok('双写文件 base_stat.json 被识别', dualWrite.includes('base_stat.json'), JSON.stringify(dualWrite));
 
     console.log('\n[O2] 指纹实测：一致 / 不符');
     const report0 = buildOwnershipReport({ projectPath: TMP_PROJECT, docText, managedRelPaths: deriveManagedRelPaths(TMP_PROJECT) });
     ok('registered 含 items/items.json 且指纹一致', report0.registered.some((r) => r.path === 'items/items.json'), JSON.stringify(report0.registered.map((r) => r.path)));
+    ok('registered 含 original/items.json 且指纹一致', report0.registered.some((r) => r.path === 'original/items.json'), JSON.stringify(report0.registered.map((r) => r.path)));
+    ok('registered 含 maps/index.json 与 codex/{geo_rules,rewards,volumes}.json（4 个补登 JSON）', ['maps/index.json', 'codex/geo_rules.json', 'codex/rewards.json', 'codex/volumes.json'].every((p) => report0.registered.some((r) => r.path === p)), JSON.stringify(report0.registered.map((r) => r.path)));
     ok('registered 含 original/monsters.json（TAB/LF/无尾换行）', report0.registered.some((r) => r.path === 'original/monsters.json'), '');
     ok('指纹不符为空（未篡改）', report0.fingerprint_mismatch.length === 0, JSON.stringify(report0.fingerprint_mismatch.map((r) => r.path)));
 
@@ -118,17 +120,20 @@ async function main() {
     // 还原
     fs.writeFileSync(itemsAbs, before, 'utf8');
 
-    console.log('\n[O3] 未登记项（original/items.json 显式列出）');
-    const unreg = report0.unregistered.find((u) => u.path === 'original/items.json');
-    ok('original/items.json 在 unregistered 且标注「未登记（仅列实测）」', !!unreg && unreg.note === '未登记（仅列实测）' && unreg.registered === true, JSON.stringify(unreg));
+    console.log('\n[O3] 未登记项收敛（登记缺口修复后：JSON 全部已登记，仅剩未纳管的 .tres / 通配项）');
+    ok('original/items.json 不再落入 unregistered（AB-PLAN-116 / AB-068）', !report0.unregistered.some((u) => u.path === 'original/items.json'), JSON.stringify(report0.unregistered.map((u) => u.path)));
+    ok('4 个补登 JSON 不再落入 unregistered', !report0.unregistered.some((u) => ['maps/index.json', 'codex/geo_rules.json', 'codex/rewards.json', 'codex/volumes.json'].includes(u.path)), JSON.stringify(report0.unregistered.map((u) => u.path)));
+    ok('unregistered 中不再有任何 managed JSON（仅剩 .tres / 通配）', report0.unregistered.every((u) => !u.path.endsWith('.json')), JSON.stringify(report0.unregistered.map((u) => u.path)));
+    ok('unregistered 仅剩 .tres 相关条目且均为文档已登记行（registered=true）', report0.unregistered.every((u) => u.path.endsWith('.tres') && u.registered === true), JSON.stringify(report0.unregistered.map((u) => `${u.path}:${u.registered}`)));
 
     console.log('\n[O4] preflight 只读接口（HTTP）');
     const pf = await j('GET', `/api/import/preflight${q}`);
     const pfData = pf.data || {};
     ok('GET /api/import/preflight 200 且 success', pf.status === 200 && pf.success === true, JSON.stringify(pf).slice(0, 200));
     ok('preflight.ownership 含 dual_write=base_stat.json', (pfData.ownership && pfData.ownership.dual_write || []).some((d) => d.path === 'base_stat.json'), JSON.stringify(pfData.ownership && pfData.ownership.dual_write));
-    ok('preflight.ownership.unregistered 含 original/items.json', (pfData.ownership && pfData.ownership.unregistered || []).some((u) => u.path === 'original/items.json'), '');
-    ok('preflight.conflicts 含 unregistered（原版装备指纹未登记）', (pfData.conflicts || []).some((c) => c.type === 'unregistered' && c.paths.includes('original/items.json')), JSON.stringify((pfData.conflicts || []).map((c) => c.type)));
+    ok('preflight.ownership.unregistered 不含 original/items.json（指纹已登记）', !(pfData.ownership && pfData.ownership.unregistered || []).some((u) => u.path === 'original/items.json'), JSON.stringify((pfData.ownership || {}).unregistered));
+    ok('preflight.conflicts unregistered 不含 original/items.json 与 4 个补登 JSON', !(pfData.conflicts || []).some((c) => c.type === 'unregistered' && ['original/items.json', 'maps/index.json', 'codex/geo_rules.json', 'codex/rewards.json', 'codex/volumes.json'].some((p) => c.paths.includes(p))), JSON.stringify((pfData.conflicts || []).map((c) => c.type)));
+    ok('preflight.conflicts 仍保留未纳管 .tres 的 unregistered 告警（未放宽 strict 语义）', (pfData.conflicts || []).some((c) => c.type === 'unregistered' && c.paths.length > 0), JSON.stringify((pfData.conflicts || []).map((c) => c.type)));
 
     console.log('\n[O5] 锁冲突检测（HTTP strict）');
     const lockPath = path.join(LOCKS_DIR, 'asset-board-live.lock');
