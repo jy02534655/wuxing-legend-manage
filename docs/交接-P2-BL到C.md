@@ -56,7 +56,7 @@
 - `test_run`：最终 `run_d48e59fd-e89a-4f1f-add0-52ebbfe615ee` — **passed**（exit 0，duration 84,701 ms，67 通过 / 0 失败；经服务端 `POST /api/test-runs/run/:scriptId` 触发，未手工改 status）。
 - 历史失败记录（如实保留，均未改成通过）：`run_67aab827` / `run_9078bac0` / `run_8ff67481` / `run_51ff85ee` / `run_96ed362a` failed（dev-board 旧进程精简环境下子进程 Node 启动 CSPRNG 断言；非最终脚本断言失败）；`run_7862ca3f` 为清理诊断前 passed；最终以清理后 `run_d48e59fd` 为准。
 - 计划：`AB-PLAN-80` 回填 checklist 三项 ☑ 并置 `done`（详情见 §5）。
-- 提交：主提交 `<待回填 哈希>`（只 `git add` 本会话 3 个独占路径：`reports/数据缺陷决策清单-2026-12-30.md`、`asset-board/tests/data_decision_drill.test.mjs`、`docs/交接-P2-BL到C.md`；message 内联 `plan-80` / `AB-PLAN-80` / `AB-REQ-84` / `A186`）；提交后回填本段与报告证据；未 push 远端。
+- 提交：主提交 `74fea12`（`74fea12709562b06efc701017f4025e49f7c3155`，只 `git add` 本会话 3 个独占路径：`reports/数据缺陷决策清单-2026-12-30.md`、`asset-board/tests/data_decision_drill.test.mjs`、`docs/交接-P2-BL到C.md`；message 内联 `plan-80` / `AB-PLAN-80` / `AB-REQ-84` / `A186`）；本文件随后补记哈希并二次提交；未 push 远端。
 
 ## 5. 回填记录
 
@@ -64,4 +64,4 @@
 - 脚本/关联/test_run：`script_332bee89-454e-4637-836d-1777f6e0a4f1` / `link_36999b2e-aa31-42fd-9776-70f5035ed071` / 最终 `run_d48e59fd-e89a-4f1f-add0-52ebbfe615ee`（passed，exit 0，67/0）。
 - 环境备注：测试期间 5180 后端曾离线（无监听），已在确认无监听后恢复（`node src/index.js`，`/api/health` ok）再继续；5280 仍未启动，脚本如实跳过真实服务发布作业核对。未改真实库/游戏仓、未调用 `/api/publish`。
 - 并发状态复核：AB-049 `fixed` + `AB-PLAN-83`（BO）；AB-050 当前 `open` + `AB-PLAN-82`（BN，`fix_info` 空）；AB-047/048/051/053 `open` + `AB-PLAN-80`；6 项均无 AB-PLAN-80 修复痕迹。
-- 提交哈希：`<待回填 哈希>`（主提交后回填）。
+- 提交哈希：主提交 `74fea12709562b06efc701017f4025e49f7c3155`（短 `74fea12`，提交 message 带 `plan-80` / `AB-PLAN-80` / `AB-REQ-84` / `A186`）；本提交仅回填交接/报告证据，未 push 远端。
