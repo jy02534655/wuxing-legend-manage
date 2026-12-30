@@ -4,11 +4,11 @@
       <div class="row">
         <el-tag :type="connected ? 'success' : 'danger'" size="small">{{ connected ? '已连接' : '未连接' }}</el-tag>
         <span class="sub">{{ hint }}</span>
-        <el-button style="margin-left: auto" :loading="busy" @click="loadAll">刷新</el-button>
+        <el-button style="margin-left: auto" :loading="busy" title="重新检测游戏桥接连接（只读查询，未连接时仍可点击）" @click="loadAll">刷新</el-button>
       </div>
       <el-alert v-if="!connected" type="warning" :closable="false" show-icon style="margin-top: 10px"
         title="游戏桥接未连接：GM 动作不会下发到游戏进程">
-        <div class="sub">排查顺序：① 启动游戏进程并启用本地 GM 桥接；② 配置 LEGEND_GM_TOKEN 与 ASSETBOARD_GM_URL（仅回环地址）；③ 点击「刷新」重试。桥接不可达时动作会返回 503 并给出明确原因，不会被吞成 500。</div>
+        <div class="sub">排查顺序：① 启动游戏进程并启用本地 GM 桥接；② 配置 LEGEND_GM_TOKEN 与 ASSETBOARD_GM_URL（仅回环地址）；③ 点击「刷新」重试。桥接不可达时动作会返回 503 并给出明确原因，不会被吞成 500。未连接时全部下发类动作按钮禁用并提示前置条件，连接恢复后自动可点；「刷新」与只读查询（/api/gm/health、/api/gm/state、/api/gm/history、/api/gm/schema）保持可用。</div>
       </el-alert>
     </el-card>
 
@@ -35,12 +35,13 @@
       <template #header>
         <div class="row">
           <span>GM 动作（共 {{ actions.length }} 个，其中已批准核心动作 15 个）</span>
-          <span class="sub">按 routes/gm.js 白名单与游戏侧 gm_bridge.gd 参数定义；后端白名单与令牌未改；动作成功后在管理台 change_log 留痕</span>
+          <span class="sub">按 routes/gm.js 白名单与游戏侧 gm_bridge.gd 参数定义；后端白名单与令牌未改；动作成功后在管理台 change_log 留痕；标记「只读」的动作仍需下发到游戏桥接查询，未连接时同样禁用，管理台 /api/gm/history 与 /api/gm/schema 只读查询不受影响</span>
         </div>
       </template>
 
+      <div v-if="!connected" class="prereq sub">{{ DISCONNECTED_ACTION_TIP }}</div>
       <div class="quick-row">
-        <el-button v-for="a in coreActions" :key="a.type" size="small" :type="a.readonly ? 'info' : 'primary'" plain :loading="busy" :disabled="busy" @click="quickRun(a)">{{ a.label }}</el-button>
+        <el-button v-for="a in coreActions" :key="a.type" size="small" :type="a.readonly ? 'info' : 'primary'" plain :loading="busy" :disabled="dispatchDisabled(busy, connected)" :title="dispatchTooltip(connected)" @click="quickRun(a)">{{ a.label }}</el-button>
       </div>
 
       <el-collapse v-model="openGroups" class="action-groups">
@@ -81,7 +82,7 @@
                 </el-form-item>
               </el-form>
               <div v-else class="sub">无参数</div>
-              <el-button size="small" :type="a.readonly ? 'info' : 'primary'" :loading="busy" :disabled="busy" @click="runAction(a)">{{ a.label }}</el-button>
+              <el-button size="small" :type="a.readonly ? 'info' : 'primary'" :loading="busy" :disabled="dispatchDisabled(busy, connected)" :title="dispatchTooltip(connected)" @click="runAction(a)">{{ a.label }}</el-button>
             </el-card>
           </div>
         </el-collapse-item>
@@ -247,6 +248,16 @@ function formatArgsShort(v) {
   const s = typeof v === 'string' ? v : JSON.stringify(v);
   return s && s.length > 80 ? s.slice(0, 80) + '…' : s || '';
 }
+
+// AB-043 未连接禁用态：所有下发到游戏桥接的动作按钮统一走这组纯函数；
+// 「刷新」与管理侧只读查询（/api/gm/health|state|history|schema）不走 dispatchDisabled，保持可用。
+const DISCONNECTED_ACTION_TIP = '前置条件：游戏桥接未连接。请启动游戏并启用本地 GM 桥接、配置 LEGEND_GM_TOKEN 与 ASSETBOARD_GM_URL（仅回环地址），再点击「刷新」重新检测后执行下发动作';
+function dispatchDisabled(busy, connected) {
+  return Boolean(busy || !connected);
+}
+function dispatchTooltip(connected) {
+  return connected ? '' : DISCONNECTED_ACTION_TIP;
+}
 // </pure-helpers>
 
 const busy = ref(false);
@@ -401,6 +412,10 @@ async function loadAll() {
 }
 
 async function runAction(a) {
+  if (!connected.value) {
+    ElMessage.warning('游戏桥接未连接，动作未下发；请先按顶部三步排查并点击「刷新」重新检测');
+    return;
+  }
   const checked = buildArgs(a);
   if (!checked.ok) {
     ElMessage.warning(checked.errors[0].message);
@@ -446,6 +461,10 @@ async function runAction(a) {
 }
 
 async function quickRun(a) {
+  if (!connected.value) {
+    ElMessage.warning('游戏桥接未连接，动作未下发；请先按顶部三步排查并点击「刷新」重新检测');
+    return;
+  }
   if (a.args && a.args.length) {
     const group = groupedActions.value.find((g) => g.actions.some((x) => x.type === a.type));
     if (group && !openGroups.value.includes(group.name)) openGroups.value = [...openGroups.value, group.name];
@@ -471,6 +490,7 @@ onMounted(() => {
 .sub { color: var(--text-secondary); font-size: 12px; }
 .quick-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 .quick-row .el-button { margin-left: 0; }
+.prereq { margin-bottom: 8px; }
 .grp-title { font-weight: 600; }
 .action-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px; }
 .action-card :deep(.el-card__header) { padding: 8px 12px; }
