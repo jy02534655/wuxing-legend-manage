@@ -74,6 +74,7 @@ const items = ref([]);
 const total = ref(0);
 const facets = ref({ missing_image: 0 });
 const loading = ref(false);
+const maps = ref({});
 
 function syncQuery(extra = {}) {
   const query = {};
@@ -92,6 +93,25 @@ async function load() {
     total.value = d.total || 0;
     facets.value = d.facets || facets.value;
   } catch (e) { ElMessage.error(e.message); } finally { loading.value = false; }
+  // 地图真实网格尺寸（map 分类资产）：供 NPC 位置页按 map_id/grid 绘制简化网格
+  try {
+    const md = await api('/assets' + qs({ category: 'map', limit: 500, columns: 'map_id,grid_w,grid_h' }));
+    const index = {};
+    for (const a of (md.items || [])) {
+      const cols = a.cols || {};
+      const realId = cols.map_id || a.biz_key;
+      const rec = {
+        biz_key: a.biz_key,
+        map_id: realId,
+        grid_w: cols.grid_w,
+        grid_h: cols.grid_h,
+        title: a.name || a.biz_key,
+      };
+      if (a.biz_key) index[a.biz_key] = rec;
+      if (realId) index[realId] = rec;
+    }
+    maps.value = index;
+  } catch { /* 地图索引失败不影响 NPC 主列表，位置页会退化为只读文本 */ }
 }
 
 // 详情
@@ -100,6 +120,7 @@ const detailLoading = ref(false);
 const detailKey = ref('');
 const detail = ref(null);
 const dirty = ref(false);
+const rev = ref(0);
 const activeTab = ref('overview');
 const detailTabs = [
   { name: 'overview', label: '概览' },
@@ -108,7 +129,7 @@ const detailTabs = [
   { name: 'location', label: '位置' },
 ];
 const detailBadges = computed(() => (detail.value?.card ? buildBadges(detail.value.card) : []));
-const panelAssets = computed(() => ({ updated_at: detail.value?.updated_at || '' }));
+const panelAssets = computed(() => ({ updated_at: detail.value?.updated_at || '', rev: rev.value, maps: maps.value }));
 
 function openNpc(item) {
   const key = String(item && (item.biz_key || (item.uid || '').replace(/^npc:/, '')) || '');
@@ -143,13 +164,17 @@ function goPublish() {
   if (detail.value?.asset_id) router.push({ path: '/system/publish', query: { asset: detail.value.asset_id } });
 }
 function onPanelOpen(target) {
-  if (target && target.kind === 'quest' && target.quest_id) {
+  if (!target) return;
+  if (target.kind === 'quest' && target.quest_id) {
     router.push({ path: '/quests', query: { detail: target.quest_id, view: 'graph' } });
+  } else if (target.kind === 'map' && target.biz_key) {
+    router.push({ path: '/maps', query: { detail: `map:${target.biz_key}`, from: 'npc', npc: detailKey.value || undefined } });
   }
 }
 async function onSaved(payload) {
   if (payload && payload.updated_at && detail.value) detail.value = { ...detail.value, updated_at: payload.updated_at };
   dirty.value = false;
+  rev.value += 1;
   await load();
   if (detailKey.value) fetchDetail(detailKey.value);
 }

@@ -54,7 +54,7 @@
       @close="closeDetail"
     >
       <template #tab-overview>
-        <QuestDetailPanel v-if="detail" :uid="detailKey" :data="detail" :assets="panelAssets" tab="overview" @saved="onSaved" @open="onPanelOpen" @dirty="onDirty" />
+        <QuestDetailPanel v-if="detail" :uid="detailKey" :data="detail" :assets="panelAssets" tab="overview" @saved="onSaved" @open="onPanelOpen" @dirty="onDirty" @copy="openCopy" />
       </template>
       <template #tab-dialogue>
         <QuestDetailPanel v-if="detail" :uid="detailKey" :data="detail" :assets="panelAssets" tab="dialogue" @saved="onSaved" @open="onPanelOpen" @dirty="onDirty" />
@@ -78,31 +78,57 @@
       </template>
     </DetailDialog>
 
-    <!-- 新增任务 -->
-    <el-dialog v-model="createOpen" title="新增任务（category=quest）" width="720px" append-to-body :close-on-click-modal="false">
+    <!-- 新增 / 复制为新任务向导（草稿 → 发布两步） -->
+    <el-dialog v-model="createOpen" :title="copyMode ? '复制为新任务（草稿 → 发布）' : '新增任务（category=quest）'" width="760px" append-to-body :close-on-click-modal="false">
+      <el-steps :active="createStep" finish-status="success" simple style="margin-bottom: 12px">
+        <el-step title="编辑模板 / 创建草稿" />
+        <el-step title="去发布回写（diff 确认）" />
+      </el-steps>
       <el-alert v-if="createError" :title="createError" type="error" :closable="false" show-icon style="margin-bottom: 10px" />
-      <div class="form-grid">
-        <div class="field"><label>quest_id（唯一）</label><el-input v-model="form.quest_id" placeholder="如 q_custom_01" /></div>
-        <div class="field"><label>标题（title_key）</label><el-input v-model="form.title_key" placeholder="任务标题" /></div>
-        <div class="field"><label>发布 NPC</label><el-select v-model="form.giver_npc" filterable clearable placeholder="选择 NPC">
-          <el-option v-for="id in questNpcOptions" :key="id" :label="`${npcNames[id] || id}（${id}）`" :value="id" />
-        </el-select></div>
-        <div class="field"><label>交付 NPC</label><el-select v-model="form.turn_in_npc" filterable clearable placeholder="选择 NPC">
-          <el-option v-for="id in questNpcOptions" :key="id" :label="`${npcNames[id] || id}（${id}）`" :value="id" />
-        </el-select></div>
-        <div class="field"><label>最低等级</label><el-input-number v-model="form.min_level" :controls="false" :min="0" style="width: 100%" /></div>
-        <div class="field"><label>前置任务（可多选）</label>
-          <el-select v-model="form.prerequisites" multiple filterable clearable placeholder="无前置">
-            <el-option v-for="q in chain.quests" :key="q.biz_key" :label="`${q.title}（${q.biz_key}）`" :value="q.biz_key" />
-          </el-select>
+      <template v-if="createStep === 0">
+        <el-alert v-if="copyMode" type="info" :closable="false" show-icon style="margin-bottom: 10px">
+          <template #title>已按「{{ copySourceKey }}」预填模板：{{ form.objectives.length }} 个目标 / 奖励 {{ form.rewards?.gold ?? 0 }} 金、{{ form.rewards?.xp ?? 0 }} 经验{{ (form.rewards?.items || []).length ? `、${form.rewards.items.length} 个物品` : '' }}；创建后为库内草稿，需经发布页 diff 确认写回 quests.json。</template>
+        </el-alert>
+        <div class="form-grid">
+          <div class="field"><label>quest_id（唯一）</label><el-input v-model="form.quest_id" placeholder="如 q_custom_01" /></div>
+          <div class="field"><label>标题（title_key）</label><el-input v-model="form.title_key" placeholder="任务标题" /></div>
+          <div class="field"><label>发布 NPC</label><el-select v-model="form.giver_npc" filterable clearable placeholder="选择 NPC">
+            <el-option v-for="id in questNpcOptions" :key="id" :label="`${npcNames[id] || id}（${id}）`" :value="id" />
+          </el-select></div>
+          <div class="field"><label>交付 NPC</label><el-select v-model="form.turn_in_npc" filterable clearable placeholder="选择 NPC">
+            <el-option v-for="id in questNpcOptions" :key="id" :label="`${npcNames[id] || id}（${id}）`" :value="id" />
+          </el-select></div>
+          <div class="field"><label>最低等级</label><el-input-number v-model="form.min_level" :controls="false" :min="0" style="width: 100%" /></div>
+          <div class="field"><label>最高等级</label><el-input-number v-model="form.max_level" :controls="false" :min="0" style="width: 100%" /></div>
+          <div class="field"><label>章节（chapter）</label><el-input-number v-model="form.chapter" :controls="false" :min="0" style="width: 100%" /></div>
+          <div class="field"><label>类型（quest_type）</label><el-input-number v-model="form.quest_type" :controls="false" :min="0" style="width: 100%" /></div>
+          <div class="field"><label>前置任务（可多选）</label>
+            <el-select v-model="form.prerequisites" multiple filterable clearable placeholder="无前置">
+              <el-option v-for="q in chain.quests" :key="q.biz_key" :label="`${q.title}（${q.biz_key}）`" :value="q.biz_key" />
+            </el-select>
+          </div>
         </div>
-      </div>
-      <div class="field" style="margin-top: 10px"><label>接取台词（accept_text）</label><el-input v-model="form.accept_text" type="textarea" :rows="2" /></div>
-      <div class="field" style="margin-top: 8px"><label>进行中台词（progress_text）</label><el-input v-model="form.progress_text" type="textarea" :rows="2" /></div>
-      <div class="field" style="margin-top: 8px"><label>完成台词（completed_text）</label><el-input v-model="form.completed_text" type="textarea" :rows="2" /></div>
+        <div class="field" style="margin-top: 10px"><label>接取台词（accept_text）</label><el-input v-model="form.accept_text" type="textarea" :rows="2" /></div>
+        <div class="field" style="margin-top: 8px"><label>进行中台词（progress_text）</label><el-input v-model="form.progress_text" type="textarea" :rows="2" /></div>
+        <div class="field" style="margin-top: 8px"><label>完成台词（completed_text）</label><el-input v-model="form.completed_text" type="textarea" :rows="2" /></div>
+      </template>
+      <template v-else>
+        <el-result icon="success" title="任务草稿已创建" :sub-title="`${createdAsset?.biz_key || form.quest_id} 已写入库内草稿；下一步到发布页确认 diff 后写回 quests.json。`">
+          <template #extra>
+            <el-button @click="openCreated">查看任务</el-button>
+            <el-button type="primary" @click="goPublishCreated">去发布回写</el-button>
+          </template>
+        </el-result>
+      </template>
       <template #footer>
-        <el-button @click="createOpen = false">取消</el-button>
-        <el-button type="primary" :loading="createBusy" @click="submitCreate">创建草稿</el-button>
+        <template v-if="createStep === 0">
+          <el-button @click="createOpen = false">取消</el-button>
+          <el-button type="primary" :loading="createBusy" @click="submitCreate">创建草稿</el-button>
+        </template>
+        <template v-else>
+          <el-button @click="createOpen = false">关闭</el-button>
+          <el-button type="primary" @click="goPublishCreated">去发布回写</el-button>
+        </template>
       </template>
     </el-dialog>
   </div>
@@ -243,7 +269,7 @@ const detailBadges = computed(() => {
   if (issues.some((i) => i.code === 'missing')) out.push({ label: '断链', type: 'danger' });
   return out;
 });
-const panelAssets = computed(() => ({ npcNames: npcNames.value, issues: issueByQuest.value.get(detailKey.value) || [] }));
+const panelAssets = computed(() => ({ npcNames: npcNames.value, issues: issueByQuest.value.get(detailKey.value) || [], quests: chain.value.quests }));
 const publishAssetId = computed(() => detail.value?.asset_id || '');
 
 function openByKey(key) {
@@ -314,16 +340,68 @@ watch(() => route.query.detail, (uid) => {
   }
 });
 
-// 新增任务
+// 新增 / 复制为新任务向导（草稿 → 发布两步）
 const createOpen = ref(false);
 const createBusy = ref(false);
 const createError = ref('');
-const form = reactive({ quest_id: '', title_key: '', giver_npc: '', turn_in_npc: '', min_level: 1, prerequisites: [], accept_text: '', progress_text: '', completed_text: '' });
+const copyMode = ref(false);
+const copySourceKey = ref('');
+const createStep = ref(0);
+const createdAsset = ref(null);
+const form = reactive({
+  quest_id: '', title_key: '', quest_type: 0, chapter: null,
+  giver_npc: '', turn_in_npc: '', min_level: 1, max_level: null, prerequisites: [],
+  accept_text: '', progress_text: '', completed_text: '',
+  objectives: [], rewards: { gold: 0, xp: 0, items: [] },
+});
 function resetForm() {
-  Object.assign(form, { quest_id: '', title_key: '', giver_npc: '', turn_in_npc: '', min_level: 1, prerequisites: [], accept_text: '', progress_text: '', completed_text: '' });
+  Object.assign(form, {
+    quest_id: '', title_key: '', quest_type: 0, chapter: null,
+    giver_npc: '', turn_in_npc: '', min_level: 1, max_level: null, prerequisites: [],
+    accept_text: '', progress_text: '', completed_text: '',
+    objectives: [], rewards: { gold: 0, xp: 0, items: [] },
+  });
   createError.value = '';
+  copyMode.value = false;
+  copySourceKey.value = '';
+  createStep.value = 0;
+  createdAsset.value = null;
 }
 function openCreate() { resetForm(); createOpen.value = true; }
+function openCopy() {
+  resetForm();
+  copyMode.value = true;
+  const src = (detail.value && detail.value.asset && detail.value.asset.data) || {};
+  const srcKey = String(src.quest_id || detailKey.value || '');
+  copySourceKey.value = srcKey;
+  const baseId = `${srcKey.replace(/_copy\d*$/, '')}_copy`;
+  let candidate = baseId;
+  let n = 2;
+  while (chain.value.quests.some((x) => x.biz_key === candidate)) candidate = `${baseId}_${n++}`;
+  const rewards = src.rewards && typeof src.rewards === 'object' ? src.rewards : {};
+  Object.assign(form, {
+    quest_id: candidate,
+    title_key: `${src.title_key || detail.value?.title || srcKey}（副本）`,
+    quest_type: src.quest_type ?? 0,
+    chapter: src.chapter ?? null,
+    min_level: src.min_level ?? 1,
+    max_level: src.max_level ?? null,
+    giver_npc: src.giver_npc || '',
+    turn_in_npc: src.turn_in_npc || '',
+    prerequisites: Array.isArray(src.prerequisites) ? src.prerequisites.map(String) : [],
+    accept_text: src.accept_text || '',
+    progress_text: src.progress_text || '',
+    completed_text: src.completed_text || '',
+    objectives: Array.isArray(src.objectives) ? JSON.parse(JSON.stringify(src.objectives)) : [],
+    rewards: {
+      gold: Number(rewards.gold ?? 0),
+      xp: Number(rewards.xp ?? 0),
+      items: Array.isArray(rewards.items) ? JSON.parse(JSON.stringify(rewards.items)) : [],
+    },
+  });
+  createStep.value = 0;
+  createOpen.value = true;
+}
 
 function validateForm() {
   const key = String(form.quest_id || '').trim();
@@ -354,28 +432,47 @@ async function submitCreate() {
     const data = {
       quest_id: key,
       title_key: String(form.title_key || '').trim() || key,
+      quest_type: Number(form.quest_type ?? 0),
+      chapter: form.chapter === null || form.chapter === undefined || form.chapter === '' ? undefined : Number(form.chapter),
       giver_npc: form.giver_npc || undefined,
       turn_in_npc: form.turn_in_npc || undefined,
       min_level: form.min_level === null || form.min_level === undefined ? undefined : Number(form.min_level),
+      max_level: form.max_level === null || form.max_level === undefined ? undefined : Number(form.max_level),
       prerequisites: form.prerequisites || [],
-      objectives: [],
-      rewards: { gold: 0, xp: 0 },
+      objectives: Array.isArray(form.objectives) ? JSON.parse(JSON.stringify(form.objectives)) : [],
+      rewards: {
+        gold: Number(form.rewards?.gold ?? 0),
+        xp: Number(form.rewards?.xp ?? 0),
+        items: Array.isArray(form.rewards?.items) ? JSON.parse(JSON.stringify(form.rewards.items)) : [],
+      },
       accept_text: form.accept_text || '',
       progress_text: form.progress_text || '',
       completed_text: form.completed_text || '',
     };
     for (const [k, v] of Object.entries(data)) if (v === undefined) delete data[k];
     const created = await api('/assets', { method: 'POST', body: { category: 'quest', biz_key: key, name: data.title_key, data } });
-    createOpen.value = false;
+    createdAsset.value = created;
+    createStep.value = 1;
     await load();
-    ElMessage.success('任务草稿已创建，写回 quests.json 请到「系统 → 发布回写」');
-    openByKey(key);
+    ElMessage.success('任务草稿已创建，下一步到发布页确认 diff 后写回 quests.json');
     return created;
   } catch (e) {
     createError.value = e.message || '创建失败';
   } finally {
     createBusy.value = false;
   }
+}
+
+function openCreated() {
+  const key = String(createdAsset.value?.biz_key || form.quest_id || '');
+  createOpen.value = false;
+  if (key) openByKey(key);
+}
+function goPublishCreated() {
+  const id = createdAsset.value?.id || createdAsset.value?.asset_id;
+  if (!id) { ElMessage.warning('未找到草稿资产 ID'); return; }
+  createOpen.value = false;
+  router.push({ path: '/system/publish', query: { asset: id } });
 }
 
 onMounted(async () => {
