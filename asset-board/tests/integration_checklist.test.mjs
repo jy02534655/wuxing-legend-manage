@@ -90,12 +90,12 @@ ok('M01 未挂载与源码一致（PlayerPreview/PlayerBoard 缺失、router 无
 ok('M02 未挂载与源码一致（MapThumb 缺失、MapList 无 thumb-data、后端 thumb-data 存在）',
   !exists(WEB, 'components', 'MapThumb.vue') && !/thumb-data/.test(webSrc('views/MapList.vue'))
   && /r\.get\('\/maps\/:assetId\/thumb-data'/.test(domainJs) && /未挂载/.test(itemStatus('M02')));
-ok('M03 未挂载与源码一致（index 无 p2OriginalRoutes、router 无 /original-npcs）',
-  !indexJs.includes('p2OriginalRoutes') && !routerJs.includes('/original-npcs')
-  && exists(SERVER, 'routes', 'p2Original.js') && /未挂载/.test(itemStatus('M03')));
-ok('M04 未挂载与源码一致（index 无 p2OriginalRoutes、router 无 /original-maps）',
-  !indexJs.includes('p2OriginalRoutes') && !routerJs.includes('/original-maps')
-  && exists(WEB, 'views', 'OriginalMapBoard.vue') && /未挂载/.test(itemStatus('M04')));
+ok('M03 后端已挂载（TD-01 收敛：index 含 p2OriginalRoutes，router 仍未注册 /original-npcs）',
+  indexJs.includes('p2OriginalRoutes') && !routerJs.includes('/original-npcs')
+  && exists(SERVER, 'routes', 'p2Original.js'));
+ok('M04 后端已挂载（TD-01 收敛：index 含 p2OriginalRoutes，router 仍未注册 /original-maps）',
+  indexJs.includes('p2OriginalRoutes') && !routerJs.includes('/original-maps')
+  && exists(WEB, 'views', 'OriginalMapBoard.vue'));
 ok('M05 已挂载（源码）与源码一致（index 挂 /api/categories、categories.js 有 /health、Categories.vue 有 loadHealth）',
   /app\.use\('\/api\/categories',\s*categoryRoutes\)/.test(indexJs)
   && /r\.get\('\/health'/.test(categoriesJs)
@@ -111,16 +111,15 @@ ok('M07 未挂载与源码一致（App.vue 无 ShortcutOverlay，组件与 short
 ok('M08 未挂载与源码一致（index 无 mediaRefs，routes/mediaRefs.js 存在）',
   !indexJs.includes('mediaRefs') && exists(SERVER, 'routes', 'mediaRefs.js')
   && /未挂载/.test(itemStatus('M08')));
-ok('M09 未按推荐收敛与源码一致（index 仍挂 searchRoutes、p2Search.js 存在、router 无 /search、App 有 fallback）',
+ok('M09 后端已收敛（TD-02：唯一实现 search.js 挂 /api/search、p2Search.js 已删除；router 无 /search、App 仍保留 fallback）',
   /import searchRoutes from '\.\/routes\/search\.js'/.test(indexJs)
   && /app\.use\('\/api\/search',\s*searchRoutes\)/.test(indexJs)
-  && exists(SERVER, 'routes', 'p2Search.js')
+  && !exists(SERVER, 'routes', 'p2Search.js')
   && !routerJs.includes("'/search'")
-  && /router\.addRoute\(\{ path: '\/search'/.test(appVue)
-  && /(未按推荐收敛|未挂载)/.test(itemStatus('M09')));
-ok('M10 未收敛与源码一致（domain.js 仍含 C-6 original-npcs/original-maps 且保留 thumb-data 锚点）',
-  /r\.get\('\/original-npcs'/.test(domainJs) && /r\.get\('\/original-maps'/.test(domainJs)
-  && /r\.get\('\/maps\/:assetId\/thumb-data'/.test(domainJs) && /未收敛/.test(itemStatus('M10')));
+  && /router\.addRoute\(\{ path: '\/search'/.test(appVue));
+ok('M10 已收敛（TD-01：domain.js 的 C-6 original-* 已删除且保留 thumb-data 锚点）',
+  !/r\.get\('\/original-npcs'/.test(domainJs) && !/r\.get\('\/original-maps'/.test(domainJs)
+  && /r\.get\('\/maps\/:assetId\/thumb-data'/.test(domainJs));
 ok('M11 未应用与源码一致（domain.js 仍硬编码 no_face，mediaCoverage 仍 faceFromMedia:true）',
   /image: \{ url: '', missing: true, reason: 'no_face' \}/.test(domainJs)
   && /faceFromMedia: true/.test(webSrc('lib/mediaCoverage.js'))

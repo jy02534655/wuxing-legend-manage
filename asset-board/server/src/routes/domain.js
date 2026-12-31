@@ -2,11 +2,10 @@
 // 契约：docs/并行开发分工-管理台卡片化-2026-12-30.md §4.1（冻结）
 // 只读：不写文件、不建表、不改 asset 表结构、不缓存合并结果。
 import express from 'express';
-import fs from 'node:fs';
-import path from 'node:path';
 import { withProject } from './_ctx.js';
 import { resolvePreview } from '../core/preview.js';
-import { classifyItem, GROUP_LABEL, GROUPS, TAXONOMY_VERSION } from '../core/taxonomy.js';
+import { classifyItem, classifyItemSub, GROUP_LABEL, GROUPS, SUBGROUPS, TAXONOMY_VERSION } from '../core/taxonomy.js';
+import { classifyMonster, classifyBatch, MONSTER_GROUP_LABEL } from '../core/monsterTaxonomy.js';
 import { monsterKind } from '../core/relations.js';
 import { getMapThumbData } from '../core/thumbData.js';
 
@@ -36,9 +35,9 @@ function mediaFileUrl(projectId, rel) {
 function previewImage(project, projectId, category, data) {
   const pv = resolvePreview(project.path, category, data);
   if (pv && !pv.missing && pv.path) {
-    return { url: mediaFileUrl(projectId, pv.path), missing: false, reason: '' };
+    return { url: mediaFileUrl(projectId, pv.path), missing: false, reason: '', source: pv.source || '' };
   }
-  return { url: '', missing: true, reason: (pv && pv.reason) || 'no_image' };
+  return { url: '', missing: true, reason: (pv && pv.reason) || 'no_image', source: 'placeholder' };
 }
 
 function firstDefined(...vals) {
@@ -207,6 +206,7 @@ function buildItemEntries(project, db) {
     const demo = linkedDemo.get(String(rRow.biz_key)) || null;
     const merged = demo ? mergeData(rRow.data, demo.data) : rRow.data;
     const cls = classifyItem('original_item', rRow.data);
+    const sub = classifyItemSub(cls.group, rRow.data);
     let image = previewImage(project, project.id, 'original_item', rRow.data);
     if (image.missing && demo) {
       const dImg = previewImage(project, project.id, 'item', demo.data);
@@ -224,6 +224,8 @@ function buildItemEntries(project, db) {
       linked_asset_id: demo ? demo.id : null,
       group: cls.group,
       group_label: cls.group_label,
+      sub: sub.sub,
+      sub_label: sub.sub_label,
       tags: cls.tags,
       image,
       status: rRow.status,
@@ -236,6 +238,7 @@ function buildItemEntries(project, db) {
   }
   for (const d of demoOnly) {
     const cls = classifyItem('item', d.data);
+    const sub = classifyItemSub(cls.group, d.data);
     entries.push({
       uid: `di:${d.biz_key}`,
       kind: 'item',
@@ -247,6 +250,8 @@ function buildItemEntries(project, db) {
       linked_asset_id: null,
       group: cls.group,
       group_label: cls.group_label,
+      sub: sub.sub,
+      sub_label: sub.sub_label,
       tags: cls.tags,
       image: previewImage(project, project.id, 'item', d.data),
       status: d.status,
@@ -267,9 +272,11 @@ function itemCard(e) {
     uid: e.uid,
     kind: 'item',
     title: e.title,
-    subtitle: `#${e.biz_key} · ${e.group_label}`,
+    subtitle: `#${e.biz_key} · ${e.group_label}${e.sub_label ? ' · ' + e.sub_label : ''}`,
     group: e.group,
     group_label: e.group_label,
+    sub: e.sub || '',
+    sub_label: e.sub_label || '',
     source: e.source,
     source_category: e.source_category,
     asset_id: e.asset_id,
@@ -285,19 +292,31 @@ function itemCard(e) {
 
 function itemFacets(entries) {
   const groupCounts = new Map();
+  const subCounts = new Map();
   const sources = { runtime: 0, merged: 0, demo: 0 };
   let missing = 0;
   for (const e of entries) {
     groupCounts.set(e.group, (groupCounts.get(e.group) || 0) + 1);
+    if (e.sub) {
+      const k = `${e.group}:${e.sub}`;
+      subCounts.set(k, (subCounts.get(k) || 0) + 1);
+    }
     if (sources[e.source] !== undefined) sources[e.source] += 1;
     if (e.image && e.image.missing) missing += 1;
   }
   const groups = [{ key: 'all', label: '全部', count: entries.length }];
+  const subgroups = {};
   for (const g of GROUPS) {
     if (g.key === 'all') continue;
-    if (groupCounts.has(g.key)) groups.push({ key: g.key, label: g.label, count: groupCounts.get(g.key) });
+    if (groupCounts.has(g.key)) {
+      groups.push({ key: g.key, label: g.label, count: groupCounts.get(g.key) });
+      const list = (SUBGROUPS[g.key] || [])
+        .map((s) => ({ key: s.key, label: s.label, count: subCounts.get(`${g.key}:${s.key}`) || 0 }))
+        .filter((s) => s.count > 0);
+      if (list.length) subgroups[g.key] = list;
+    }
   }
-  return { groups, sources, missing_image: missing };
+  return { groups, subgroups, sources, missing_image: missing };
 }
 
 function itemsMeta(rRows, dRows) {
@@ -311,7 +330,7 @@ function itemsMeta(rRows, dRows) {
 // ─── 道具列表 / 详情 ───
 r.get('/items', (req, res) => withProject(req, res, (project, db) => {
   const { entries, rRows, dRows } = buildItemEntries(project, db);
-  const { group, q, source, missing, asset_id: assetId, sort } = req.query;
+  const { group, sub, q, source, missing, asset_id: assetId, sort } = req.query;
 
   // facets 基于 q + missing 过滤后的集合（group/source 筛选前）
   let base = entries;
@@ -321,6 +340,7 @@ r.get('/items', (req, res) => withProject(req, res, (project, db) => {
 
   let list = base;
   if (group && group !== 'all') list = list.filter((e) => e.group === String(group));
+  if (sub) list = list.filter((e) => e.sub === String(sub));
   if (source) list = list.filter((e) => e.source === String(source));
   if (assetId) list = list.filter((e) => e.asset_id === String(assetId) || e.linked_asset_id === String(assetId));
   list = applySort(list, sort);
@@ -363,6 +383,8 @@ r.get('/items/:uid', (req, res) => withProject(req, res, (project, db) => {
     linked_asset_id: e.linked_asset_id,
     group: e.group,
     group_label: e.group_label,
+    sub: e.sub || '',
+    sub_label: e.sub_label || '',
     tags: e.tags,
     card: itemCard(e),
     primary: shape(e._primary),
@@ -382,8 +404,9 @@ function monsterStats(data) {
   push('HP', firstDefined(getStat(data, 'max_health'), data.max_health));
   push('经验', firstDefined(data.experience, data.exp_reward));
   push('攻击', fmtRange(getStat(data, 'min_dc'), getStat(data, 'max_dc')));
+  push('防御', fmtRange(getStat(data, 'ac_min'), getStat(data, 'ac_max')));
   if (out.length < 2) push('类型', firstDefined(data.element, data.monster_id));
-  return out.slice(0, 4);
+  return out.slice(0, 5);
 }
 
 function buildMonsterEntries(project, db) {
@@ -465,6 +488,9 @@ function monsterCard(e) {
   const badges = [];
   if (e.source === 'demo') badges.push({ label: '演示', type: 'info' });
   if (e.is_boss) badges.push({ label: 'BOSS', type: 'danger' });
+  const cls = classifyMonster(e._data);
+  if (cls.class === 'elite') badges.push({ label: '精英', type: 'warning' });
+  else if (cls.class === 'normal' && !e.is_boss) badges.push({ label: '普通', type: 'info' });
   return {
     uid: e.uid,
     kind: 'monster',
@@ -481,13 +507,14 @@ function monsterCard(e) {
     badges,
     stats: monsterStats(e._data),
     status: e.status,
-    tags: ['monster', ...(e.is_boss ? ['boss'] : [])],
+    monster_class: cls.class,
+    tags: ['monster', ...(e.is_boss ? ['boss'] : []), cls.class],
   };
 }
 
 r.get('/monsters', (req, res) => withProject(req, res, (project, db) => {
   const { entries, rRows, dRows } = buildMonsterEntries(project, db);
-  const { boss, q, source, missing, asset_id: assetId, sort } = req.query;
+  const { boss, q, source, missing, asset_id: assetId, sort, cls } = req.query;
 
   let base = entries;
   if (q) base = base.filter((e) => matchQ(q, [e._search]));
@@ -501,12 +528,23 @@ r.get('/monsters', (req, res) => withProject(req, res, (project, db) => {
     if (e.image && e.image.missing) missingCount += 1;
     if (e.is_boss) bossCount += 1;
   }
-  const facets = { groups: [{ key: 'all', label: '全部', count: base.length }], sources, missing_image: missingCount, boss: bossCount };
+  const classCounts = classifyBatch(base);
+  const facets = {
+    groups: [
+      { key: 'all', label: '全部', count: base.length },
+      { key: 'normal', label: '普通', count: classCounts.normal },
+      { key: 'elite', label: '精英', count: classCounts.elite },
+      { key: 'boss', label: 'BOSS', count: classCounts.boss },
+    ],
+    sources, missing_image: missingCount, boss: bossCount,
+    monster_classes: classCounts,
+  };
 
   let list = base;
   if (boss === '1' || boss === 'true') list = list.filter((e) => e.is_boss);
   if (source) list = list.filter((e) => e.source === String(source));
   if (assetId) list = list.filter((e) => e.asset_id === String(assetId) || e.linked_asset_id === String(assetId));
+  if (cls) list = list.filter((e) => classifyMonster(e._data).class === String(cls));
   list = applySort(list, sort);
 
   const pg = paginate(req, list);
@@ -601,14 +639,22 @@ function setCard(project, projectId, row, members) {
   const bonuses = Array.isArray(data.bonuses) ? data.bonuses : [];
   // 首件图标：取第一个成员的 R 层道具图标
   let image = { url: '', missing: true, reason: 'no_icon' };
-  for (const m of membersArr) {
+  // 成员预览（最多 6 个成员图标九宫格）
+  const memberPreview = [];
+  const missingMembers = [];
+  for (const m of membersArr.slice(0, 6)) {
     const id = m && m.item_id !== undefined ? String(m.item_id) : '';
-    if (!id) continue;
+    if (!id) { memberPreview.push({ url: '', missing: true, name: '' }); missingMembers.push(m); continue; }
     const target = members.get(id);
-    if (target) {
-      image = previewImage(project, projectId, 'original_item', target.data);
-      if (!image.missing) break;
-    }
+    const img = target ? previewImage(project, projectId, 'original_item', target.data) : { url: '', missing: true, reason: 'no_icon' };
+    memberPreview.push({
+      url: img.url || '',
+      missing: img.missing,
+      name: (m && m.name) || (target && (target.data.display_name || target.name)) || '',
+      item_id: m && m.item_id !== undefined ? m.item_id : null,
+    });
+    if (img.missing) missingMembers.push(m);
+    if (!image.missing && !image.url) image = img;
   }
   const stats = [
     { label: '部件数', value: String(membersArr.length) },
@@ -616,6 +662,8 @@ function setCard(project, projectId, row, members) {
   ];
   const classes = [...new Set(bonuses.map((b) => b && b.class).filter((c) => c && c !== 'all'))];
   if (classes.length) stats.push({ label: '职业', value: classes.join(' / ') });
+  const badges = [];
+  if (missingMembers.length) badges.push({ label: '缺成员', type: 'danger' });
   return {
     uid: `set:${row.biz_key}`,
     kind: 'set',
@@ -629,7 +677,8 @@ function setCard(project, projectId, row, members) {
     linked_asset_id: null,
     biz_key: row.biz_key,
     image,
-    badges: [],
+    member_preview: memberPreview,
+    badges,
     stats,
     status: row.status,
     tags: ['set'],
@@ -714,7 +763,7 @@ function normalizeRegions(data) {
   }));
 }
 
-function computeMapSummary(data) {
+function computeMapSummary(data, kindNameMap) {
   const regions = normalizeRegions(data);
   const kindAgg = new Map();
   let totalCap = 0;
@@ -739,7 +788,7 @@ function computeMapSummary(data) {
       const isBoss = !!p.is_boss;
       if (isBoss) hasBoss = true;
       let agg = kindAgg.get(kind);
-      if (!agg) { agg = { kind, regions: 0, total_cap: 0, lv_min: null, lv_max: null, is_boss: false }; kindAgg.set(kind, agg); }
+      if (!agg) { agg = { kind, display_name: (kindNameMap && kindNameMap[kind]) || '', regions: 0, total_cap: 0, lv_min: null, lv_max: null, is_boss: false }; kindAgg.set(kind, agg); }
       if (!regionKinds.has(kind)) { agg.regions += 1; regionKinds.add(kind); }
       agg.total_cap += cap;
       if (lmin !== undefined) agg.lv_min = agg.lv_min === null ? lmin : Math.min(agg.lv_min, lmin);
@@ -748,7 +797,7 @@ function computeMapSummary(data) {
     }
   }
   const byKind = [...kindAgg.values()].sort((a, b) => b.total_cap - a.total_cap || b.regions - a.regions || a.kind.localeCompare(b.kind));
-  const topKinds = byKind.slice(0, 3).map((k) => ({ kind: k.kind, regions: k.regions, cap: k.total_cap }));
+  const topKinds = byKind.slice(0, 3).map((k) => ({ kind: k.kind, display_name: k.display_name, regions: k.regions, cap: k.total_cap }));
   return {
     summary: {
       regions: regions.length,
@@ -772,9 +821,9 @@ function isSafeZone(data) {
   return false;
 }
 
-function mapCard(project, projectId, row) {
+function mapCard(project, projectId, row, kindNameMap) {
   const data = row.data || {};
-  const { summary } = computeMapSummary(data);
+  const { summary } = computeMapSummary(data, kindNameMap);
   const safe = isSafeZone(data);
   const badges = [];
   if (safe) badges.push({ label: '安全区', type: 'success' });
@@ -810,10 +859,54 @@ function mapCard(project, projectId, row) {
   };
 }
 
+// 构建 kind → display_name 映射（从 original_monster 数据）
+function buildKindNameMap(db, projectId) {
+  const rows = db.prepare("SELECT biz_key, data FROM asset WHERE project_id = ? AND category = 'original_monster'").all(projectId);
+  const map = {};
+  for (const r of rows) {
+    let d = {};
+    try { d = JSON.parse(r.data || '{}'); } catch { /* noop */ }
+    const kind = monsterKind(r.biz_key);
+    if (kind && d.display_name) map[kind] = d.display_name;
+    if (r.biz_key && d.display_name) map[r.biz_key] = d.display_name;
+  }
+  return map;
+}
+
 r.get('/maps', (req, res) => withProject(req, res, (project, db) => {
   const rows = parseRows(db, project.id, ['map']);
+  // P2-2：聚合 R 层 original_map（不重新导入）
+  const origMapRows = parseRows(db, project.id, ['original_map']);
+  const kindNameMap = buildKindNameMap(db, project.id);
   const { q, safe, boss, lv, asset_id: assetId, sort } = req.query;
-  const prepared = rows.map((row) => ({ row, card: mapCard(project, project.id, row), agg: computeMapSummary(row.data) }));
+  const prepared = rows.map((row) => ({ row, card: mapCard(project, project.id, row, kindNameMap), agg: computeMapSummary(row.data, kindNameMap), source: 'runtime' }));
+  // R 层地图卡片（简化：从 original_map 数据生成）
+  for (const row of origMapRows) {
+    const data = row.data || {};
+    const summary = computeMapSummary(data, kindNameMap);
+    const card = {
+      uid: `omap:${row.biz_key}`,
+      kind: 'map',
+      title: data.display_name || data.name || row.name || row.biz_key,
+      subtitle: `#${row.biz_key} · 原版`,
+      group: 'map',
+      group_label: '地图',
+      source: 'runtime',
+      source_category: 'original_map',
+      asset_id: row.id,
+      linked_asset_id: null,
+      biz_key: row.biz_key,
+      image: { url: '', missing: true, reason: 'no_atlas', source: 'placeholder' },
+      badges: [{ label: '原版', type: 'info' }],
+      stats: [
+        { label: '区域数', value: String(summary.summary.regions) },
+        { label: '怪种数', value: String(summary.summary.kinds) },
+      ].filter((s) => s.value !== '0'),
+      status: row.status,
+      tags: ['map', 'original_map'],
+    };
+    prepared.push({ row, card, agg: summary, source: 'original_map' });
+  }
   let base = prepared;
   if (q) base = base.filter((x) => matchQ(q, [[x.row.data.title_text, x.row.name, x.row.biz_key, x.row.data.map_id].join(' ')]));
   if (assetId) base = base.filter((x) => x.row.id === String(assetId));
@@ -862,7 +955,8 @@ r.get('/maps/:assetId', (req, res) => withProject(req, res, (project, db) => {
   let data = {};
   try { data = JSON.parse(row.data || '{}'); } catch { /* noop */ }
   const rowObj = { ...row, data };
-  const { summary, by_kind } = computeMapSummary(data);
+  const kindNameMap = buildKindNameMap(db, project.id);
+  const { summary, by_kind } = computeMapSummary(data, kindNameMap);
   const exits = Array.isArray(data.external_links) ? data.external_links : [];
   let entrySpawns = [];
   if (Array.isArray(data.entry_spawns)) entrySpawns = data.entry_spawns;
@@ -888,12 +982,13 @@ function npcStats(data) {
     if (value === undefined || value === null || value === '') return;
     out.push({ label, value: String(value) });
   };
-  push('地图', data.map_id);
-  push('分类', data.category);
+  // P3-5：地图（中文名）、服务类型、台词数
   const lines = Array.isArray(data.dialog_lines) ? data.dialog_lines.length : 0;
-  push('台词条数', lines);
-  if (out.length < 2) push('交互', data.interact_hint || data.npc_id);
-  return out.slice(0, 4);
+  push('台词数', lines);
+  const services = Array.isArray(data.services) ? data.services : [];
+  if (services.length) push('服务', services.map((s) => s.service_type || s.type || s.name || '').filter(Boolean).join(' / '));
+  if (data.map_id) push('地图', data.map_id);
+  return out.slice(0, 3);
 }
 
 function npcCard(project, projectId, row) {
@@ -962,270 +1057,79 @@ r.get('/npcs/:assetId', (req, res) => withProject(req, res, (project, db) => {
   };
 }));
 
+// ─── P4：商店（NPC 视角） ───
+function shopCard(project, projectId, row) {
+  const data = row.data || {};
+  const npcName = data.npc_name || data.display_name || row.name || row.biz_key;
+  const stock = Array.isArray(data.stock) ? data.stock : [];
+  const npcImage = previewImage(project, projectId, 'npc', { image: data.npc_image, npc_image: data.npc_image });
+  return {
+    uid: `shop:${row.biz_key}`,
+    kind: 'shop',
+    title: npcName,
+    subtitle: `#${row.biz_key}${data.map_id ? ` · ${data.map_id}` : ''}`,
+    group: 'shop',
+    group_label: '商店',
+    source: 'runtime',
+    source_category: 'shop',
+    asset_id: row.id,
+    linked_asset_id: null,
+    biz_key: row.biz_key,
+    image: npcImage,
+    badges: [],
+    stats: [
+      { label: '商品数', value: String(stock.length) },
+      { label: '地图', value: data.map_id || '—' },
+    ].filter((s) => s.value !== '—'),
+    status: row.status,
+    tags: ['shop'],
+  };
+}
+
+r.get('/shops', (req, res) => withProject(req, res, (project, db) => {
+  const rows = parseRows(db, project.id, ['shop']);
+  const { q, asset_id: assetId, sort } = req.query;
+  let base = rows;
+  if (q) base = base.filter((x) => matchQ(q, [[x.data.npc_name, x.data.display_name, x.name, x.biz_key, x.data.map_id].join(' ')]));
+  if (assetId) base = base.filter((x) => x.id === String(assetId));
+  const cards = base.map((row) => shopCard(project, project.id, row));
+  const sorted = applySort(cards, sort);
+  const pg = paginate(req, sorted);
+  // P4-2：R 层商店页计数（从 original_npc 的 shop_page_ids 聚合）
+  let rLayerCount = 0;
+  try {
+    const npcRows = db.prepare("SELECT data FROM asset WHERE project_id = ? AND category = 'original_npc'").all(project.id);
+    for (const r of npcRows) {
+      let d = {};
+      try { d = JSON.parse(r.data || '{}'); } catch { /* noop */ }
+      const ids = d.shop_page_ids;
+      if (Array.isArray(ids)) rLayerCount += ids.length;
+    }
+  } catch { /* noop */ }
+  return { items: pg.items, total: pg.total, page: pg.page, limit: pg.limit, facets: { r_layer_count: rLayerCount } };
+}));
+
+r.get('/shops/:shopId', (req, res) => withProject(req, res, (project, db) => {
+  const key = String(req.params.shopId || '');
+  const row = db.prepare("SELECT id, category, biz_key, name, subtype, status, data FROM asset WHERE project_id = ? AND category = 'shop' AND (id = ? OR biz_key = ?)")
+    .get(project.id, key, key);
+  if (!row) return undefined;
+  let data = {};
+  try { data = JSON.parse(row.data || '{}'); } catch { /* noop */ }
+  const rowObj = { ...row, data };
+  return {
+    asset_id: row.id,
+    biz_key: row.biz_key,
+    card: shopCard(project, project.id, rowObj),
+    data,
+  };
+}));
+
 // ─── P2 C-4：地图真缩略图瓦片数据 ───
 r.get('/maps/:assetId/thumb-data', (req, res) => withProject(req, res, (project, db) => {
   const out = getMapThumbData(project, db, req.params.assetId, { token: process.env.ASSETBOARD_TOKEN || '' });
   if (!out) return undefined;
   return out;
-}));
-
-// ─── P2 C-6：R 层只读视图（original_npc / original_map） ───
-const originalMapsCache = new Map(); // abs -> { mtimeMs, size, json }
-function loadOriginalMapsJson(projectPath) {
-  const abs = path.join(projectPath, 'resources', 'data', 'original', 'maps.json');
-  let stat;
-  try { stat = fs.statSync(abs); } catch { return null; }
-  const hit = originalMapsCache.get(abs);
-  if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) return hit.json;
-  try {
-    const json = JSON.parse(fs.readFileSync(abs, 'utf8').replace(/^\uFEFF/, ''));
-    originalMapsCache.set(abs, { mtimeMs: stat.mtimeMs, size: stat.size, json });
-    return json;
-  } catch { return null; }
-}
-
-function readonlyBadge() { return [{ label: '只读', type: 'info' }]; }
-
-function originalNpcCard(project, row) {
-  const data = row.data || {};
-  const region = data.region && typeof data.region === 'object' ? data.region : null;
-  const stats = [];
-  if (region && region.map_display_name) stats.push({ label: '地图', value: String(region.map_display_name) });
-  if (region && region.description) stats.push({ label: '区域', value: String(region.description) });
-  if (data.entry_page !== undefined && data.entry_page !== null && data.entry_page !== 0) stats.push({ label: '入口页', value: String(data.entry_page) });
-  if (data.shop && Array.isArray(data.shop.pages) && data.shop.pages.length) {
-    let items = 0;
-    for (const pg of data.shop.pages) items += Array.isArray(pg.items) ? pg.items.length : 0;
-    stats.push({ label: '商店道具', value: String(items) });
-  }
-  return {
-    uid: `onpc:${row.biz_key}`,
-    kind: 'original_npc',
-    title: data.display_name || row.name || row.biz_key,
-    subtitle: `#${row.biz_key}${region && region.map_display_name ? ` · ${region.map_display_name}` : ''}`,
-    group: 'original_npc',
-    group_label: '原版 NPC',
-    source: 'runtime',
-    source_category: 'original_npc',
-    asset_id: row.id,
-    linked_asset_id: null,
-    biz_key: row.biz_key,
-    image: { url: '', missing: true, reason: 'no_face' },
-    badges: readonlyBadge(),
-    stats: stats.slice(0, 4),
-    status: row.status,
-    tags: ['original_npc', 'readonly'],
-  };
-}
-
-r.get('/original-npcs', (req, res) => withProject(req, res, (project, db) => {
-  const rows = parseRows(db, project.id, ['original_npc']);
-  const { q, sort } = req.query;
-  let base = rows;
-  if (q) base = base.filter((x) => matchQ(q, [[x.data.display_name, x.data.internal_name, x.name, x.biz_key,
-    x.data.region && x.data.region.map_display_name, x.data.region && x.data.region.description].join(' ')]));
-  const cards = base.map((row) => originalNpcCard(project, row));
-  let sorted = applySort(cards, sort);
-  const pg = paginate(req, sorted);
-  const shopCount = base.filter((x) => x.data.shop).length;
-  return {
-    items: pg.items,
-    total: pg.total,
-    page: pg.page,
-    limit: pg.limit,
-    facets: {
-      groups: [{ key: 'all', label: '全部', count: cards.length }],
-      sources: { runtime: cards.length, merged: 0, demo: 0 },
-      missing_image: cards.length,
-      has_shop: shopCount,
-    },
-  };
-}));
-
-r.get('/original-npcs/:npcId', (req, res) => withProject(req, res, (project, db) => {
-  const key = String(req.params.npcId || '');
-  const rowRaw = db.prepare("SELECT id, category, biz_key, name, subtype, status, data FROM asset WHERE project_id = ? AND category = 'original_npc' AND (id = ? OR biz_key = ?)")
-    .get(project.id, key, key);
-  if (!rowRaw) return undefined;
-  let data = {};
-  try { data = JSON.parse(rowRaw.data || '{}'); } catch { /* noop */ }
-  const row = { ...rowRaw, data };
-  const card = originalNpcCard(project, row);
-
-  // pages：从 entry_page 出发按 buttons.destination_page 做 BFS，并补齐 reachable_page_ids
-  const pageCache = new Map();
-  const getPage = (pid) => {
-    const k = String(pid);
-    if (pageCache.has(k)) return pageCache.get(k);
-    const r = db.prepare("SELECT biz_key, data FROM asset WHERE project_id = ? AND category = 'original_dialog_page' AND biz_key = ?")
-      .get(project.id, k);
-    let pd = null;
-    if (r) { try { pd = JSON.parse(r.data || '{}'); } catch { pd = null; } }
-    pageCache.set(k, pd);
-    return pd;
-  };
-  const pageIds = [];
-  const seen = new Set();
-  const queue = [];
-  const seed = data.entry_page !== undefined && data.entry_page !== null ? data.entry_page : null;
-  if (seed !== null && Number(seed) !== 0) queue.push(seed);
-  if (Array.isArray(data.reachable_page_ids)) for (const pid of data.reachable_page_ids) if (pid !== null && pid !== undefined && !seen.has(String(pid))) {
-    if (!queue.some((x) => String(x) === String(pid))) queue.push(pid);
-  }
-  while (queue.length) {
-    const pid = queue.shift();
-    const k = String(pid);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    const pd = getPage(pid);
-    if (!pd) continue;
-    pageIds.push(pid);
-    for (const btn of Array.isArray(pd.buttons) ? pd.buttons : []) {
-      const dest = btn && btn.destination_page;
-      if (dest !== undefined && dest !== null && Number(dest) !== 0 && !seen.has(String(dest))) queue.push(dest);
-    }
-  }
-  const pages = pageIds.map((pid) => {
-    const pd = getPage(pid) || {};
-    return {
-      original_page_id: pd.original_page_id !== undefined ? pd.original_page_id : Number(pid),
-      name: pd.name || '',
-      say: pd.say || '',
-      buttons: Array.isArray(pd.buttons) ? pd.buttons : [],
-      dialog_type: pd.dialog_type || '',
-    };
-  });
-  const shops = data.shop && Array.isArray(data.shop.pages)
-    ? data.shop.pages.map((pg) => ({ page_id: pg.page_id, items: Array.isArray(pg.items) ? pg.items : [] }))
-    : [];
-  return {
-    original_npc_id: data.original_npc_id !== undefined ? data.original_npc_id : row.biz_key,
-    card,
-    data,
-    pages,
-    shops,
-    region: data.region || null,
-  };
-}));
-
-function originalMapCard(project, row) {
-  const data = row.data || {};
-  const stats = [];
-  if (data.file_name !== undefined && data.file_name !== null && data.file_name !== '') stats.push({ label: '文件', value: String(data.file_name) });
-  if (data.background !== undefined && data.background !== null && data.background !== '') stats.push({ label: '背景', value: String(data.background) });
-  if (data.music) stats.push({ label: '音乐', value: String(data.music) });
-  return {
-    uid: `omap:${row.biz_key}`,
-    kind: 'original_map',
-    title: data.display_name || row.name || row.biz_key,
-    subtitle: `#${row.biz_key}${data.file_name ? ` · 文件 ${data.file_name}` : ''}`,
-    group: 'original_map',
-    group_label: '原版地图',
-    source: 'runtime',
-    source_category: 'original_map',
-    asset_id: row.id,
-    linked_asset_id: null,
-    biz_key: row.biz_key,
-    image: { url: '', missing: true, reason: 'no_image' },
-    badges: readonlyBadge(),
-    stats: stats.slice(0, 4),
-    status: row.status,
-    tags: ['original_map', 'readonly'],
-  };
-}
-
-r.get('/original-maps', (req, res) => withProject(req, res, (project, db) => {
-  const rows = parseRows(db, project.id, ['original_map']);
-  const { q, sort } = req.query;
-  let base = rows;
-  if (q) base = base.filter((x) => matchQ(q, [[x.data.display_name, x.data.internal_name, x.data.file_name, x.name, x.biz_key, x.data.background].join(' ')]));
-  const cards = base.map((row) => originalMapCard(project, row));
-  const sorted = applySort(cards, sort);
-  const pg = paginate(req, sorted);
-  return {
-    items: pg.items,
-    total: pg.total,
-    page: pg.page,
-    limit: pg.limit,
-    facets: {
-      groups: [{ key: 'all', label: '全部', count: cards.length }],
-      sources: { runtime: cards.length, merged: 0, demo: 0 },
-      missing_image: cards.length,
-    },
-  };
-}));
-
-r.get('/original-maps/:mapId', (req, res) => withProject(req, res, (project, db) => {
-  const key = String(req.params.mapId || '');
-  const rowRaw = db.prepare("SELECT id, category, biz_key, name, subtype, status, data FROM asset WHERE project_id = ? AND category = 'original_map' AND (id = ? OR biz_key = ?)")
-    .get(project.id, key, key);
-  if (!rowRaw) return undefined;
-  let data = {};
-  try { data = JSON.parse(rowRaw.data || '{}'); } catch { /* noop */ }
-  const row = { ...rowRaw, data };
-  const card = originalMapCard(project, row);
-  const mapId = data.original_map_id !== undefined ? data.original_map_id : row.biz_key;
-  const sameId = (a, b) => String(a) === String(b);
-
-  const mapsJson = loadOriginalMapsJson(project.path);
-  const rawRegions = mapsJson && mapsJson.regions && typeof mapsJson.regions === 'object' ? mapsJson.regions : {};
-  const regions = Object.values(rawRegions)
-    .filter((r) => r && sameId(r.map_id, mapId))
-    .sort((a, b) => Number(a.original_region_id || 0) - Number(b.original_region_id || 0))
-    .map((r) => ({
-      original_region_id: r.original_region_id,
-      description: r.description || '',
-      map_id: r.map_id,
-      name: r.name || '',
-      region_type: r.region_type || '',
-      size: r.size,
-      coverage_cells: r.coverage_cells,
-    }));
-
-  const linkRows = parseRows(db, project.id, ['original_map_link']);
-  const shapeMove = (r) => {
-    const d = r.data || {};
-    return {
-      original_movement_id: d.original_movement_id !== undefined ? d.original_movement_id : r.biz_key,
-      name: d.name || '',
-      source_map_id: d.source_map_id,
-      destination_map_id: d.destination_map_id,
-      source_region: d.source_region,
-      destination_region: d.destination_region,
-      icon: d.icon || '',
-      need_item: d.need_item,
-      required_class: d.required_class || '',
-    };
-  };
-  const movements = linkRows.map(shapeMove);
-  const exits = movements.filter((m) => sameId(m.source_map_id, mapId));
-  const incoming = movements.filter((m) => sameId(m.destination_map_id, mapId));
-
-  const safeRows = parseRows(db, project.id, ['original_safe_zone']);
-  const safeZones = safeRows
-    .map((r) => r.data || {})
-    .filter((d) => sameId(d.map_id, mapId) || sameId(d.bind_map_id, mapId))
-    .map((d) => ({
-      original_safezone_id: d.original_safezone_id,
-      name: d.name || '',
-      region: d.region,
-      map_id: d.map_id,
-      bind_region: d.bind_region,
-      bind_map_id: d.bind_map_id,
-      start_class: d.start_class || '',
-      red_zone: !!d.red_zone,
-      border: !!d.border,
-    }));
-
-  return {
-    original_map_id: mapId,
-    card,
-    data,
-    regions,
-    exits,
-    incoming,
-    safe_zones: safeZones,
-  };
 }));
 
 export default r;

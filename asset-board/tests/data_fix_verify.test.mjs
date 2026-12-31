@@ -170,8 +170,8 @@ async function main() {
   const pd = (pot.body && pot.body.data) || {};
   const potMiss = await getJson(`${LIVE_BASE}/api/domain/items?group=potion&missing=1&limit=5&project=${encodeURIComponent(pid)}`);
   const pmd = (potMiss.body && potMiss.body.data) || {};
-  ok('5280 实测 group=potion：total=47 且 facets.missing_image=163（全库口径）；missing=1 时 total=0（组内 0 缺图）',
-    pot.ok && pd.total === 47 && pd.facets && Number(pd.facets.missing_image) === 163 && potMiss.ok && pmd.total === 0,
+  ok('5280 实测 group=potion：total=126（含增益药）且 facets.missing_image=163（全库口径）；missing=1 时 total=0（组内 0 缺图）',
+    pot.ok && pd.total === 126 && pd.facets && Number(pd.facets.missing_image) === 163 && potMiss.ok && pmd.total === 0,
     JSON.stringify({ total: pd.total, facetsMissing: pd.facets && pd.facets.missing_image, missTotal: pmd.total }));
 
   // ── dev-board 四 Bug 真实状态 ──

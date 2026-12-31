@@ -1,5 +1,6 @@
 // tests/p2_search_publish.test.mjs — P2 会话 F（AB-PLAN-24）：全局搜索 + 弹窗「保存并发布」
-// 端口：5294。后端自起 mini express（只挂载 routes/p2Search.js + 现有 withProject，隔离临时项目库）；
+// 端口：5294。后端自起 mini express（只挂载 routes/search.js + 现有 withProject，隔离临时项目库）；
+// TD-02 收敛后 p2Search.js 已合并入 routes/search.js，本测试改挂唯一实现（字段契约断言不变）。
 // 前端使用纯源码接线断言（不占浏览器端口）。
 // 用法：node tests/p2_search_publish.test.mjs
 import fs from 'node:fs';
@@ -53,7 +54,7 @@ async function main() {
 
   const dbMod = await import(pathToFileURL(path.join(ROOT, 'server/src/core/db.js')).href);
   const impMod = await import(pathToFileURL(path.join(ROOT, 'server/src/core/importers/index.js')).href);
-  const p2SearchMod = await import(pathToFileURL(path.join(ROOT, 'server/src/routes/p2Search.js')).href);
+  const searchMod = await import(pathToFileURL(path.join(ROOT, 'server/src/routes/search.js')).href);
 
   dbMod.registry.prepare('INSERT OR REPLACE INTO project (id,name,path,created_at) VALUES (?,?,?,?)')
     .run(PROJECT_ID, 'p2-search-test', PROJECT_PATH, new Date().toISOString());
@@ -66,12 +67,12 @@ async function main() {
   ok('导入含 R 层道具 / 地图 / NPC', (counts.original_item || 0) >= 1500 && (counts.original_map || 0) >= 280 && (counts.original_npc || 0) >= 160,
     JSON.stringify({ original_item: counts.original_item, original_map: counts.original_map, original_npc: counts.original_npc }));
 
-  // mini express：只挂 p2Search + 现有 withProject（不依赖 C 的其他路由）
+  // mini express：只挂 search.js（TD-02 收敛后的唯一实现）+ 现有 withProject（不依赖 C 的其他路由）
   const require = createRequire(path.join(ROOT, 'server', 'package.json'));
   const express = require('express');
   const app = express();
   app.use(express.json({ limit: '50mb' }));
-  app.use('/api', p2SearchMod.default);
+  app.use('/api/search', searchMod.default);
   const srv = app.listen(PORT, '127.0.0.1');
   await new Promise((resolve, reject) => { srv.once('listening', resolve); srv.once('error', reject); });
 

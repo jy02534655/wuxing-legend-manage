@@ -8,7 +8,7 @@
           <template #header>
             <div class="section-title" style="margin: 0">
               <span>玩家可见属性（只读）</span>
-              <el-tag size="small" type="success" effect="plain">药品 · {{ card.group_label || '药品' }}</el-tag>
+              <el-tag size="small" type="success" effect="plain">药品 · {{ card.sub_label || data.sub_label || '其他药品' }}</el-tag>
             </div>
           </template>
           <el-descriptions :column="2" border size="small">

@@ -35,6 +35,17 @@
       </el-radio-group>
     </div>
 
+    <!-- 三级分类 tab（按可用属性细分，来自 facets.subgroups；仅当前二级分组有细分时显示） -->
+    <div v-if="subGroups.length" class="sub-tabs">
+      <span class="sub-tabs__label">细分：</span>
+      <el-radio-group :model-value="sub" size="small" @update:model-value="onSubChange">
+        <el-radio-button label="">全部</el-radio-button>
+        <el-radio-button v-for="s in subGroups" :key="s.key" :label="s.key">
+          {{ s.label }}<span class="cnt">{{ s.count }}</span>
+        </el-radio-button>
+      </el-radio-group>
+    </div>
+
     <!-- 来源快捷筛选（演示层默认显示，可一键隐藏） -->
     <div class="source-hints">
       <el-tag size="small" type="info" effect="plain">运行期 {{ facets.sources.runtime || 0 }}</el-tag>
@@ -245,6 +256,7 @@ const PAGE_SIZE = 60;
 const view = ref(route.query.view === 'table' ? 'table' : 'card');
 const q = ref(String(route.query.q || ''));
 const group = ref(String(route.query.group || 'all'));
+const sub = ref(String(route.query.sub || ''));
 const source = ref(String(route.query.source || ''));
 const missing = ref(route.query.missing === '1' || route.query.missing === 'true');
 const sort = ref(String(route.query.sort || ''));
@@ -285,6 +297,8 @@ const tabs = [
 ];
 
 const orderedGroups = computed(() => sortGroups(facets.value.groups || []));
+// 当前二级分组的三级细分（服务端 facets.subgroups，按可用属性口径）
+const subGroups = computed(() => (facets.value.subgroups || {})[group.value] || []);
 // 只读分类动态口径：/api/categories/:key/editor 的 read_only 字段（不硬编码分类清单）
 const inlineColumns = computed(() => inlineFieldsForCategory('original_item'));
 const inlineReadOnly = computed(() => {
@@ -347,6 +361,7 @@ function baseQuery() {
   if (view.value === 'table') out.view = 'table';
   if (q.value.trim()) out.q = q.value.trim();
   if (group.value && group.value !== 'all') out.group = group.value;
+  if (sub.value) out.sub = sub.value;
   if (source.value) out.source = source.value;
   if (missing.value) out.missing = '1';
   if (sort.value) out.sort = sort.value;
@@ -364,6 +379,7 @@ async function load() {
   try {
     const d = await api('/domain/items' + qs({
       group: group.value,
+      sub: sub.value,
       q: q.value.trim(),
       source: source.value,
       missing: missing.value ? '1' : '',
@@ -392,6 +408,11 @@ function onFilterChange() {
 }
 function onGroupChange(v) {
   group.value = v;
+  sub.value = '';
+  onFilterChange();
+}
+function onSubChange(v) {
+  sub.value = String(v || '');
   onFilterChange();
 }
 function onPageChange(p) {
@@ -550,6 +571,9 @@ onMounted(() => {
 .total { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
 .group-tabs { margin-bottom: 8px; overflow-x: auto; padding-bottom: 2px; }
 .group-tabs :deep(.el-radio-group) { flex-wrap: nowrap; }
+.sub-tabs { display: flex; align-items: center; gap: 6px; margin: -2px 0 10px; overflow-x: auto; padding-bottom: 2px; }
+.sub-tabs__label { color: var(--text-secondary); font-size: 12px; flex-shrink: 0; }
+.sub-tabs :deep(.el-radio-group) { flex-wrap: nowrap; }
 .cnt { margin-left: 4px; opacity: 0.7; font-size: 11px; }
 .source-hints { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 .hint { color: var(--text-secondary); font-size: 12px; }

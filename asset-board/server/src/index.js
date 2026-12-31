@@ -21,6 +21,7 @@ import originalRoutes from './routes/original.js';
 import savesRoutes from './routes/saves.js';
 import gmRoutes from './routes/gm.js';
 import domainRoutes from './routes/domain.js';
+import p2OriginalRoutes from './routes/p2Original.js';
 import playerRoutes from './routes/player.js';
 import searchRoutes from './routes/search.js';
 
@@ -81,6 +82,8 @@ app.use('/api/quests', questRoutes);
 app.use('/api/original', originalRoutes);
 app.use('/api/saves', savesRoutes);
 app.use('/api/gm', gmRoutes);
+// TD-01 收敛：E 交付的 R 层只读增强口径（p2Original）先挂，domain.js 已删除重复的 P2 C-6 段
+app.use('/api/domain', p2OriginalRoutes);
 app.use('/api/domain', domainRoutes);
 app.use('/api/player', playerRoutes);
 app.use('/api/search', searchRoutes);

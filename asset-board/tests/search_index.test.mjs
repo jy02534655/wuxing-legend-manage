@@ -61,10 +61,13 @@ function kindOf(category) {
     case 'monster': return 'monster';
     case 'equip_set': return 'set';
     case 'map':
-    case 'original_map': return 'map';
+    case 'original_map':
+    case 'original_map_link':
+    case 'original_safe_zone': return 'map';
     case 'quest': return 'quest';
     case 'npc':
-    case 'original_npc': return 'npc';
+    case 'original_npc':
+    case 'original_dialog_page': return 'npc';
     default: return 'asset';
   }
 }
@@ -78,6 +81,10 @@ function uidOf(category, row) {
     case 'equip_set': return `set:${row.biz_key}`;
     case 'map': return `map:${row.biz_key}`;
     case 'original_map': return `omap:${row.biz_key}`;
+    case 'original_dialog_page': return `opage:${row.biz_key}`;
+    case 'original_map_link': return `omlink:${row.biz_key}`;
+    case 'original_safe_zone': return `osafe:${row.biz_key}`;
+    case 'original_drop': return `rdrop:${row.biz_key}`;
     case 'quest': return `quest:${row.biz_key}`;
     case 'npc': return `npc:${row.biz_key}`;
     case 'original_npc': return `onpc:${row.biz_key}`;
@@ -91,6 +98,8 @@ function sourceOf(category) {
 }
 
 // 旧实现基准：与改造前 routes/search.js 同 SQL（data LIKE 全表）与同排序口径
+// TD-02 收敛后：kind/uid/title 口径同步为合并后的契约（R 层 3 类映射 + title_text/title 回退），
+// 基准仍保留 data LIKE 全表扫描，用于对拍 search_blob 改道的命中集合与顺序。
 function oldSearch(db, pid, opts = {}) {
   const rawQ = String(opts.q || '').trim();
   if (rawQ.length < 2) return { error: 400 };
@@ -116,7 +125,7 @@ function oldSearch(db, pid, opts = {}) {
   const items = slice.map((row) => {
     let data = {};
     try { data = JSON.parse(row.data || '{}'); } catch { /* noop */ }
-    const title = data.display_name || data.name || data.title_key || row.name || row.biz_key;
+    const title = data.display_name || data.title_text || data.title_key || data.name || data.title || row.name || row.biz_key;
     return {
       uid: uidOf(row.category, row),
       kind: kindOf(row.category),
@@ -199,8 +208,9 @@ async function main() {
   const migDb = new DatabaseSync(migDbPath);
   migDb.exec('PRAGMA journal_mode = WAL;');
   const migCols0 = migDb.prepare('PRAGMA table_info(asset)').all().map((c) => c.name);
-  if (migCols0.includes('search_blob')) migDb.exec('ALTER TABLE asset DROP COLUMN search_blob');
+  // SQLite 不允许 DROP COLUMN 时仍有索引/触发器引用该列：先摘触发器与索引，再删列（口径不变）
   migDb.exec('DROP TRIGGER IF EXISTS trg_asset_search_blob_ai; DROP TRIGGER IF EXISTS trg_asset_search_blob_au; DROP INDEX IF EXISTS idx_asset_search_blob;');
+  if (migCols0.includes('search_blob')) migDb.exec('ALTER TABLE asset DROP COLUMN search_blob');
   const colsBefore = migDb.prepare('PRAGMA table_info(asset)').all().map((c) => c.name);
   ok('迁移前老库无 search_blob 列/触发器/索引', !colsBefore.includes('search_blob')
     && migDb.prepare("SELECT COUNT(*) c FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_asset_search_blob%'").get().c === 0

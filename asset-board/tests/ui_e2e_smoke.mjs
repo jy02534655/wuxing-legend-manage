@@ -258,7 +258,7 @@ async function browserSmoke() {
     await cdp.click({ selector: '.content .group-tabs .el-radio-button', text: '药品' });
     await cdp.waitFor("location.hash.includes('group=potion') && document.querySelectorAll('.content .asset-card').length > 0", 9000);
     await settle(500);
-    check('道具 药品二级分类切换（URL group=potion + 47 卡片）', (await hash()).includes('group=potion') && (await visibleCards()) > 0, `hash=${await hash()} cards=${await visibleCards()}`);
+    check('道具 药品二级分类切换（URL group=potion + 126 卡片）', (await hash()).includes('group=potion') && (await visibleCards()) > 0, `hash=${await hash()} cards=${await visibleCards()}`);
     // 只看缺图
     await cdp.click({ selector: '.content .group-tabs .el-radio-button', text: '全部' });
     await cdp.waitFor("!location.hash.includes('group=') && document.querySelectorAll('.content .asset-card').length > 0", 9000);

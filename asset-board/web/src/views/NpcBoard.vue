@@ -79,6 +79,25 @@
       <template #tab-location>
         <NpcDetailPanel v-if="detail" :uid="detail.biz_key" :data="detail" :assets="panelAssets" tab="location" @saved="onSaved" @open="onPanelOpen" @dirty="dirty = $event" />
       </template>
+      <template #tab-original_pages>
+        <div v-if="detail" class="original-pages">
+          <el-alert type="info" :closable="false" show-icon title="原版对话页（只读）" description="以下数据来自 original_npc / original_dialog_page，仅查看不可编辑。" />
+          <el-descriptions :column="1" border size="small" style="margin-top: 10px">
+            <el-descriptions-item label="NPC ID">{{ detail.biz_key }}</el-descriptions-item>
+            <el-descriptions-item label="显示名">{{ detail.card?.title || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="入口页">{{ detail.data?.entry_page || '—' }}</el-descriptions-item>
+          </el-descriptions>
+          <el-empty v-if="!originalPages.length" :image-size="52" description="无原版对话页数据" />
+          <el-table v-else :data="originalPages" size="small" max-height="400" style="margin-top: 10px">
+            <el-table-column label="对话页" prop="page_id" min-width="120" />
+            <el-table-column label="台词" min-width="300">
+              <template #default="{ row }">
+                <span class="dialog-text">{{ row.say || row.text || '—' }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </template>
       <template #footer>
         <el-button @click="closeDetail">关闭</el-button>
         <el-button type="primary" :disabled="!detail?.asset_id" @click="goPublish">去发布</el-button>
@@ -178,9 +197,20 @@ const detailTabs = [
   { name: 'dialogue', label: '台词' },
   { name: 'quests', label: '相关任务' },
   { name: 'location', label: '位置' },
+  { name: 'original_pages', label: '原版对话页' },
 ];
 const detailBadges = computed(() => (detail.value?.card ? buildBadges(detail.value.card) : []));
 const panelAssets = computed(() => ({ updated_at: detail.value?.updated_at || '', rev: rev.value, maps: maps.value }));
+
+// P3-4：原版对话页（从 original_dialog_page 查询）
+const originalPages = ref([]);
+async function loadOriginalPages(npcKey) {
+  if (!npcKey) { originalPages.value = []; return; }
+  try {
+    const d = await api('/domain/original-npcs/' + encodeURIComponent(npcKey));
+    originalPages.value = d.dialog_pages || d.pages || [];
+  } catch { originalPages.value = []; }
+}
 
 function openNpc(item) {
   const key = String(item && (item.biz_key || (item.uid || '').replace(/^npc:/, '')) || '');
@@ -193,8 +223,10 @@ async function fetchDetail(key) {
   detailKey.value = String(key);
   detailOpen.value = true;
   detailLoading.value = true;
+  originalPages.value = [];
   try {
     detail.value = await api(`/domain/npcs/${encodeURIComponent(key)}`);
+    loadOriginalPages(key);
   } catch (e) {
     ElMessage.error(e.message);
     closeDetail();
@@ -263,4 +295,6 @@ onMounted(() => {
 .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--bg-card); padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
 .total { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
 .state-banner { margin-bottom: 10px; }
+.original-pages { padding: 4px 0; }
+.dialog-text { white-space: pre-wrap; font-size: 13px; }
 </style>

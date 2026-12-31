@@ -79,6 +79,17 @@ const POTION_NAME_PATTERNS = [
 const POTION_EFFECT_PATTERNS = ['heal', 'restore_hp', 'restore_mp', 'recover', 'potion'];
 const HEAL_FIELDS = ['heal_amount', 'mana_amount', 'heal_hp', 'heal_mp'];
 const STAT_HEAL_FIELDS = ['max_health', 'max_mp', 'heal_amount', 'mana_amount', 'heal_hp', 'heal_mp'];
+// 增益药：stats 战斗属性 / 名称（与 server taxonomy.js POTION_RULES.buff* 对齐）
+const BUFF_STAT_FIELDS = [
+  'max_dc', 'min_dc', 'max_mc', 'min_mc', 'max_sc', 'min_sc',
+  'ac_max', 'ac_min', 'mac_max', 'mac_min', 'luck', 'accuracy', 'agility', 'poison_evade',
+];
+const BUFF_NAME_PATTERNS = ['神水', '药水', '祝福油', '修复油', '战神油', '补品', '补药', '盒子'];
+const BUFF_STAT_LABELS = {
+  max_dc: '攻击上限', min_dc: '攻击下限', max_mc: '魔法上限', min_mc: '魔法下限',
+  max_sc: '道术上限', min_sc: '道术下限', ac_max: '防御上限', ac_min: '防御下限',
+  mac_max: '魔防上限', mac_min: '魔防下限', luck: '幸运', accuracy: '准确', agility: '敏捷', poison_evade: '毒物躲避',
+};
 
 function nonZero(v) {
   return v !== undefined && v !== null && v !== '' && Number(v) !== 0;
@@ -93,6 +104,8 @@ function matchPotionRules(data) {
   if (name && POTION_NAME_PATTERNS.some((p) => name.includes(p))) return true;
   const eff = String(data.use_effect || '').toLowerCase();
   if (eff && POTION_EFFECT_PATTERNS.some((p) => eff.includes(p))) return true;
+  for (const f of BUFF_STAT_FIELDS) if (nonZero(statOf(data, f))) return true;
+  if (name && BUFF_NAME_PATTERNS.some((p) => name.includes(p))) return true;
   return false;
 }
 
@@ -155,6 +168,12 @@ export function playerVisibleFields(data) {
     .find((v) => !isEmpty(v) && Number(v) !== 0);
   if (!isEmpty(hp)) push('heal_amount', hp, `+${hp} HP`, { unit: 'HP' });
   if (!isEmpty(mp)) push('mana_amount', mp, `+${mp} MP`, { unit: 'MP' });
+
+  // 增益属性（增益药）：只列玩家能看到的战斗属性加成
+  for (const k of BUFF_STAT_FIELDS) {
+    const v = statValue(d, k);
+    if (!isEmpty(v) && Number(v) !== 0) push(k, v, `${BUFF_STAT_LABELS[k] || k} +${v}`, { fallbackLabel: BUFF_STAT_LABELS[k] || k });
+  }
 
   // 自动喝药与冷却（仅真实存在字段时显示）
   if (d.can_auto_pot !== undefined && d.can_auto_pot !== null) {

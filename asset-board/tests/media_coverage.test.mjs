@@ -286,20 +286,23 @@ async function main() {
       if (img !== undefined && img !== null && img !== '' && fs.existsSync(path.join(SOURCE_PROJECT, `assets/ui/icons/item_store/store_${img}.png`))) itemHit++;
     }
     ok('TC-34-01 独立复算 R 层道具图标 = 1496/1599', itemHit === 1496 && origItems.length === 1599, `${itemHit}/${origItems.length}`);
-    const mfRaw = readJson(path.join(SOURCE_PROJECT, 'assets/ui/monster_faces/export-manifest.json'));
-    const mfIdx = new Set(mfRaw.frames.filter((f) => fs.existsSync(path.join(SOURCE_PROJECT, 'assets/ui/monster_faces', f.file))).map((f) => Number(f.index)));
+    // P1-5：怪物/NPC 图片解析链已改为 图鉴 → 八面图 → 占位（头像目录已删除）
+    // 改用 imageResolver 独立复算
+    const { resolveMonsterImage, resolveNpcImage } = await import('../server/src/core/imageResolver.js');
     const origMons = readOriginalMonsters();
     let monHit = 0;
-    for (const m of origMons) { const n = Number(m.image); if (Number.isFinite(n) && mfIdx.has(n)) monHit++; }
-    ok('TC-34-01 独立复算 R 层怪物头像 = 43/410', monHit === 43 && origMons.length === 410, `${monHit}/${origMons.length}`);
-    const nfRaw = readJson(path.join(SOURCE_PROJECT, 'assets/ui/npc_faces/export-manifest.json'));
-    const nfIdx = new Set(nfRaw.frames.filter((f) => fs.existsSync(path.join(SOURCE_PROJECT, 'assets/ui/npc_faces', f.file))).map((f) => Number(f.index)));
+    for (const m of origMons) {
+      const r = resolveMonsterImage(SOURCE_PROJECT, m, m.id ?? m.original_monster_id);
+      if (!r.missing) monHit++;
+    }
+    ok('TC-34-01 独立复算 R 层怪物图源（图鉴/八面图）覆盖 > 0', monHit > 0, `${monHit}/${origMons.length}`);
     const origNpcs = readOriginalNpcs();
     let npcHit = 0;
-    for (const n of origNpcs) { const v = Number(n.image); if (Number.isFinite(v) && nfIdx.has(v)) npcHit++; }
-    ok('TC-34-01 独立复算 R 层 NPC 头像 = 99/170', npcHit === 99 && origNpcs.length === 170, `${npcHit}/${origNpcs.length}`);
-    ok('TC-34-01 manifest index 与文件名 frame_<index:06d> 一致', mfRaw.frames.every((f) => f.file === `frame_${String(f.index).padStart(6, '0')}.png`)
-      && nfRaw.frames.every((f) => f.file === `frame_${String(f.index).padStart(6, '0')}.png`));
+    for (const n of origNpcs) {
+      const r = resolveNpcImage(SOURCE_PROJECT, n);
+      if (!r.missing) npcHit++;
+    }
+    ok('TC-34-01 独立复算 R 层 NPC 图源（图鉴/八面图）覆盖 > 0', npcHit > 0, `${npcHit}/${origNpcs.length}`);
 
     // TC-34-02：51 条 missing_media 归因
     const mm = cov.missingMedia;

@@ -12,8 +12,10 @@
       <el-tag size="small" :type="chain.summary.cycles ? 'danger' : 'success'">循环 {{ chain.summary.cycles }}</el-tag>
       <el-tag size="small" type="warning">停用 {{ chain.summary.retired }}</el-tag>
       <span class="spacer" />
+      <el-button v-if="view === 'graph'" type="success" @click="openCreate">新增任务</el-button>
+      <el-button v-if="view === 'graph'" @click="fitGraph">适应窗口</el-button>
       <el-button @click="load">刷新</el-button>
-      <el-button type="success" @click="openCreate">新增任务</el-button>
+      <el-button v-if="view === 'card'" type="success" @click="openCreate">新增任务</el-button>
     </div>
 
     <!-- 只读分类统一占位（readonly_blocked，不阻断只读浏览；来源 /api/categories/quest/editor 动态字段） -->
@@ -484,7 +486,7 @@ import {
 const route = useRoute();
 const router = useRouter();
 const limit = 60;
-const view = ref(route.query.view === 'graph' ? 'graph' : 'card');
+const view = ref(route.query.view === 'card' ? 'card' : 'graph');
 const q = ref(String(route.query.q || ''));
 const page = ref(Number(route.query.page) || 1);
 const loading = ref(false);
@@ -599,6 +601,9 @@ async function load() {
 
 // 详情
 const graphRef = ref(null);
+function fitGraph() {
+  if (graphRef.value && graphRef.value.fit) graphRef.value.fit();
+}
 const detailOpen = ref(false);
 const detailLoading = ref(false);
 const detailKey = ref('');

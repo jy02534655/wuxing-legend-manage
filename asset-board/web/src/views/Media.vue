@@ -52,7 +52,7 @@
       </div>
       <div v-if="coverage" class="cov-foot sub">
         合计 {{ coverage.totals.hit }} / {{ coverage.totals.total }}（{{ coverage.totals.rateText }}），缺图 {{ coverage.totals.missing }}；
-        素材索引 {{ coverage.mediaIndex.total }} 个文件（npc_face {{ coverage.mediaIndex.npc_face }} · monster_face {{ coverage.mediaIndex.monster_face }}）。
+        素材索引 {{ coverage.mediaIndex.total }} 个文件（图鉴 {{ coverage.mediaIndex.codex || 0 }} · 八面图 {{ coverage.mediaIndex.sprite_strip || 0 }}）。
         缺图原因：no_icon 图标缺失 · no_face 头像缺失 · no_atlas 图集缺失 · missing_media 引用文件缺失。
       </div>
     </el-card>

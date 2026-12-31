@@ -13,7 +13,19 @@
     @keyup.enter="$emit('open', item)"
   >
     <div class="asset-card__media">
-      <PreviewImage :image="model.image" :alt="model.title" :ratio="ratio" fit="contain" />
+      <MapThumb
+        v-if="model.kind === 'map'"
+        :asset-id="model.asset_id"
+        :compact="true"
+        :show-hotspots="true"
+      />
+      <PreviewImage
+        v-else
+        :image="model.image"
+        :alt="model.title"
+        :ratio="ratio"
+        fit="contain"
+      />
       <el-checkbox
         v-if="selectable"
         class="asset-card__check"
@@ -47,6 +59,7 @@
 // X-2：缺图状态透出到卡片根节点（data-missing=1 + data-missing-reason 原因）；长标题省略、关键属性最多 4 项。
 import { computed } from 'vue';
 import PreviewImage from './PreviewImage.vue';
+import MapThumb from './MapThumb.vue';
 import { toCardModel } from '../lib/cardModels.js';
 
 const props = defineProps({

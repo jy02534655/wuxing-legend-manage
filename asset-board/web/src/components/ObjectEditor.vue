@@ -18,9 +18,10 @@
           <el-tag v-if="grp.quick" size="small" type="success" style="margin-left: 8px">常改</el-tag>
           <el-tag v-else size="small" type="info" style="margin-left: 8px">{{ grp.fields.length }} 项</el-tag>
         </template>
-        <el-form label-width="180px" size="small" :disabled="isReadOnly">
+        <el-form label-width="150px" size="small" :disabled="isReadOnly">
+          <div class="field-grid">
           <template v-for="f in grp.fields" :key="f.key">
-            <el-form-item v-if="f.pairLead" :error="err(f.key) || err(f.pair)" :title="uiHint(f.key)">
+            <el-form-item v-if="f.pairLead" class="fi-pair" :error="err(f.key) || err(f.pair)" :title="uiHint(f.key)">
               <template #label>
                 <span class="field-label">{{ fieldMainLabel(f.key) }} / {{ fieldMainLabel(f.pair) }}</span>
                 <span class="field-key">{{ f.key }} / {{ f.pair }}</span>
@@ -32,7 +33,7 @@
               </div>
               <div class="hint">{{ f.mir3 }} / {{ pairField(f.pair).mir3 }} · {{ f.hint || '下限 ≤ 上限' }}</div>
             </el-form-item>
-            <el-form-item v-else-if="!f.pair" :error="err(f.key)" :title="uiHint(f.key)">
+            <el-form-item v-else-if="!f.pair" :class="{ 'fi-wide': isWideField(f) }" :error="err(f.key)" :title="uiHint(f.key)">
               <template #label>
                 <span class="field-label">{{ fieldMainLabel(f.key, f.label) }}</span>
                 <span class="field-key">{{ f.key }}</span>
@@ -41,7 +42,7 @@
               <el-select v-else-if="f.type === 'enum'" v-model="form[f.key]" clearable filterable style="width: 100%" @change="touch">
                 <el-option v-for="o in f.options || []" :key="o" :label="o" :value="o" />
               </el-select>
-              <el-input-number v-else-if="f.type === 'int' || f.type === 'float'" v-model="form[f.key]" :controls="false" :min="f.min" :max="f.max" style="width: 100%" @change="touch" />
+              <el-input-number v-else-if="f.type === 'int' || f.type === 'float'" v-model="form[f.key]" :controls="false" :min="f.min" :max="f.max" class="fi-num" @change="touch" />
               <el-switch v-else-if="f.type === 'bool'" v-model="form[f.key]" @change="touch" />
               <el-input v-else-if="f.type === 'text'" v-model="form[f.key]" type="textarea" :rows="3" @input="touch" />
               <el-input v-else-if="f.multiline" v-model="form[f.key]" type="textarea" :rows="2" @input="touch" />
@@ -107,6 +108,7 @@
               <div class="hint" v-if="f.mir3">{{ f.mir3 }}<span v-if="f.hint"> · {{ f.hint }}</span></div>
             </el-form-item>
           </template>
+          </div>
         </el-form>
       </el-collapse-item>
     </el-collapse>
@@ -190,6 +192,15 @@ const displayGroups = computed(() => {
 // 字符串数组（如 NPC 台词 dialog_lines、商店 stock_template）用逐行编辑，而不是整块 JSON
 const isStrList = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const isListField = (f) => !f.widget && (f.type === 'array' || f.type === 'string[]') && (isStrList(form[f.key]) || form[f.key] === undefined || form[f.key] === null);
+// 宽字段：多行文本 / 对象 / 数组 / 列表 / 专用控件 → 占满两列
+const isWideField = (f) => {
+  if (!f) return false;
+  if (f.type === 'text' || f.multiline) return true;
+  if (['object', 'array', 'json', 'string[]'].includes(f.type)) return true;
+  if (f.widget) return true;
+  if (isListField(f)) return true;
+  return false;
+};
 const isWidgetField = (f) => !!f.widget;
 
 const OBJ_KINDS = ['kill', 'collect', 'talk', 'explore', 'learn_skill', 'skill_train', 'equip_count'];
@@ -304,6 +315,11 @@ async function save() {
 
 <style scoped>
 .grp-title { font-weight: 600; }
+.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
+.field-grid > .el-form-item { margin-bottom: 14px; min-width: 0; }
+.field-grid > .el-form-item.fi-wide, .field-grid > .el-form-item.fi-pair { grid-column: 1 / -1; }
+.obj-editor :deep(.el-form-item__label) { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; line-height: 1.25; }
+.fi-num { width: 100%; max-width: 240px; }
 .field-label { display: block; font-weight: 500; line-height: 16px; }
 .field-key { display: block; color: var(--text-secondary); font-size: 11px; font-weight: 400; line-height: 14px; font-family: Consolas, monospace; }
 .pair { display: flex; align-items: center; gap: 8px; }

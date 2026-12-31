@@ -143,6 +143,20 @@ export function indexMedia(project, db) {
     }
   }
 
+  // 5b) P1-5：图鉴 assets/ui/codex/monster/、codex/npc/
+  const codexMonsterDir = path.join(root, 'ui', 'codex', 'monster');
+  if (fs.existsSync(codexMonsterDir)) {
+    for (const f of fs.readdirSync(codexMonsterDir).filter((x) => x.endsWith('.png'))) {
+      rows.push({ kind: 'codex', path: rel(project.path, path.join(codexMonsterDir, f)), meta: { group: 'codex_monster', name: f.replace(/\.png$/, '').replace(/@2x$/, '') } });
+    }
+  }
+  const codexNpcDir = path.join(root, 'ui', 'codex', 'npc');
+  if (fs.existsSync(codexNpcDir)) {
+    for (const f of fs.readdirSync(codexNpcDir).filter((x) => x.endsWith('.png'))) {
+      rows.push({ kind: 'codex', path: rel(project.path, path.join(codexNpcDir, f)), meta: { group: 'codex_npc', name: f.replace(/\.png$/, '') } });
+    }
+  }
+
   // 6) 道具图标 assets/ui/icons/item/<item_id>.png
   //    排除历史残留的 micon_<帧号>.png（旧版技能图标，与 assets/ui/icons/magic/ 逐字节重复，不属于道具）
   const iconDir = path.join(root, 'ui', 'icons', 'item');

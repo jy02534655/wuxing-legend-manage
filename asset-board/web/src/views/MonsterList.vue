@@ -11,7 +11,6 @@
         <el-option label="合并" value="merged" />
         <el-option label="演示" value="demo" />
       </el-select>
-      <el-checkbox v-model="bossOnly" @change="onFilterChange">只看 BOSS</el-checkbox>
       <el-checkbox v-model="missing" @change="onFilterChange">只看缺图</el-checkbox>
       <el-select v-model="sort" placeholder="排序" clearable style="width: 130px" @change="onFilterChange">
         <el-option label="编号升序" value="" />
@@ -21,6 +20,15 @@
       <el-button type="primary" @click="onFilterChange">查询</el-button>
       <el-button type="success" @click="createOpen = true">新建怪物</el-button>
       <span class="total">共 {{ total }} 条<span v-if="facets.missing_image"> · 缺图 {{ facets.missing_image }}</span><span v-if="facets.boss"> · BOSS {{ facets.boss }}</span></span>
+    </div>
+
+    <!-- 怪物分类 tab（来自 facets.groups，服务端 monsterTaxonomy 口径） -->
+    <div class="group-tabs">
+      <el-radio-group :model-value="cls" size="small" @update:model-value="onClassChange">
+        <el-radio-button v-for="g in monsterGroups" :key="g.key" :label="g.key">
+          {{ g.label }}<span class="cnt">{{ g.count }}</span>
+        </el-radio-button>
+      </el-radio-group>
     </div>
 
     <div class="source-hints">
@@ -181,7 +189,7 @@ const PAGE_SIZE = 60;
 const view = ref(route.query.view === 'table' ? 'table' : 'card');
 const q = ref(String(route.query.q || ''));
 const source = ref(String(route.query.source || ''));
-const bossOnly = ref(route.query.boss === '1' || route.query.boss === 'true');
+const cls = ref(String(route.query.cls || 'all'));
 const missing = ref(route.query.missing === '1' || route.query.missing === 'true');
 const sort = ref(String(route.query.sort || ''));
 const page = ref(Math.max(Number(route.query.page) || 1, 1));
@@ -194,6 +202,17 @@ const loading = ref(false);
 const loadError = ref(null);
 const readOnlyMap = ref({});
 const createOpen = ref(false);
+
+const monsterGroups = computed(() => {
+  const groups = facets.value.groups || [];
+  const map = new Map(groups.map((g) => [g.key, g]));
+  return [
+    { key: 'all', label: '全部', count: map.get('all')?.count || 0 },
+    { key: 'normal', label: '普通', count: map.get('normal')?.count || 0 },
+    { key: 'elite', label: '精英', count: map.get('elite')?.count || 0 },
+    { key: 'boss', label: 'BOSS', count: map.get('boss')?.count || 0 },
+  ];
+});
 
 const dialogOpen = ref(false);
 const detailUid = ref('');
@@ -247,7 +266,7 @@ function baseQuery() {
   if (view.value === 'table') out.view = 'table';
   if (q.value.trim()) out.q = q.value.trim();
   if (source.value) out.source = source.value;
-  if (bossOnly.value) out.boss = '1';
+  if (cls.value && cls.value !== 'all') out.cls = cls.value;
   if (missing.value) out.missing = '1';
   if (sort.value) out.sort = sort.value;
   if (page.value > 1) out.page = String(page.value);
@@ -263,7 +282,7 @@ async function load() {
   loadError.value = null;
   try {
     const d = await api('/domain/monsters' + qs({
-      boss: bossOnly.value ? '1' : '',
+      cls: cls.value !== 'all' ? cls.value : '',
       q: q.value.trim(),
       source: source.value,
       missing: missing.value ? '1' : '',
@@ -284,7 +303,15 @@ async function load() {
   } finally { loading.value = false; }
 }
 
-function onFilterChange() { page.value = 1; applyUrl(); load(); }
+function onFilterChange() {
+  page.value = 1;
+  applyUrl();
+  load();
+}
+function onClassChange(v) {
+  cls.value = v;
+  onFilterChange();
+}
 function onPageChange(p) { page.value = p; applyUrl(); load(); }
 function onViewChange() { applyUrl(); }
 
@@ -398,5 +425,7 @@ onMounted(() => {
 .mini :deep(.preview-image) { width: 36px; height: 36px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 10px; }
 .state-banner { margin-bottom: 10px; }
+.group-tabs { margin-bottom: 10px; }
+.group-tabs .cnt { margin-left: 4px; font-size: 11px; color: var(--text-tertiary); }
 :deep(.clickable) { cursor: pointer; }
 </style>

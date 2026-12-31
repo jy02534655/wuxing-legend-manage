@@ -43,8 +43,58 @@ export const MAP_VISIBLE = [
   'spawn_key', 'player_spawn_grid', 'entry_spawns', 'external_links',
 ];
 
-export function visibleFieldsFor(kind, sourceCategory) {
-  if (kind === 'item') return sourceCategory === 'item' ? ITEM_DEMO_VISIBLE : ITEM_ORIGINAL_VISIBLE;
+// P1-7：药品可见字段（复用 potionView.js PLAYER_VISIBLE_KEYS 口径）
+export const ITEM_POTION_VISIBLE = [
+  'display_name', 'image', 'description', 'heal_amount', 'mana_amount', 'heal_hp', 'heal_mp',
+  'can_auto_pot', 'auto_pot_cooldown', 'cooldown', 'use_effect', 'required_type',
+  'required_amount', 'required_class', 'weight', 'price', 'max_stack',
+];
+// P1-7：武器可见字段
+export const ITEM_WEAPON_VISIBLE = [
+  'display_name', 'image', 'description', 'item_type', 'required_class', 'required_gender',
+  'equip_slot', 'shape', 'rarity', 'weight', 'price',
+  'stats.min_dc', 'stats.max_dc', 'stats.min_mc', 'stats.max_mc', 'stats.min_sc', 'stats.max_sc',
+  'stats.ac_min', 'stats.ac_max', 'stats.accuracy', 'stats.agility', 'stats.luck',
+];
+// P1-7：衣服护甲可见字段
+export const ITEM_ARMOR_VISIBLE = [
+  'display_name', 'image', 'description', 'item_type', 'required_class', 'required_gender',
+  'equip_slot', 'shape', 'rarity', 'weight', 'price', 'max_durability',
+  'stats.ac_min', 'stats.ac_max', 'stats.mac_min', 'stats.mac_max',
+  'stats.max_health', 'stats.accuracy', 'stats.agility', 'stats.luck',
+];
+// P1-7：头盔可见字段
+export const ITEM_HELMET_VISIBLE = [
+  'display_name', 'image', 'description', 'item_type', 'required_class', 'required_gender',
+  'equip_slot', 'shape', 'rarity', 'weight', 'price', 'max_durability',
+  'stats.ac_min', 'stats.ac_max', 'stats.mac_min', 'stats.mac_max',
+  'stats.max_health', 'stats.accuracy', 'stats.agility', 'stats.luck',
+];
+// P1-7：首饰可见字段
+export const ITEM_ACCESSORY_VISIBLE = [
+  'display_name', 'image', 'description', 'item_type', 'required_class', 'required_gender',
+  'equip_slot', 'shape', 'rarity', 'weight', 'price',
+  'stats.min_mc', 'stats.max_mc', 'stats.mac_min', 'stats.mac_max',
+  'stats.accuracy', 'stats.agility', 'stats.luck',
+];
+// P1-7：材料可见字段
+export const ITEM_MATERIAL_VISIBLE = [
+  'display_name', 'image', 'description', 'item_type', 'weight', 'price', 'max_stack', 'stackable',
+  'rarity',
+];
+
+export function visibleFieldsFor(kind, sourceCategory, group) {
+  if (kind === 'item') {
+    if (sourceCategory === 'item') return ITEM_DEMO_VISIBLE;
+    // P1-7：按组裁剪道具字段
+    if (group === 'potion') return ITEM_POTION_VISIBLE;
+    if (group === 'weapon') return ITEM_WEAPON_VISIBLE;
+    if (group === 'armor') return ITEM_ARMOR_VISIBLE;
+    if (group === 'helmet') return ITEM_HELMET_VISIBLE;
+    if (group === 'accessory') return ITEM_ACCESSORY_VISIBLE;
+    if (group === 'material') return ITEM_MATERIAL_VISIBLE;
+    return ITEM_ORIGINAL_VISIBLE;
+  }
   if (kind === 'monster') return sourceCategory === 'monster' ? MONSTER_DEMO_VISIBLE : MONSTER_ORIGINAL_VISIBLE;
   if (kind === 'map') return MAP_VISIBLE;
   return null;

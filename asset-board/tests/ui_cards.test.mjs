@@ -224,7 +224,7 @@ async function main() {
     const dlgProps = ['modelValue:', 'title:', 'subtitle:', 'image:', 'badges:', 'tabs:', 'activeTab:', 'loading:', 'size:'];
     ok('DetailDialog props 与 §4.4 一致', dlgProps.every((p) => dlg.includes(p)));
     ok('DetailDialog emits: update:modelValue / update:activeTab / close', includesAll(dlg, ['update:modelValue', 'update:activeTab', "'close'"]));
-    ok('DetailDialog 结构：el-dialog + 自绘头部 + el-tabs + detail-scroll + footer 插槽', includesAll(dlg, ['el-dialog', 'el-tabs', 'detail-scroll', 'name="footer"', 'PreviewImage', 'append-to-body', 'min(1280px, 94vw)', 'min(1480px, 96vw)']));
+    ok('DetailDialog 结构：el-dialog + 自绘头部 + el-tabs + detail-scroll + footer 插槽', includesAll(dlg, ['el-dialog', 'el-tabs', 'detail-scroll', 'name="footer"', 'PreviewImage', 'append-to-body', ':fullscreen="true"']));
     ok('DetailDialog 不负责 URL 同步（不含 router / route.query）', !dlg.includes('useRouter') && !dlg.includes('route.query'));
     ok('DetailDialog 支持关闭确认（dirty/ElMessageBox）', dlg.includes('ElMessageBox') && dlg.includes('dirty'));
   }

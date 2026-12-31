@@ -40,18 +40,86 @@
     <div class="app-body">
       <aside class="sidebar" :class="{ collapsed: sidebarCollapsed }">
         <nav class="sidebar-nav">
-          <!-- 固定一级 9 项 -->
-          <router-link
-            v-for="key in fixedItems"
-            :key="key"
-            :to="ALL_NAV_ITEMS[key].path"
-            class="nav-item"
-            :class="{ active: isActive(ALL_NAV_ITEMS[key].path) }"
-            :title="ALL_NAV_ITEMS[key].label"
-          >
-            <el-icon class="nav-icon"><component :is="ALL_NAV_ITEMS[key].icon" /></el-icon>
-            <span v-show="!sidebarCollapsed" class="nav-label">{{ ALL_NAV_ITEMS[key].label }}</span>
-          </router-link>
+          <!-- 固定一级 9 项（道具 / 怪物带二级菜单） -->
+          <template v-for="key in fixedItems" :key="key">
+            <!-- 道具二级菜单 -->
+            <template v-if="key === 'items'">
+              <router-link
+                :to="ALL_NAV_ITEMS[key].path"
+                class="nav-item"
+                :class="{ active: isActive(ALL_NAV_ITEMS[key].path) && !route.query.group }"
+                :title="ALL_NAV_ITEMS[key].label"
+              >
+                <el-icon class="nav-icon"><component :is="ALL_NAV_ITEMS[key].icon" /></el-icon>
+                <span v-show="!sidebarCollapsed" class="nav-label">{{ ALL_NAV_ITEMS[key].label }}</span>
+                <el-icon v-show="!sidebarCollapsed" class="nav-sub-arrow" :class="{ open: itemSubMenuOpen }"><ArrowRight /></el-icon>
+              </router-link>
+              <div v-show="!sidebarCollapsed && itemSubMenuOpen" class="nav-submenu">
+                <template v-for="g in itemGroupCounts" :key="g.key">
+                  <router-link
+                    :to="{ path: '/items', query: g.key === 'all' ? {} : { group: g.key } }"
+                    class="nav-item nav-item--sub"
+                    :class="{ active: route.query.group === g.key || (g.key === 'all' && !route.query.group) }"
+                    :title="g.label"
+                  >
+                    <span class="nav-sub-label">{{ g.label }}</span>
+                    <span class="nav-count">{{ g.count }}</span>
+                  </router-link>
+                  <!-- 三级分类：仅在当前选中的二级分组下展开 -->
+                  <div v-if="g.key === (route.query.group || 'all') && subOf(g.key).length" class="nav-submenu nav-submenu--third">
+                    <router-link
+                      v-for="s in subOf(g.key)"
+                      :key="s.key"
+                      :to="{ path: '/items', query: { group: g.key, sub: s.key } }"
+                      class="nav-item nav-item--third"
+                      :class="{ active: route.query.sub === s.key }"
+                      :title="`${g.label} · ${s.label}`"
+                    >
+                      <span class="nav-sub-label">{{ s.label }}</span>
+                      <span class="nav-count">{{ s.count }}</span>
+                    </router-link>
+                  </div>
+                </template>
+              </div>
+            </template>
+            <!-- 怪物二级菜单 -->
+            <template v-if="key === 'monsters'">
+              <router-link
+                :to="ALL_NAV_ITEMS[key].path"
+                class="nav-item"
+                :class="{ active: isActive(ALL_NAV_ITEMS[key].path) && !route.query.cls }"
+                :title="ALL_NAV_ITEMS[key].label"
+              >
+                <el-icon class="nav-icon"><component :is="ALL_NAV_ITEMS[key].icon" /></el-icon>
+                <span v-show="!sidebarCollapsed" class="nav-label">{{ ALL_NAV_ITEMS[key].label }}</span>
+                <el-icon v-show="!sidebarCollapsed" class="nav-sub-arrow" :class="{ open: monsterSubMenuOpen }"><ArrowRight /></el-icon>
+              </router-link>
+              <div v-show="!sidebarCollapsed && monsterSubMenuOpen" class="nav-submenu">
+                <router-link
+                  v-for="g in monsterGroupCounts"
+                  :key="g.key"
+                  :to="{ path: '/monsters', query: g.key === 'all' ? {} : { cls: g.key } }"
+                  class="nav-item nav-item--sub"
+                  :class="{ active: route.query.cls === g.key || (g.key === 'all' && !route.query.cls) }"
+                  :title="g.label"
+                >
+                  <span class="nav-sub-label">{{ g.label }}</span>
+                  <span class="nav-count">{{ g.count }}</span>
+                </router-link>
+              </div>
+            </template>
+            <!-- 其他固定项 -->
+            <router-link
+              v-if="key !== 'items' && key !== 'monsters'"
+              :to="ALL_NAV_ITEMS[key].path"
+              class="nav-item"
+              :class="{ active: isActive(ALL_NAV_ITEMS[key].path) }"
+              :title="ALL_NAV_ITEMS[key].tooltip || ALL_NAV_ITEMS[key].label"
+            >
+              <el-icon class="nav-icon"><component :is="ALL_NAV_ITEMS[key].icon" /></el-icon>
+              <span v-show="!sidebarCollapsed" class="nav-label">{{ ALL_NAV_ITEMS[key].label }}</span>
+            </router-link>
+          </template>
 
           <!-- 系统分组（折叠） -->
           <div class="nav-divider" />
@@ -72,40 +140,11 @@
               :to="ALL_NAV_ITEMS[key].path"
               class="nav-item nav-item--sub"
               :class="{ active: isActive(ALL_NAV_ITEMS[key].path) }"
-              :title="ALL_NAV_ITEMS[key].label"
+              :title="ALL_NAV_ITEMS[key].tooltip || ALL_NAV_ITEMS[key].label"
             >
               <el-icon class="nav-icon"><component :is="ALL_NAV_ITEMS[key].icon" /></el-icon>
               <span v-show="!sidebarCollapsed" class="nav-label">{{ ALL_NAV_ITEMS[key].label }}</span>
             </router-link>
-          </template>
-
-          <!-- 更多分类（折叠，动态区） -->
-          <div v-if="!sidebarCollapsed" class="nav-divider" />
-          <button
-            v-if="!sidebarCollapsed"
-            type="button"
-            class="nav-group-toggle"
-            :aria-expanded="moreOpen"
-            @click="moreOpen = !moreOpen"
-          >
-            <el-icon class="nav-group-arrow" :class="{ open: moreOpen }"><ArrowRight /></el-icon>
-            <span class="nav-group-label">{{ GROUP_LABELS.more }}</span>
-            <span class="nav-group-count">{{ moreCats.length }}</span>
-          </button>
-          <template v-if="moreOpen || sidebarCollapsed">
-            <router-link
-              v-for="c in moreCats"
-              :key="c.key"
-              :to="c.key === 'achievement' ? '/catalog/achievement' : `/catalog/${c.key}`"
-              class="nav-item nav-item--sub"
-              :class="{ active: isActive(c.key === 'achievement' ? '/catalog/achievement' : `/catalog/${c.key}`) }"
-              :title="c.name"
-            >
-              <el-icon class="nav-icon"><component :is="moreIcon(c)" /></el-icon>
-              <span v-show="!sidebarCollapsed" class="nav-label">{{ c.name }}</span>
-              <span v-show="!sidebarCollapsed" class="nav-count">{{ c.asset_count }}</span>
-            </router-link>
-            <div v-if="!moreCats.length && !sidebarCollapsed" class="nav-empty">暂无更多分类</div>
           </template>
         </nav>
       </aside>
@@ -146,14 +185,10 @@ import { Fold, Expand, ArrowRight, Search } from '@element-plus/icons-vue';
 import { api } from './api.js';
 import { getToken, setToken } from './lib/session.js';
 import { getProjectId, setProjectId, pickProject } from './lib/project.js';
-import { ALL_NAV_ITEMS, NAV_GROUPS, GROUP_LABELS, MORE_ICONS, buildMoreCategories } from './navigation.js';
+import { ALL_NAV_ITEMS, NAV_GROUPS, GROUP_LABELS, MORE_ICONS, buildMoreCategories, ITEM_SUBMENU, MONSTER_SUBMENU } from './navigation.js';
 import router from './router.js';
-import SearchBoard from './views/SearchBoard.vue';
 
-// P2 F-2：C-0 的 router.js 尚未注册 /search 时先做条件回退注册；C 在 router.js 补静态路由后这里自动跳过。
-if (!router.resolve('/search').matched.length) {
-  router.addRoute({ path: '/search', name: 'p2-search-fallback', component: SearchBoard, meta: { title: '全局搜索' } });
-}
+// P2 F-2：/search 已注册静态路由，无需条件回退
 
 const route = useRoute();
 const appRouter = useRouter();
@@ -196,11 +231,27 @@ const fixedItems = NAV_GROUPS.fixed;
 const systemItems = NAV_GROUPS.system;
 
 const systemOpen = ref(localStorage.getItem('assetboard-nav-system') !== '0');
-const moreOpen = ref(localStorage.getItem('assetboard-nav-more') !== '0');
-function persistOpen() {
-  localStorage.setItem('assetboard-nav-system', systemOpen.value ? '1' : '0');
-  localStorage.setItem('assetboard-nav-more', moreOpen.value ? '1' : '0');
+
+// 道具 / 怪物二级菜单展开状态
+const itemSubMenuOpen = ref(localStorage.getItem('assetboard-nav-item-sub') !== '0');
+const monsterSubMenuOpen = ref(localStorage.getItem('assetboard-nav-monster-sub') !== '0');
+function persistSubMenu() {
+  localStorage.setItem('assetboard-nav-item-sub', itemSubMenuOpen.value ? '1' : '0');
+  localStorage.setItem('assetboard-nav-monster-sub', monsterSubMenuOpen.value ? '1' : '0');
 }
+
+// 道具 / 怪物分组计数：来自领域接口 facets（与服务端 taxonomy / monsterTaxonomy 同口径）
+const itemFacets = ref({ groups: [], subgroups: {} });
+const monsterFacets = ref({ groups: [] });
+const itemGroupCounts = computed(() => {
+  const m = new Map((itemFacets.value.groups || []).map((g) => [g.key, g.count]));
+  return ITEM_SUBMENU.map((g) => ({ key: g.key, label: g.label, count: m.get(g.key) || 0 }));
+});
+const subOf = (groupKey) => (itemFacets.value.subgroups || {})[groupKey] || [];
+const monsterGroupCounts = computed(() => {
+  const m = new Map((monsterFacets.value.groups || []).map((g) => [g.key, g.count]));
+  return MONSTER_SUBMENU.map((g) => ({ key: g.key, label: g.label, count: m.get(g.key) || 0 }));
+});
 
 const moreIcon = (c) => MORE_ICONS[c.key] || MORE_ICONS.default;
 
@@ -211,6 +262,10 @@ const isActive = (path) => {
   if (path === '/catalog/shop' && route.path.startsWith('/catalog/shop/')) return true;
   return false;
 };
+
+// 道具 / 怪物子菜单点击切换展开
+function toggleItemSubMenu() { itemSubMenuOpen.value = !itemSubMenuOpen.value; }
+function toggleMonsterSubMenu() { monsterSubMenuOpen.value = !monsterSubMenuOpen.value; }
 
 function onProject(id) {
   setProjectId(id);
@@ -254,11 +309,13 @@ onMounted(async () => {
     if (pick) { setProjectId(pick); projectId.value = pick; }
   } catch { /* 忽略 */ }
   try { cats.value = await api('/categories'); } catch { /* 菜单保持静态项 */ }
+  try { itemFacets.value = (await api('/domain/items?limit=1')).facets || itemFacets.value; } catch { /* 计数保持 0 */ }
+  try { monsterFacets.value = (await api('/domain/monsters?limit=1')).facets || monsterFacets.value; } catch { /* 计数保持 0 */ }
 });
 
-// 折叠状态持久化（watch 两个 ref 的点击写入）
+// 折叠状态持久化
 import { watch } from 'vue';
-watch([systemOpen, moreOpen], persistOpen);
+watch([systemOpen, itemSubMenuOpen, monsterSubMenuOpen], persistSubMenu);
 </script>
 
 <style>
@@ -280,4 +337,12 @@ watch([systemOpen, moreOpen], persistOpen);
 .nav-item--sub { padding-left: 32px; font-size: 13px; }
 .sidebar.collapsed .nav-item--sub { padding-left: 10px; }
 .nav-empty { color: var(--text-tertiary); font-size: 12px; padding: 4px 20px; }
+.nav-submenu { display: flex; flex-direction: column; padding-left: 8px; }
+.nav-submenu .nav-item--sub { padding-left: 24px; font-size: 12px; }
+.nav-submenu--third { padding-left: 10px; }
+.nav-submenu--third .nav-item--third { padding-left: 34px; font-size: 12px; color: var(--text-secondary); }
+.nav-submenu--third .nav-item--third.active { color: var(--accent); font-weight: 600; }
+.nav-sub-arrow { margin-left: auto; font-size: 10px; transition: transform 0.15s; }
+.nav-sub-arrow.open { transform: rotate(90deg); }
+.nav-sub-label { flex: 1; }
 </style>

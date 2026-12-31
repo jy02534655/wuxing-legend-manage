@@ -18,6 +18,12 @@ import Categories from './views/Categories.vue';
 import Publish from './views/Publish.vue';
 import Saves from './views/Saves.vue';
 import Gm from './views/Gm.vue';
+import PlayerBoard from './views/PlayerBoard.vue';
+import SearchBoard from './views/SearchBoard.vue';
+import OriginalMapBoard from './views/OriginalMapBoard.vue';
+import OriginalNpcBoard from './views/OriginalNpcBoard.vue';
+import ShopBoard from './views/ShopBoard.vue';
+import DataTables from './views/DataTables.vue';
 import {
   legacyItemRedirect, legacyItemDetailRedirect, legacyMonsterRedirect, legacyMonsterDetailRedirect,
   legacyMapDetailRedirect, legacyQuestChainRedirect, LEGACY_SHOPS_REDIRECT,
@@ -45,9 +51,13 @@ export default createRouter({
     { path: '/quests', component: QuestBoard, meta: { title: '任务', menu: '/quests' } },
     { path: '/npcs', component: NpcBoard, meta: { title: 'NPC', menu: '/npcs' } },
     { path: '/media', component: Media, meta: { title: '素材', menu: '/media' } },
+    { path: '/player', component: PlayerBoard, meta: { title: '角色模型', menu: '/player' } },
+    { path: '/search', component: SearchBoard, meta: { title: '全局搜索', menu: '/search' } },
+    { path: '/original-maps', component: OriginalMapBoard, meta: { title: '原版地图', menu: '/original-maps' } },
+    { path: '/original-npcs', component: OriginalNpcBoard, meta: { title: '原版 NPC', menu: '/original-npcs' } },
 
     // ── 其余分类（商店 / 技能 / 成就 / 挖宝点 / 卜卦 / 刷怪密度 / 图鉴 / 副本 / 传送档案等）──
-    { path: '/shops', redirect: LEGACY_SHOPS_REDIRECT },
+    { path: '/shops', component: ShopBoard, meta: { title: '商店', menu: '/shops' } },
     { path: '/catalog/quest', redirect: LEGACY_CATALOG_QUEST_REDIRECT },
     { path: '/catalog/npc', redirect: LEGACY_CATALOG_NPC_REDIRECT },
     { path: '/catalog/:category', component: CatalogList, meta: { title: '分类列表', menu: (to) => `/catalog/${to.params.category}` } },
@@ -71,6 +81,7 @@ export default createRouter({
     { path: '/system/configs', component: Configs, meta: { title: '配置项', menu: '/system/configs' } },
     { path: '/system/categories', component: Categories, meta: { title: '分类与字段', menu: '/system/categories' } },
     { path: '/system/logs', component: Logs, meta: { title: '变更日志', menu: '/system/logs' } },
+    { path: '/system/datatables', component: DataTables, meta: { title: '数据表（只读）', menu: '/system/datatables' } },
 
     // ── 旧系统地址兼容 ──
     { path: '/assets', redirect: '/items' },

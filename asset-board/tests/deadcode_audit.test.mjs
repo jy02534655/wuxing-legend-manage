@@ -64,7 +64,8 @@ function main() {
   const domainSrc = read(SERVER, 'routes', 'domain.js');
   const p2OriginalSrc = read(SERVER, 'routes', 'p2Original.js');
   const searchSrc = read(SERVER, 'routes', 'search.js');
-  const p2SearchSrc = read(SERVER, 'routes', 'p2Search.js');
+  // TD-02 收敛后 p2Search.js 已删除；缺失时按空串参与断言（不再抛 ENOENT）
+  const p2SearchSrc = exists(SERVER, 'routes', 'p2Search.js') ? read(SERVER, 'routes', 'p2Search.js') : '';
   const indexSrc = read(SERVER, 'index.js');
   const appSrc = read(WEB, 'App.vue');
   const routerSrc = read(WEB, 'router.js');
@@ -81,20 +82,21 @@ function main() {
   const c6Start = domainSrc.indexOf('// ─── P2 C-6：R 层只读视图');
   const c4Start = domainSrc.indexOf('// ─── P2 C-4：地图真缩略图瓦片数据');
   const c6Block = c6Start >= 0 ? domainSrc.slice(c6Start) : '';
-  ok('A1.1 domain.js 存在 P2 C-6 段且位于 C-4 段之后', c6Start > c4Start && c4Start > 0, `C-4=${c4Start}, C-6=${c6Start}`);
-  ok('A1.2 domain.js C-6 含 4 个 /original-* 路由',
+  ok('A1.1 domain.js 已删除 P2 C-6 段（TD-01 收敛）且 C-4 段保留', c6Start < 0 && c4Start > 0, `C-4=${c4Start}, C-6=${c6Start}`);
+  ok('A1.2 domain.js 不再含 /original-* 路由（唯一实现为 p2Original.js）',
     ['r.get(\'/original-npcs\'', 'r.get(\'/original-npcs/:npcId\'', 'r.get(\'/original-maps\'', 'r.get(\'/original-maps/:mapId\'']
-      .every((s) => c6Block.includes(s)));
+      .every((s) => !c6Block.includes(s)));
   ok('A1.3 p2Original.js 含同路径 4 个 /original-* 路由',
     ['r.get(\'/original-npcs\'', 'r.get(\'/original-npcs/:npcId\'', 'r.get(\'/original-maps\'', 'r.get(\'/original-maps/:mapId\'']
       .every((s) => p2OriginalSrc.includes(s)));
-  ok('A1.4 index.js 尚未挂载 p2Original.js（重复实现未收敛）',
-    indexSrc.includes("app.use('/api/domain', domainRoutes)") && !indexSrc.includes('p2Original'));
+  ok('A1.4 index.js 已挂载 p2OriginalRoutes 且先于 domainRoutes（TD-01 收敛）',
+    indexSrc.includes("app.use('/api/domain', p2OriginalRoutes)")
+    && indexSrc.indexOf("app.use('/api/domain', p2OriginalRoutes)") < indexSrc.indexOf("app.use('/api/domain', domainRoutes)"));
   const enhancedFields = ['destination_exists', 'item_exists', 'map_exists', 'regions: regionCount', 'meta: { read_only: true'];
   ok('A1.5 p2Original.js 具备 E 交接增强字段',
     enhancedFields.every((s) => p2OriginalSrc.includes(s)), enhancedFields.filter((s) => !p2OriginalSrc.includes(s)).join(', '));
-  ok('A1.6 domain.js C-6 缺少 destination_exists/item_exists/map_exists/facets.regions',
-    !c6Block.includes('destination_exists') && !c6Block.includes('item_exists') && !c6Block.includes('map_exists') && !c6Block.includes('regions: regionCount'));
+  ok('A1.6 domain.js 的 C-6 辅助函数已随段删除（originalNpcCard/originalMapCard/loadOriginalMapsJson 无残留）',
+    !domainSrc.includes('originalNpcCard') && !domainSrc.includes('originalMapCard') && !domainSrc.includes('loadOriginalMapsJson'));
   ok('A1.7 C-4 thumb-data 入口与 getMapThumbData 依赖存在（合并时必须保留）',
     c4Start > 0 && domainSrc.includes("r.get('/maps/:assetId/thumb-data'") && domainSrc.includes("import { getMapThumbData }"));
   ok('A1.8 E 交接 §2 已登记两份实现与字段口径差异',
@@ -109,18 +111,18 @@ function main() {
 
   // ── A2：TD-02 routes/search.js vs routes/p2Search.js + App.vue 回退 ──
   console.log('\n[A2] TD-02 两份 search 实现与 App.vue 条件回退路由');
-  ok('A2.1 routes/search.js 挂载形态 r.get(\'/\') 与 p2Search.js r.get(\'/search\') 并存',
-    searchSrc.includes("r.get('/'") && p2SearchSrc.includes("r.get('/search'"));
+  ok('A2.1 routes/search.js 为唯一实现（r.get(\'/\')）且 p2Search.js 已删除（TD-02 收敛）',
+    searchSrc.includes("r.get('/'") && !exists(SERVER, 'routes', 'p2Search.js'));
   ok('A2.2 index.js 当前挂载旧 searchRoutes 且未挂 p2Search',
     indexSrc.includes("import searchRoutes from './routes/search.js'") && indexSrc.includes("app.use('/api/search', searchRoutes)") && !indexSrc.includes('p2Search'));
   ok('A2.3 App.vue 存在条件回退注册且 router.js 未静态注册 /search',
     appSrc.includes("router.resolve('/search').matched.length") && appSrc.includes('router.addRoute') && appSrc.includes('p2-search-fallback')
     && !routerSrc.includes("path: '/search'"));
-  ok('A2.4 p2Search.js 具备 Card 兼容字段与 R 层 kind/uid 映射',
+  ok('A2.4 合并后的 search.js 具备 Card 兼容字段与 R 层 kind/uid 映射',
     ['source_category', 'biz_key', 'status', 'updated_at', 'badges', 'stats', 'original_dialog_page', 'original_map_link', 'original_safe_zone', 'opage:', 'omlink:', 'osafe:']
-      .every((s) => p2SearchSrc.includes(s)));
-  ok('A2.5 两份搜索均参数绑定 + LIKE 转义 + q<2 400',
-    [searchSrc, p2SearchSrc].every((s) => s.includes("ESCAPE '\\\\'") && s.includes('q 至少 2 个字符')));
+      .every((s) => searchSrc.includes(s)));
+  ok('A2.5 唯一实现参数绑定 + LIKE 转义 + q<2 400',
+    [searchSrc].every((s) => s.includes("ESCAPE '\\\\'") && s.includes('q 至少 2 个字符')));
   ok('A2.6 F 交接 §2 已登记两份搜索与回退路由缺口',
     fHandover.includes('routes/search.js') && fHandover.includes('routes/p2Search.js') && fHandover.includes('router.addRoute'));
   ok('A2.7 报告登记 TD-02 精确替换步骤（index.js 挂载 + router.js 静态路由 + App.vue 回退清理）',

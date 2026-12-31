@@ -8,7 +8,7 @@ export const DEMO_LABEL = '演示';
 // 每类卡片保留的关键属性数量上限（评审 §2 Q3：2–4 项）
 export const KIND_STAT_LIMIT = {
   item: 4,
-  monster: 3,
+  monster: 4,
   map: 4,
   set: 2,
   quest: 4,
@@ -18,11 +18,11 @@ export const KIND_STAT_LIMIT = {
 // 按 kind / group 的优先属性 label 顺序（服务端已裁剪；这里做二次兜底裁剪）
 export const STAT_PRIORITY = {
   item: ['回复量', '攻击', '防御', '需求等级', '职业', '学习技能', '堆叠', '价格'],
-  monster: ['等级', 'HP', '经验'],
+  monster: ['等级', 'HP', '攻击', '防御', '经验'],
   map: ['等级段', '怪种数', '区域数', 'BOSS'],
   set: ['部件数', '加成条数'],
   quest: ['类型', '等级', '发布 NPC', '目标数'],
-  npc: ['地图', '分类', '台词条数'],
+  npc: ['台词数', '服务', '地图'],
 };
 
 export function isEmpty(v) {
@@ -32,7 +32,7 @@ export function isEmpty(v) {
 // 统一图片对象：缺 url / missing 时一律归为缺图，绝不回退到其他图
 export function normalizeImage(image) {
   if (!image || typeof image !== 'object') {
-    return { url: '', missing: true, reason: 'no_image' };
+    return { url: '', missing: true, reason: 'no_image', source: '' };
   }
   const url = typeof image.url === 'string' ? image.url : '';
   const missing = image.missing === true || !url;
@@ -40,6 +40,7 @@ export function normalizeImage(image) {
     url: missing ? '' : url,
     missing,
     reason: missing ? (image.reason || 'no_image') : '',
+    source: image.source || '',
   };
 }
 
@@ -74,6 +75,11 @@ export function buildBadges(item) {
   if (src.source === 'demo') push(DEMO_LABEL, 'info');
   const img = normalizeImage(src.image);
   if (img.missing) push(MISSING_LABEL, 'warning');
+  // P1-5：图片来源角标（图鉴 / 八面图）
+  if (!img.missing && img.source) {
+    const srcLabel = img.source === 'codex' ? '图鉴' : img.source === 'eightface' ? '八面图' : '';
+    if (srcLabel) push(srcLabel, 'success');
+  }
   return out;
 }
 

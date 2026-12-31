@@ -19,7 +19,7 @@ import {
   checkIssues,
 } from './paperdoll.js';
 
-export { ACTION_ORDER, LAYER_ORDER, DIR_ORDER, APPROX_NOTE, APPROXIMATE };
+export { ACTION_ORDER, LAYER_ORDER, DIR_ORDER, APPROX_NOTE, APPROXIMATE, normalizeFacing };
 
 export const CLASS_ORDER = ['warrior', 'mage', 'taoist'];
 export const SEX_ORDER = ['male', 'female'];
@@ -69,9 +69,7 @@ const LAYER_SET = new Set(LAYER_ORDER);
 const ACTION_SET = new Set(ACTION_ORDER);
 
 export function dirFileToken(index) {
-  const n = Number(index);
-  const safe = Number.isInteger(n) && n >= 0 ? n : 0;
-  return `d${String(safe).padStart(2, '0')}`;
+  return 'd' + String(index).padStart(2, '0');
 }
 
 function normalizeFileToken(file, index) {

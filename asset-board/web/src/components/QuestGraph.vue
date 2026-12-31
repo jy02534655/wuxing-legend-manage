@@ -94,7 +94,7 @@
       @wheel.prevent="onWheel"
       @mousedown="onPanStart"
     >
-      <div class="qg-stage" :style="{ width: stageW + 'px', height: stageH + 'px' }">
+      <div class="qg-stage" :style="{ width: stageW + 'px', height: stageH + 'px' }" @click="onStageClick">
         <div class="qg-scaled" :style="{ width: layout.width + 'px', height: layout.height + 'px', transform: `scale(${scale})` }">
           <svg class="qg-svg" :width="layout.width" :height="layout.height" :viewBox="`0 0 ${layout.width} ${layout.height}`">
             <defs>
@@ -141,6 +141,7 @@
             :title="editing ? `${n.quest.title || n.key}（${n.key}）· 单击编辑台词/目标/奖励/NPC · 双击聚焦子图` : `${n.quest.title || n.key}（${n.key}）· 单击打开 · 双击聚焦子图`"
             @click="onNodeClick(n.key)"
             @dblclick.stop="focusSubgraph(n.key)"
+            @contextmenu.prevent.stop="onNodeContext($event, n.key)"
           >
             <div class="qn-title">{{ n.quest.title || n.key }}</div>
             <div class="qn-meta">
@@ -176,6 +177,18 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- P3-1：节点右键菜单 -->
+  <div
+    v-if="ctxMenu.visible"
+    class="qg-ctx-menu"
+    :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+    @click.stop
+  >
+    <div class="qg-ctx-item" @click="ctxEditDialogue">编辑台词</div>
+    <div class="qg-ctx-item" @click="ctxEditPrereq">改前置</div>
+    <div class="qg-ctx-item" @click="ctxCopyQuest">复制为新任务</div>
   </div>
 </template>
 
@@ -576,6 +589,33 @@ function onNodeClick(key) {
   emit('open', key);
 }
 
+// P3-1：节点右键菜单
+const ctxMenu = reactive({ visible: false, x: 0, y: 0, key: '' });
+function onNodeContext(ev, key) {
+  ctxMenu.visible = true;
+  ctxMenu.x = ev.clientX;
+  ctxMenu.y = ev.clientY;
+  ctxMenu.key = String(key);
+}
+function closeCtxMenu() { ctxMenu.visible = false; }
+function ctxEditDialogue() {
+  closeCtxMenu();
+  emit('open', ctxMenu.key);
+}
+function ctxEditPrereq() {
+  closeCtxMenu();
+  if (!editing.value) toggleEdit();
+  selectedNodeKey.value = ctxMenu.key;
+  if (typeof props.selectNodeListener === 'function') props.selectNodeListener(ctxMenu.key);
+}
+function ctxCopyQuest() {
+  closeCtxMenu();
+  emit('open', ctxMenu.key);
+}
+
+// 点击空白关闭右键菜单
+function onStageClick() { closeCtxMenu(); }
+
 function applyScale(next, clientX, clientY) {
   const clamped = Math.max(0.35, Math.min(1.5, Number(Number(next).toFixed(2))));
   const el = viewport.value;
@@ -741,4 +781,12 @@ function onScroll() { /* 滚动位置由容器自身保持，弹窗关闭后不�
 .qg-edit-sep { color: var(--text-secondary); font-size: 12px; }
 .qg-edit-err { color: var(--danger); font-size: 12px; font-weight: 600; }
 .qg-node.is-edit-selected { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* P3-1：右键菜单 */
+.qg-ctx-menu {
+  position: fixed; z-index: 9999; min-width: 140px; padding: 4px 0;
+  background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+}
+.qg-ctx-item { padding: 8px 16px; font-size: 13px; cursor: pointer; }
+.qg-ctx-item:hover { background: var(--bg-tertiary); }
 </style>

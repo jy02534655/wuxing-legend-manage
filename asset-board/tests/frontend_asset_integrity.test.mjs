@@ -204,8 +204,7 @@ function checkAssetExistence() {
   const game = process.env.DH_GAME_ROOT || 'E:/游戏/我的传奇';
   const samples = [
     ['assets/ui/icons', 'item_icon 图标目录'],
-    ['assets/ui/npc_faces', 'npc_faces 头像目录'],
-    ['assets/ui/monster_faces', 'monster_faces 头像目录'],
+    ['assets/ui/codex', 'codex 图鉴目录'],
     ['assets/player', 'player 八面图目录'],
     ['assets/maps', 'maps 地图目录'],
   ];

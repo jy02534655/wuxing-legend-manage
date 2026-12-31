@@ -2,8 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     :class="['detail-dialog', 'asset-detail-dialog', size === 'wide' ? 'is-wide' : 'is-default']"
-    :width="width"
-    top="5vh"
+    :fullscreen="true"
     :show-close="false"
     :close-on-click-modal="false"
     :close-on-press-escape="true"
@@ -134,7 +133,7 @@ const props = defineProps({
 });
 const emit = defineEmits(['update:modelValue', 'update:activeTab', 'close', 'save-and-publish']);
 
-const width = computed(() => (props.size === 'wide' ? 'min(1480px, 96vw)' : 'min(1280px, 94vw)'));
+// 全屏弹窗（dev-board 同款）：宽度由 fullscreen 接管，size 仅保留为兼容入参
 const localTab = ref(props.activeTab || (props.tabs[0] && props.tabs[0].name) || '');
 const currentTab = computed(() => (props.tabs || []).find((t) => t.name === localTab.value) || props.tabs[0] || { name: '', label: '' });
 // 内部记录是否有未保存更改由面板通过 slot 自行提示；这里提供显式 dirty 标记供页面使用
@@ -315,7 +314,7 @@ watch(() => props.modelValue, (v) => {
 
 <style>
 .el-dialog.asset-detail-dialog {
-  display: flex; flex-direction: column; height: 90vh; max-height: 90vh; margin: 0 auto; padding: 0; overflow: hidden; border-radius: 10px;
+  display: flex; flex-direction: column; width: 100vw !important; height: 100vh; max-height: 100vh; margin: 0; padding: 0; overflow: hidden; border-radius: 0;
 }
 .el-dialog.asset-detail-dialog .el-dialog__header { flex: none; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--bg-secondary); }
 .el-dialog.asset-detail-dialog .el-dialog__body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; padding: 10px 16px 0; }

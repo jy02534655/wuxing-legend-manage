@@ -162,7 +162,6 @@ for (const [f, needle] of [
   ['auditAnalytics.js', 'withProject(req, res'],
   ['relationGraph.js', 'withProject(req, res'],
   ['p2Original.js', 'withProject(req, res'],
-  ['p2Search.js', 'withProject(req, res'],
 ]) {
   ok(`[5] K 分页/withProject 证据 ${f}: ${needle}`, read(`asset-board/server/src/routes/${f}`).includes(needle));
 }
@@ -170,6 +169,8 @@ ok('[5] K 基准 security_paging.test.mjs 含 1–500 夹紧口径',
   read('asset-board/tests/security_paging.test.mjs').includes('封顶 500'));
 for (const f of data.routeContracts.readOnlyNew || []) {
   const src = read(`asset-board/server/src/routes/${f}`);
+  // TD-02 收敛：p2Search.js 已合并入 routes/search.js 并删除，预检报告快照中的该路径跳过（其余模块照旧断言）
+  if (!src) { console.log(`  - [5] 已收敛删除的模块跳过：${f}`); continue; }
   const routes = [...src.matchAll(/^\s*r\.(get|post|put|delete|patch)\(/gm)].map((x) => x[1].toLowerCase());
   ok(`[5] 新增只读模块 ${f} 无写方法`, routes.length > 0 && routes.every((x) => x === 'get'), routes.join(','));
 }

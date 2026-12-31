@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { withProject } from './_ctx.js';
 import { indexMedia } from '../core/mediaIndex.js';
+import { buildImageManifest } from '../core/imageResolver.js';
 
 const r = express.Router();
 
@@ -115,5 +116,22 @@ r.get('/frames', (req, res) => {
 });
 
 r.post('/index', (req, res) => withProject(req, res, (project, db) => indexMedia(project, db)));
+
+// P1-5：图片解析链 manifest（图鉴 / 八面图覆盖报告）
+r.get('/image-manifest', (req, res) => withProject(req, res, (project, db) => {
+  const manifest = buildImageManifest(project.path);
+  // 统计覆盖情况
+  const codexCount = manifest.codex_monster.size;
+  const eightFaceCount = manifest.eightface_monster.size;
+  const mergedCount = new Set([...manifest.codex_monster.keys(), ...manifest.eightface_monster.keys()]).size;
+  return {
+    codex_monster: codexCount,
+    eightface_monster: eightFaceCount,
+    merged_coverage: mergedCount,
+    kind_to_orig_id: manifest.kind_to_orig_id.size,
+    orig_id_to_kind: manifest.orig_id_to_kind.size,
+    unmapped_count: Math.max(0, 410 - manifest.orig_id_to_kind.size),
+  };
+}));
 
 export default r;

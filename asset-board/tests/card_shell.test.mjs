@@ -99,7 +99,7 @@ async function main() {
     ok('关闭清理深链按「路径 + 值」比对', includesAll(dlg, ['function clearDeepLink()', 'parsed.path !== deepLinkPath', 'parsed.params[DETAIL_QUERY_KEY] !== deepLinkParam']));
     ok('页签切换保留弹窗内部滚动位置', includesAll(dlg, ['tabScroll', 'saveTabScroll', 'restoreTabScroll']));
     ok('footer 按 publishable 显示「保存并发布」', dlg.includes('v-if="publishable"') && dlg.includes('保存并发布'));
-    ok('头部自绘 + el-tabs + footer 插槽结构保留', includesAll(dlg, ['ad-head', 'el-tabs', 'detail-scroll', 'name="footer"', 'PreviewImage', 'append-to-body', 'min(1280px, 94vw)', 'min(1480px, 96vw)']));
+    ok('头部自绘 + el-tabs + footer 插槽结构保留', includesAll(dlg, ['ad-head', 'el-tabs', 'detail-scroll', 'name="footer"', 'PreviewImage', 'append-to-body', ':fullscreen="true"']));
     ok('基座不渲染整包 JSON', !dlg.includes('JSON.stringify'));
     ok('props 契约保持并新增 detailKey / focusFallback', includesAll(dlg, ['modelValue:', 'title:', 'subtitle:', 'image:', 'badges:', 'tabs:', 'activeTab:', 'loading:', 'size:', 'publishable:', 'detailKey:', 'focusFallback:']));
     ok('emits 契约保持', dlg.includes("defineEmits(['update:modelValue', 'update:activeTab', 'close', 'save-and-publish'])"));

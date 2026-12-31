@@ -25,13 +25,14 @@
           :type="selectedKind === k.kind ? 'primary' : 'info'"
           style="cursor: pointer"
           @click="toggleKind(k.kind)"
-        >{{ k.kind }} · {{ k.regions }} 区 / 上限 {{ k.cap }}</el-tag>
+        >{{ k.display_name || k.kind }} · {{ k.regions }} 区 / 上限 {{ k.cap }}</el-tag>
       </div>
 
       <el-table v-if="(data.by_kind || []).length" :data="data.by_kind" size="small" class="by-kind" @row-click="(row) => toggleKind(row.kind)">
         <el-table-column label="怪种" min-width="150">
           <template #default="{ row }">
-            <span :class="{ 'row-active': selectedKind === row.kind }">{{ row.kind }}</span>
+            <span :class="{ 'row-active': selectedKind === row.kind }">{{ row.display_name || row.kind }}</span>
+            <span v-if="row.display_name && row.kind" class="sub">{{ row.kind }}</span>
             <el-tag v-if="row.is_boss" size="small" type="danger" style="margin-left: 4px">BOSS</el-tag>
           </template>
         </el-table-column>
@@ -44,49 +45,21 @@
       <div v-if="(data.by_kind || []).length" class="hint">点击怪种行可筛选「刷怪区」页签中的对应怪种；点击「热点」页签中的刷怪点可按区域联动。</div>
     </template>
 
-    <!-- 热点：图集缩略图 + SVG 热点 + 区域点选 -->
+    <!-- 热点：MapThumb 真缩略图 + 内置热点 -->
     <template v-else-if="tab === 'hotspot'">
       <div class="hot-wrap">
-        <div class="atlas">
-          <PreviewImage :image="card.image" :alt="card.title || '地图'" ratio="16 / 9" fit="contain" />
-          <div class="sub">网格 {{ grid.w }}×{{ grid.h }} · 瓦片包 {{ asset?.data?.map_pack_id || '—' }}</div>
-          <div v-if="imgMissing" class="sub">图集首图缺失：仅显示占位，不伪造缩略图。</div>
-        </div>
-        <div class="hot">
-          <svg :viewBox="`0 0 ${grid.w} ${grid.h}`" preserveAspectRatio="xMidYMid meet" class="hot-svg">
-            <rect :width="grid.w" :height="grid.h" fill="#1f2329" />
-            <rect v-if="safe" :x="safe[0]" :y="safe[1]" :width="safe[2]" :height="safe[3]" fill="rgba(103,194,58,0.22)" stroke="#67c23a" :stroke-width="grid.w / 400" />
-            <circle
-              v-for="(p, i) in spawnPts"
-              :key="'s' + i"
-              :cx="p.x" :cy="p.y" :r="p.r"
-              :fill="p.boss ? '#f56c6c' : (selectedRegion && p.regionId === selectedRegion ? '#409eff' : '#e6a23c')"
-              fill-opacity="0.85"
-              class="hot-pt"
-              @click="p.regionId && selectRegion(p.regionId)"
-            >
-              <title>{{ p.tip }}</title>
-            </circle>
-            <circle v-for="(e, i) in entries" :key="'e' + i" :cx="e.x" :cy="e.y" :r="grid.w / 90" fill="#409eff">
-              <title>{{ e.tip }}</title>
-            </circle>
-            <circle v-for="(l, i) in exits" :key="'x' + i" :cx="l.x" :cy="l.y" :r="grid.w / 90" fill="#e6a23c" stroke="#fff" :stroke-width="grid.w / 600">
-              <title>{{ l.tip }}</title>
-            </circle>
-            <rect v-if="player" :x="player.x - grid.w / 120" :y="player.y - grid.w / 120" :width="grid.w / 60" :height="grid.w / 60" fill="#67c23a">
-              <title>玩家出生点 {{ player.tip }}</title>
-            </rect>
-            <circle v-if="bossAltar" :cx="bossAltar.x" :cy="bossAltar.y" :r="grid.w / 70" fill="#f56c6c" stroke="#fff" :stroke-width="grid.w / 600">
-              <title>BOSS 祭坛 {{ bossAltar.tip }}</title>
-            </circle>
-          </svg>
-          <div class="legend">
-            <span><i class="dot" style="background: #67c23a"></i>玩家出生 / 安全区</span>
-            <span><i class="dot" style="background: #409eff"></i>入口点 {{ entries.length }}</span>
-            <span><i class="dot" style="background: #e6a23c"></i>出入口 {{ exits.length }}</span>
-            <span><i class="dot" style="background: #e6a23c; opacity: 0.6"></i>刷怪点 {{ spawnPts.length }}</span>
-            <span><i class="dot" style="background: #f56c6c"></i>BOSS / 祭坛</span>
-          </div>
+        <MapThumb
+          :asset-id="assetId"
+          :map-data="props.data.data"
+          :show-hotspots="true"
+          :max-width="480"
+        />
+        <div class="legend">
+          <span><i class="dot" style="background: #67c23a"></i>玩家出生 / 安全区</span>
+          <span><i class="dot" style="background: #409eff"></i>入口点</span>
+          <span><i class="dot" style="background: #e6a23c"></i>出入口 {{ exits.length }}</span>
+          <span><i class="dot" style="background: #e6a23c; opacity: 0.6"></i>刷怪点 {{ spawnPts.length }}</span>
+          <span><i class="dot" style="background: #f56c6c"></i>BOSS / 祭坛</span>
         </div>
       </div>
 
@@ -125,7 +98,8 @@
           <el-table-column label="区域" prop="region" width="64" />
           <el-table-column label="怪种" min-width="130">
             <template #default="{ row }">
-              <span>{{ row.kind }}</span>
+              <span>{{ row.display_name || row.kind }}</span>
+              <span v-if="row.display_name && row.kind" class="sub">{{ row.kind }}</span>
               <el-tag v-if="row.is_boss || row.boss_region" size="small" type="danger" style="margin-left: 4px">BOSS</el-tag>
             </template>
           </el-table-column>
@@ -201,6 +175,7 @@ import ObjectEditor from '../ObjectEditor.vue';
 import RefPanel from '../RefPanel.vue';
 import SpawnRegionsEditor from '../SpawnRegionsEditor.vue';
 import PreviewImage from '../PreviewImage.vue';
+import MapThumb from '../MapThumb.vue';
 import { MAP_VISIBLE } from '../../lib/panelFields.js';
 import { normalizeImage } from '../../lib/cardModels.js';
 
@@ -224,6 +199,7 @@ const card = computed(() => props.data.card || {});
 const imgMissing = computed(() => normalizeImage(card.value.image).missing);
 const summary = computed(() => props.data.summary || {});
 const mapVisibleFields = MAP_VISIBLE;
+const assetId = computed(() => String(card.value.asset_id || props.data.asset_id || ''));
 
 const grid = computed(() => {
   const d = asset.value?.data || props.data.data || {};
